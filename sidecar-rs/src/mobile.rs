@@ -1011,12 +1011,16 @@ fn prompt_push(view: &Value) -> Value {
 }
 
 pub fn agent_event(tile_id: &str, event: &str, evt: &Value) -> Option<String> {
+    let worker = crate::orch::worker_tiles().contains_key(tile_id);
     match event {
         "permission" if has_devices() => {
             let view = prompt::open(tile_id, evt);
-            notify(tile_id, &prompt_title(&view), Some(&view));
+            if !worker {
+                notify(tile_id, &prompt_title(&view), Some(&view));
+            }
             view["id"].as_str().map(str::to_string)
         }
+        "stop" if worker => None,
         "stop" => {
             let title = if evt["agent"].as_str() == Some("codex") {
                 "Codex finished"
