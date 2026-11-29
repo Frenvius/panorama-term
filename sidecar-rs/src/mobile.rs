@@ -36,6 +36,7 @@ mod presence;
 mod prompt;
 mod relay;
 mod pacer;
+mod usage;
 pub(crate) fn remote_pty_message_allowed(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text)
         .ok()
@@ -1034,6 +1035,18 @@ fn agent_effort(tile_id: &str) -> Value {
     state.get("effort").cloned().unwrap_or(Value::Null)
 }
 
+fn agent_context(tile_id: &str) -> Value {
+    let Some(session) = lookup(tile_id) else { return Value::Null; };
+    let state = session.agent_state.lock().unwrap_or_else(|e| e.into_inner());
+    let tokens = state.get("contextTokens").cloned().unwrap_or(Value::Null);
+    let percent = state.get("contextPercent").cloned().unwrap_or(Value::Null);
+    let window = state.get("contextWindow").cloned().unwrap_or(Value::Null);
+    if tokens.is_null() && percent.is_null() && window.is_null() {
+        return Value::Null;
+    }
+    serde_json::json!({ "tokens": tokens, "percent": percent, "window": window })
+}
+
 fn has_devices() -> bool {
     let st = state();
     st.enabled && !st.devices.is_empty()
@@ -1264,6 +1277,7 @@ struct ChatCursor {
     prompt: Value,
     model: Value,
     effort: Value,
+    context: Value,
 }
 
 fn transcript_for(tile_id: &str) -> Result<(String, Option<PathBuf>), String> {
@@ -1290,6 +1304,7 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
     };
     let model = agent_model_label(tile_id);
     let effort = agent_effort(tile_id);
+    let context = agent_context(tile_id);
     let next = ChatCursor {
         session_id: session_id.clone(),
         offset: chunk.offset,
@@ -1297,6 +1312,7 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
         prompt: prompt::current(tile_id),
         model: model.clone(),
         effort: effort.clone(),
+        context: context.clone(),
     };
     let body = json!({
         "sessionId": session_id,
@@ -1307,6 +1323,7 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
         "prompt": next.prompt,
         "model": model,
         "effort": effort,
+        "context": context,
     });
     Ok((next, body))
 }
@@ -1324,6 +1341,7 @@ fn chat_changed(tile_id: &str, cursor: &ChatCursor) -> bool {
         || prompt::current(tile_id) != cursor.prompt
         || agent_model_label(tile_id) != cursor.model
         || agent_effort(tile_id) != cursor.effort
+        || agent_context(tile_id) != cursor.context
 }
 
 fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
@@ -1520,6 +1538,11 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             }
             register_push(&subs.device_id, token);
             Ok(json!({}))
+        }
+        "agent.usage" => {
+            let tile_id = str_param(p, "tileId")?.to_string();
+            let fresh = p["fresh"].as_bool().unwrap_or(false);
+            blocking(move || usage::get(&tile_id, fresh)).await
         }
         _ => Err(format!("unknown method {method}")),
     }
