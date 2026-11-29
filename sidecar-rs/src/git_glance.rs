@@ -61,16 +61,7 @@ fn parse_header(line: &str) -> Header {
     }
 }
 
-fn status_letter(x: char, y: char) -> char {
-    match (x, y) {
-        ('?', '?') => '?',
-        ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => 'U',
-        (' ', y) => y,
-        (x, _) => x,
-    }
-}
-
-fn parse_status(raw: &[u8]) -> (Option<Header>, Vec<(char, String)>) {
+fn parse_status(raw: &[u8]) -> (Option<Header>, Vec<(String, String)>) {
     let text = String::from_utf8_lossy(raw);
     let mut entries = text.split('\0').filter(|e| !e.is_empty());
     let mut header = None;
@@ -86,7 +77,7 @@ fn parse_status(raw: &[u8]) -> (Option<Header>, Vec<(char, String)>) {
         if x == 'R' || x == 'C' {
             entries.next();
         }
-        files.push((status_letter(x, y), path.to_string()));
+        files.push((format!("{x}{y}"), path.to_string()));
     }
     (header, files)
 }
@@ -156,9 +147,134 @@ pub fn diff_json(cwd: &str, path: &str) -> Result<Value, String> {
     Ok(json!({ "path": path, "diff": diff, "truncated": truncated }))
 }
 
+pub fn stage_json(cwd: &str, paths: Option<Vec<String>>, all: bool, unstage: bool) -> Result<Value, String> {
+    if all == paths.is_some() || paths.as_ref().is_some_and(|paths| paths.is_empty()) {
+        return Err("provide paths or all".into());
+    }
+    let root = repo_root(cwd)?;
+    let paths = paths.unwrap_or_default();
+    if paths.iter().any(|path| !is_inside(path)) { return Err("invalid path".into()); }
+    let unborn = unstage && git(&root, &["rev-parse", "--verify", "HEAD"]).is_err();
+    let mut args = if unborn { vec!["rm", "--cached", "-r", "-q", "--"] }
+        else if unstage { vec!["restore", "--staged", "--"] }
+        else if all { vec!["add", "-A"] }
+        else { vec!["add", "--"] };
+    if all && unstage { args.push(if unborn { "." } else { ":/" }); }
+    args.extend(paths.iter().map(String::as_str));
+    if !all { args.insert(0, "--literal-pathspecs"); }
+    git(&root, &args)?;
+    status_json(&root)
+}
+
+pub fn commit_json(cwd: &str, message: &str) -> Result<Value, String> {
+    let message = message.trim();
+    if message.is_empty() { return Err("commit message is empty".into()); }
+    let root = repo_root(cwd)?;
+    if git(&root, &["diff", "--cached", "--name-only"])?.is_empty() { return Err("nothing staged".into()); }
+    git(&root, &["commit", "-m", message])?;
+    let sha = git(&root, &["rev-parse", "--short", "HEAD"])?;
+    let summary = git(&root, &["log", "-1", "--format=%s"])?;
+    Ok(json!({ "sha": String::from_utf8_lossy(&sha).trim(), "summary": String::from_utf8_lossy(&summary).trim() }))
+}
+
+pub fn push_json(cwd: &str) -> Result<Value, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let root = repo_root(cwd)?;
+    let args = if git(&root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).is_ok() {
+        vec!["push"]
+    } else {
+        let remotes = git(&root, &["remote"])?;
+        if !String::from_utf8_lossy(&remotes).lines().any(|r| r == "origin") {
+            return Err("no upstream and no origin remote".into());
+        }
+        vec!["push", "-u", "origin", "HEAD"]
+    };
+    let branch = String::from_utf8_lossy(&git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?).trim().to_string();
+    let mut command = hidden_command("git");
+    command.arg("-C").arg(&root).args(&args).env("GIT_TERMINAL_PROMPT", "0")
+        .stdout(Stdio::piped()).stderr(Stdio::piped());
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() { command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"); }
+    let mut child = command.spawn().map_err(|e| format!("git: {e}"))?;
+    let read = |mut pipe: Box<dyn Read + Send>| std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let mut buffer = [0; 4096];
+        while let Ok(n) = pipe.read(&mut buffer) {
+            if n == 0 { break; }
+            let remaining = 4096usize.saturating_sub(bytes.len());
+            bytes.extend_from_slice(&buffer[..n.min(remaining)]);
+        }
+        bytes
+    });
+    let stdout = read(Box::new(child.stdout.take().unwrap()));
+    let stderr = read(Box::new(child.stderr.take().unwrap()));
+    let start = Instant::now();
+    let mut status = None;
+    loop {
+        if status.is_none() { status = child.try_wait().map_err(|e| e.to_string())?; }
+        if status.is_some() && stdout.is_finished() && stderr.is_finished() { break; }
+        if start.elapsed() >= Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("push timed out".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut bytes = stderr.join().map_err(|_| "git output failed".to_string())?;
+    bytes.extend(stdout.join().map_err(|_| "git output failed".to_string())?);
+    let mut output = String::from_utf8_lossy(&bytes).trim().to_string();
+    if output.len() > 4096 {
+        let mut end = 4096;
+        while !output.is_char_boundary(end) { end -= 1; }
+        output.truncate(end);
+    }
+    if !status.unwrap().success() { return Err(if output.is_empty() { "git failed".into() } else { output }); }
+    let upstream = git(&root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?;
+    Ok(json!({ "branch": branch, "upstream": String::from_utf8_lossy(&upstream).trim(), "output": output }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_writes() {
+        let dir = std::env::temp_dir().join(format!("panorama-git-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let root = dir.to_str().unwrap();
+        git(root, &["init"]).unwrap();
+        git(root, &["config", "user.name", "Test"]).unwrap();
+        git(root, &["config", "user.email", "test@example.com"]).unwrap();
+        std::fs::write(dir.join("a"), "a").unwrap();
+        std::fs::write(dir.join("b"), "b").unwrap();
+        assert_eq!(commit_json(root, "  ").unwrap_err(), "commit message is empty");
+        assert_eq!(commit_json(root, "test").unwrap_err(), "nothing staged");
+        assert_eq!(stage_json(root, Some(vec!["../outside".into()]), false, false).unwrap_err(), "invalid path");
+        assert!(stage_json(root, Some(vec!["a".into()]), true, false).is_err());
+        assert!(stage_json(root, Some(vec![":(glob)*".into()]), false, false).is_err());
+        assert!(git(root, &["diff", "--cached", "--name-only"]).unwrap().is_empty());
+        stage_json(root, Some(vec!["a".into()]), false, false).unwrap();
+        assert_eq!(status_json(root).unwrap()["files"][0]["status"], "A ");
+        stage_json(root, Some(vec!["a".into()]), false, true).unwrap();
+        stage_json(root, None, true, false).unwrap();
+        stage_json(root, None, true, true).unwrap();
+        stage_json(root, None, true, false).unwrap();
+        let commit = commit_json(root, "  first commit  ").unwrap();
+        assert_eq!(commit["summary"], "first commit");
+        assert!(!commit["sha"].as_str().unwrap().is_empty());
+        assert_eq!(push_json(root).unwrap_err(), "no upstream and no origin remote");
+        std::fs::write(dir.join("a"), "changed").unwrap();
+        std::fs::write(dir.join("b"), "changed").unwrap();
+        stage_json(root, None, true, false).unwrap();
+        stage_json(root, Some(vec!["a".into()]), false, true).unwrap();
+        assert_eq!(git(root, &["diff", "--cached", "--name-only"]).unwrap(), b"b\n");
+        stage_json(root, None, true, true).unwrap();
+        assert_eq!(commit_json(root, "test").unwrap_err(), "nothing staged");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn parses_branch_tracking_and_renames() {
@@ -168,8 +284,8 @@ mod tests {
         assert_eq!(header.branch, "main");
         assert_eq!(header.upstream.as_deref(), Some("origin/main"));
         assert_eq!((header.ahead, header.behind), (2, 1));
-        let files: Vec<(char, &str)> = files.iter().map(|(s, p)| (*s, p.as_str())).collect();
-        assert_eq!(files, vec![('M', "src/a.rs"), ('R', "new.rs"), ('?', "notes.md"), ('U', "c.rs")]);
+        let files: Vec<(&str, &str)> = files.iter().map(|(s, p)| (s.as_str(), p.as_str())).collect();
+        assert_eq!(files, vec![(" M", "src/a.rs"), ("R ", "new.rs"), ("??", "notes.md"), ("UU", "c.rs")]);
     }
 
     #[test]

@@ -26,6 +26,10 @@ export interface TileOpenRequest {
   orchWorker?: boolean;
 }
 
+export type TileChangeRequest =
+  | { t: 'tile.rename'; tileId: string; title: string }
+  | { t: 'tile.close'; tileId: string };
+
 export interface MobilePairing {
   uri: string;
   code: string;

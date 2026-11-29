@@ -1,11 +1,12 @@
-import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import type { OrchNotification } from '~/usecase/util/orchNotify';
+import type { TileChangeRequest, TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 
 import { SIDECAR_WS } from '~/adapter/pty/sidecar.client';
 
 const RECONNECT_MS = 2000;
 
 type TileOpenHandler = (req: TileOpenRequest) => void;
+type TileChangeHandler = (req: TileChangeRequest) => void;
 type TileWakeHandler = (tileId: string) => void;
 type OrchChangedHandler = (runId: string) => void;
 type ConnectHandler = () => void;
@@ -29,6 +30,7 @@ interface AgentMailSub {
 }
 
 const tileOpenSubs = new Set<TileOpenHandler>();
+const tileChangeSubs = new Set<TileChangeHandler>();
 const tileWakeSubs = new Set<TileWakeHandler>();
 const orchSubs = new Set<OrchSub>();
 const orchNotifySubs = new Set<(event: OrchNotification) => void>();
@@ -43,7 +45,7 @@ export const getUserCap = (): string => userCap;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 const totalSubs = (): number =>
-  tileOpenSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + agentSubs.size + agentMailSubs.size;
+  tileOpenSubs.size + tileChangeSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + agentSubs.size + agentMailSubs.size;
 
 const dispatch = (data: string): void => {
   let msg: { t: string; tileId?: string; cwd?: string; group?: { id: string; title: string }; runId?: string; parties?: string[] };
@@ -56,6 +58,8 @@ const dispatch = (data: string): void => {
     userCap = (msg as { token?: string }).token ?? '';
   } else if (msg.t === 'tile.open') {
     for (const fn of tileOpenSubs) fn(msg as TileOpenRequest);
+  } else if (msg.t === 'tile.rename' || msg.t === 'tile.close') {
+    for (const fn of tileChangeSubs) fn(msg as TileChangeRequest);
   } else if (msg.t === 'tile.wake') {
     for (const fn of tileWakeSubs) fn(msg.tileId ?? '');
   } else if (msg.t === 'orch.changed') {
@@ -115,6 +119,15 @@ export const watchTileRequests = (onOpen: TileOpenHandler): (() => void) => {
   ensureConnected();
   return () => {
     tileOpenSubs.delete(onOpen);
+    maybeClose();
+  };
+};
+
+export const watchTileChanges = (onChange: TileChangeHandler): (() => void) => {
+  tileChangeSubs.add(onChange);
+  ensureConnected();
+  return () => {
+    tileChangeSubs.delete(onChange);
     maybeClose();
   };
 };

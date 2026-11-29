@@ -204,3 +204,41 @@ pub fn open_tile(cwd: &str, agent: Option<&str>) -> Result<Value, String> {
     }
     Ok(json!({ "tileId": tile_id }))
 }
+
+pub fn rename_tile(tile_id: &str, title: &str) -> Result<Value, String> {
+    let title: String = title.trim().chars().take(120).collect();
+    let event = json!({ "t": "tile.rename", "tileId": tile_id, "title": title });
+    channel().send(event.to_string()).map_err(|_| "Panorama window is not open".to_string())?;
+    Ok(json!({}))
+}
+
+pub fn close_tile(tile_id: &str) -> Result<Value, String> {
+    let event = json!({ "t": "tile.close", "tileId": tile_id });
+    channel().send(event.to_string()).map_err(|_| "Panorama window is not open".to_string())?;
+    Ok(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tile_change_events() {
+        let mut events = subscribe_events();
+        let tile_id = new_tile_id();
+        let title = format!("  {}  ", "é".repeat(121));
+        assert_eq!(rename_tile(&tile_id, &title), Ok(json!({})));
+        assert_eq!(close_tile(&tile_id), Ok(json!({})));
+        let mut received = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            let event: Value = serde_json::from_str(&event).unwrap();
+            if event["tileId"] == tile_id {
+                received.push(event);
+            }
+        }
+        assert_eq!(received, vec![
+            json!({ "t": "tile.rename", "tileId": tile_id, "title": "é".repeat(120) }),
+            json!({ "t": "tile.close", "tileId": tile_id }),
+        ]);
+    }
+}

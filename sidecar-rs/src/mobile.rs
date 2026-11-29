@@ -79,6 +79,9 @@ struct Device {
     paired_at: u64,
     push_token: Option<String>,
     desktop: bool,
+    only_when_away: bool,
+    sound: bool,
+    muted_tiles: Vec<String>,
 }
 
 struct State {
@@ -146,6 +149,22 @@ fn state_path() -> Option<PathBuf> {
     Some(panorama_dir()?.join("mobile.json"))
 }
 
+fn device_from_json(d: &Value) -> Option<Device> {
+    let muted_tiles: Vec<String> = d["mutedTiles"].as_array().into_iter().flatten()
+        .filter_map(|v| v.as_str().map(str::to_string)).collect();
+    Some(Device {
+        id: d["id"].as_str()?.to_string(),
+        name: d["name"].as_str().unwrap_or("Phone").to_string(),
+        public_key: decode_fixed(d["publicKey"].as_str()?)?,
+        paired_at: d["pairedAt"].as_u64().unwrap_or(0),
+        push_token: d["pushToken"].as_str().map(str::to_string),
+        desktop: d["desktop"].as_bool().unwrap_or(false),
+        only_when_away: d["onlyWhenAway"].as_bool().unwrap_or(true),
+        sound: d["sound"].as_bool().unwrap_or(true),
+        muted_tiles: muted_tiles.into_iter().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect(),
+    })
+}
+
 fn load_state() -> State {
     let saved: Value = state_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -155,17 +174,7 @@ fn load_state() -> State {
     let devices = saved["devices"]
         .as_array()
         .map(|list| {
-            list.iter()
-                .filter_map(|d| {
-                    Some(Device {
-                        id: d["id"].as_str()?.to_string(),
-                        name: d["name"].as_str().unwrap_or("Phone").to_string(),
-                        public_key: decode_fixed(d["publicKey"].as_str()?)?,
-                        paired_at: d["pairedAt"].as_u64().unwrap_or(0),
-                        push_token: d["pushToken"].as_str().map(str::to_string),
-                        desktop: d["desktop"].as_bool().unwrap_or(false),
-                    })
-                })
+            list.iter().filter_map(device_from_json)
                 .collect()
         })
         .unwrap_or_default();
@@ -202,6 +211,9 @@ fn save_state(st: &State) {
                 "pairedAt": d.paired_at,
                 "pushToken": d.push_token,
                 "desktop": d.desktop,
+                "onlyWhenAway": d.only_when_away,
+                "sound": d.sound,
+                "mutedTiles": d.muted_tiles,
             })
         })
         .collect();
@@ -489,6 +501,9 @@ fn pair_device(public_key: [u8; 32], code: &str, name: &str, desktop: bool) -> O
         paired_at: now_ms(),
         push_token: None,
         desktop,
+        only_when_away: true,
+        sound: true,
+        muted_tiles: Vec::new(),
     };
     let id = device.id.clone();
     st.devices.push(device);
@@ -1160,16 +1175,29 @@ fn tile_project(tile_id: &str) -> String {
         .to_string()
 }
 
+fn push_devices<'a>(devices: &'a [Device], tile_id: &str, desktop_in_use: bool) -> Vec<(&'a str, bool)> {
+    devices.iter()
+        .filter(|d| !d.muted_tiles.iter().any(|tile| tile == tile_id) && !(d.only_when_away && desktop_in_use))
+        .filter_map(|d| d.push_token.as_deref().map(|token| (token, d.sound)))
+        .collect()
+}
+
+fn set_push_sound(msg: &mut Value, sound: bool) {
+    if sound {
+        msg["sound"] = json!("default");
+    }
+}
+
 fn notify(tile_id: &str, title: &str, prompt: Option<&Value>) {
-    let (tokens, host_key) = {
+    let (devices, host_key) = {
         let st = state();
         if !st.enabled {
             return;
         }
-        let tokens: Vec<String> = st.devices.iter().filter_map(|d| d.push_token.clone()).collect();
-        (tokens, b64().encode(server_public_key(&st)))
+        (st.devices.clone(), b64().encode(server_public_key(&st)))
     };
-    if tokens.is_empty() || presence::desktop_in_use() {
+    let devices = push_devices(&devices, tile_id, presence::desktop_in_use());
+    if devices.is_empty() {
         return;
     }
     let project = tile_project(tile_id);
@@ -1178,14 +1206,13 @@ fn notify(tile_id: &str, title: &str, prompt: Option<&Value>) {
     let agent = read_binding_rec(tile_id)
         .and_then(|b| b["agent"].as_str().map(String::from))
         .unwrap_or_else(|| "claude".into());
-    let messages: Vec<Value> = tokens
+    let messages: Vec<Value> = devices
         .iter()
-        .map(|to| {
+        .map(|(to, sound)| {
             let mut msg = json!({
                 "to": to,
                 "title": title,
                 "body": body,
-                "sound": "default",
                 "priority": "high",
                 "channelId": PUSH_CHANNEL,
                 "tag": tile_id,
@@ -1200,6 +1227,7 @@ fn notify(tile_id: &str, title: &str, prompt: Option<&Value>) {
                     "kind": extra["kind"],
                 },
             });
+            set_push_sound(&mut msg, *sound);
             if extra["categoryId"].is_string() {
                 msg["categoryId"] = extra["categoryId"].clone();
             }
@@ -1448,8 +1476,18 @@ fn stop_run(tile_id: &str, kind: &str) {
     }
 }
 
+const METHODS: &[&str] = &[
+    "caps", "ping", "host.call", "tiles.list", "tile.open", "tile.rename", "tile.close",
+    "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
+    "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
+    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "term.input", "agent.answer",
+    "agent.attach", "agent.send", "push.register", "push.prefs", "push.setPrefs", "push.mute",
+    "agent.usage",
+];
+
 async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, String> {
     match method {
+        "caps" => Ok(json!({ "methods": METHODS })),
         "ping" => Ok(json!({})),
         "host.call" => {
             if !desktop_allowed(&subs.device_id) {
@@ -1464,6 +1502,8 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
 
         "tiles.list" => Ok(tiles_json().await),
         "tile.open" => ui::open_tile(str_param(p, "cwd")?, p["agent"].as_str()),
+        "tile.rename" => ui::rename_tile(str_param(p, "tileId")?, str_param(p, "title")?),
+        "tile.close" => ui::close_tile(str_param(p, "tileId")?),
         "run.list" => run_overview(str_param(p, "tileId")?).await,
         "run.start" => {
             let tile_id = str_param(p, "tileId")?;
@@ -1483,6 +1523,30 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let path = str_param(p, "path")?.to_string();
             blocking(move || git_glance::diff_json(&cwd, &path)).await
         }
+        "git.stage" | "git.unstage" => {
+            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let paths = match p.get("paths") {
+                None => None,
+                Some(value) => Some(value.as_array().ok_or("invalid paths")?.iter()
+                    .map(|path| path.as_str().map(str::to_string).ok_or("invalid path".to_string()))
+                    .collect::<Result<Vec<_>, _>>()?),
+            };
+            let all = match p.get("all") {
+                None => false,
+                Some(value) => value.as_bool().ok_or("invalid all")?,
+            };
+            let unstage = method == "git.unstage";
+            blocking(move || git_glance::stage_json(&cwd, paths, all, unstage)).await
+        }
+        "git.commit" => {
+            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let message = str_param(p, "message")?.to_string();
+            blocking(move || git_glance::commit_json(&cwd, &message)).await
+        }
+        "git.push" => {
+            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            blocking(move || git_glance::push_json(&cwd)).await
+        }
         "fs.list" => {
             let (cwd, path) = file_scope(str_param(p, "tileId")?, p["path"].as_str().unwrap_or_default()).await?;
             blocking(move || files::list_json(&cwd, &path)).await
@@ -1490,6 +1554,16 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         "fs.read" => {
             let (cwd, path) = file_scope(str_param(p, "tileId")?, str_param(p, "path")?).await?;
             blocking(move || files::read_json(&cwd, &path)).await
+        }
+        "fs.search" => {
+            let (cwd, _) = file_scope(str_param(p, "tileId")?, "").await?;
+            let query = str_param(p, "query")?.to_string();
+            let limit = p["limit"].as_u64().unwrap_or(100).min(200) as usize;
+            blocking(move || files::search_json(&cwd, &query, limit)).await
+        }
+        "fs.image" => {
+            let (cwd, path) = file_scope(str_param(p, "tileId")?, str_param(p, "path")?).await?;
+            blocking(move || files::image_json(&cwd, &path)).await
         }
         "term.subscribe" => {
             let tile_id = str_param(p, "tileId")?;
@@ -1566,6 +1640,32 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             }
             register_push(&subs.device_id, token);
             Ok(json!({}))
+        }
+        "push.prefs" | "push.setPrefs" | "push.mute" => {
+            let only_when_away = if method == "push.setPrefs" && !p["onlyWhenAway"].is_null() {
+                Some(p["onlyWhenAway"].as_bool().ok_or("invalid onlyWhenAway")?)
+            } else { None };
+            let sound = if method == "push.setPrefs" && !p["sound"].is_null() {
+                Some(p["sound"].as_bool().ok_or("invalid sound")?)
+            } else { None };
+            let mute = if method == "push.mute" {
+                Some((str_param(p, "tileId")?, p["muted"].as_bool().ok_or("invalid muted")?))
+            } else { None };
+            let mut st = state();
+            let device = st.devices.iter_mut().find(|d| d.id == subs.device_id).ok_or("device not found")?;
+            if let Some(value) = only_when_away { device.only_when_away = value; }
+            if let Some(value) = sound { device.sound = value; }
+            if let Some((tile, muted)) = mute {
+                if muted && !device.muted_tiles.iter().any(|id| id == tile) {
+                    device.muted_tiles.push(tile.to_string());
+                    if device.muted_tiles.len() > 500 { device.muted_tiles.remove(0); }
+                } else if !muted {
+                    device.muted_tiles.retain(|id| id != tile);
+                }
+            }
+            let result = json!({ "onlyWhenAway": device.only_when_away, "sound": device.sound, "mutedTiles": device.muted_tiles });
+            if method != "push.prefs" { save_state(&st); }
+            Ok(result)
         }
         "agent.usage" => {
             let tile_id = str_param(p, "tileId")?.to_string();
@@ -1811,6 +1911,23 @@ async fn serve_session(mut tx: Tx, mut rx: Rx, relay: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mobile_caps_match_dispatch() {
+        let source = include_str!("mobile.rs");
+        let dispatch = source.split("async fn dispatch(method:").nth(1).unwrap()
+            .split("async fn reply_for(").next().unwrap();
+        let mut arms: Vec<&str> = dispatch.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.starts_with('"').then(|| line.split(" =>").next().unwrap())
+            })
+            .flat_map(|arm| arm.split(" | ").map(|name| name.trim_matches('"')))
+            .collect();
+        let mut methods = super::METHODS.to_vec();
+        arms.sort_unstable();
+        methods.sort_unstable();
+        assert_eq!(methods, arms);
+    }
     #[tokio::test]
     async fn blocked_send_obeys_deadline() {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(20);
@@ -1899,6 +2016,29 @@ mod tests {
         record_live(br#"{"tileId":"live-test","turnId":"b","seq":1,"text":"next turn"}"#);
         assert_eq!(live_snapshot("live-test").unwrap()["text"], "next turn");
         assert!(live_snapshot("live-test").unwrap().get("tileId").is_none());
+    }
+
+    #[test]
+    fn push_device_defaults_and_filtering() {
+        let saved = json!({ "id": "one", "publicKey": b64().encode([0u8; 32]), "pushToken": "one" });
+        let mut one = device_from_json(&saved).unwrap();
+        assert!(one.only_when_away && one.sound && one.muted_tiles.is_empty());
+        let mut two = one.clone();
+        two.push_token = Some("two".into());
+        two.only_when_away = false;
+        two.sound = false;
+        let mut three = two.clone();
+        three.push_token = Some("three".into());
+        three.muted_tiles.push("tile".into());
+        one.muted_tiles.push("other".into());
+        let devices = vec![one, two, three];
+        assert_eq!(push_devices(&devices, "tile", true), vec![("two", false)]);
+        assert_eq!(push_devices(&devices, "tile", false), vec![("one", true), ("two", false)]);
+        let mut msg = json!({});
+        set_push_sound(&mut msg, false);
+        assert!(msg.get("sound").is_none());
+        set_push_sound(&mut msg, true);
+        assert_eq!(msg["sound"], "default");
     }
 
     #[test]

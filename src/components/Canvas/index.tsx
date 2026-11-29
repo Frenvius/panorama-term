@@ -23,7 +23,7 @@ import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import NoteToolbar from '~/components/Canvas/NoteToolbar';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { useCanvas } from '~/usecase/hooks/useCanvas';
-import { useRemoteTiles, useRemoteWake } from '~/usecase/hooks/useRemoteTiles';
+import { useRemoteTiles, useRemoteWake, useRemoteTileChanges } from '~/usecase/hooks/useRemoteTiles';
 import { useBackdrop } from '~/usecase/hooks/useBackdrop';
 import { writeNote } from '~/adapter/notes/notes.client';
 import { fileKey, splitKey } from '~/usecase/util/fileTree';
@@ -664,6 +664,10 @@ const Canvas = () => {
     if (activeId) void writeNote(activeId, id, next).catch(() => {});
   };
   const setTileTitle = (id: string, title: string) => patchTile(id, { userTitle: title || undefined });
+  useRemoteTileChanges(
+    (id, title) => { if (tilesR.current.some((tile) => tile.id === id)) setTileTitle(id, title); },
+    (id) => { if (tilesR.current.some((tile) => tile.id === id)) closeTile(id); }
+  );
   const togglePin = (id: string) => patchTile(id, { pinned: !tiles.find((t) => t.id === id)?.pinned });
   const toggleNoteRaw = (id: string) => {
     const next = !tiles.find((t) => t.id === id)?.renderOnly;
