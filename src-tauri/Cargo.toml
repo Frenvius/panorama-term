@@ -1,6 +1,6 @@
 [package]
 name = "panorama"
-version = "0.4.24"
+version = "0.4.25"
 description = "Infinite canvas of persistent terminal tiles"
 edition = "2021"
 license = "MIT"

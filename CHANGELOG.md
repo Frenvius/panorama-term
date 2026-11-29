@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.25]
+
+### Added
+- Phone: stage, unstage, commit and push from the Git screen (push asks for confirmation).
+- Phone: search files by name across the project and preview images.
+- Phone: rename or close a tile, and mute notifications per tile.
+- Phone: per-device notification settings for "only when away from the computer" and sound.
+- The phone asks the computer which features it supports, so new controls stay hidden on older versions.
+
 ## [0.4.24]
 
 ### Added
