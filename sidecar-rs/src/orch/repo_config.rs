@@ -191,21 +191,23 @@ fn remove_link_path(path: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
+fn native_path(path: &Path) -> Option<String> {
+    path.to_str().map(|s| s.replace('/', "\\"))
+}
+
 fn create_link(target: &Path, link: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let status = std::process::Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                link.to_str().ok_or_else(|| "non-UTF8 link path".to_string())?,
-                target.to_str().ok_or_else(|| "non-UTF8 target path".to_string())?,
-            ])
-            .status()
+        let link = native_path(link).ok_or_else(|| "non-UTF8 link path".to_string())?;
+        let target = native_path(target).ok_or_else(|| "non-UTF8 target path".to_string())?;
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &link, &target])
+            .output()
             .map_err(|e| format!("mklink: {e}"))?;
-        if !status.success() {
-            return Err(format!("mklink /J failed for '{}'", link.display()));
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("mklink /J failed for '{link}': {}", detail.trim()));
         }
         Ok(())
     }
@@ -360,6 +362,35 @@ mod tests {
         let result = unlink_recorded(&dir, "/fake/worktree");
         assert!(result.is_ok(), "no links.json must be a no-op");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn link_accepts_forward_slash_repo_path() {
+        let main_repo = tmp_dir("fwd-main");
+        init_git_with_ignore(&main_repo, "node_modules");
+        std::fs::create_dir_all(main_repo.join("node_modules").join("pkg")).unwrap();
+        let wt = tmp_dir("fwd-wt");
+        init_git_with_ignore(&wt, "node_modules");
+        let dispatch_dir = tmp_dir("fwd-dispatch");
+        let repo = main_repo.to_str().unwrap().replace('\\', "/");
+        let worktree = wt.to_str().unwrap().replace('\\', "/");
+        let config = RepoConfig {
+            link: vec![LinkEntry { path: "node_modules".to_string(), read_only: false }],
+            copy: vec![],
+            exclusive: vec![],
+        };
+        let result = materialize(MaterializeOpts {
+            repo: &repo,
+            worktree: &worktree,
+            dispatch_dir: &dispatch_dir,
+            config: &config,
+        });
+        assert!(result.is_ok(), "materialize failed: {:?}", result.err());
+        assert!(wt.join("node_modules").join("pkg").is_dir());
+        unlink_recorded(&dispatch_dir, &worktree).expect("unlink");
+        std::fs::remove_dir_all(&main_repo).ok();
+        std::fs::remove_dir_all(&wt).ok();
+        std::fs::remove_dir_all(&dispatch_dir).ok();
     }
 
     #[test]
