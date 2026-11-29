@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.24]
+
+### Added
+- Orchestration: accept a task by hand with `orch task-accept` or the Accept button on the board when its verification failed but the work is good.
+- The task card now tells the worker result apart from the verification result, showing the failed or timed-out check command.
+- The phone shows when Claude is compacting the conversation.
+- The phone receives the model label, file attachments, context usage and plan usage for each agent tile.
+
+### Fixed
+- Orchestration verify commands no longer always time out after a second brain instance started; a lost exit now fails fast with a clear message.
+- Worktree `link` entries work with repository paths written with forward slashes on Windows.
+- Phone notifications from the same tile replace each other instead of piling up.
+- Orchestration worker tiles no longer send phone notifications.
+
 ## [0.4.23]
 
 ### Fixed
