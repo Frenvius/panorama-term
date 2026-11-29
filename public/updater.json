@@ -1,23 +1,23 @@
 {
-  "version": "0.4.24",
-  "notes": "### Added\n- Orchestration: accept a task by hand with `orch task-accept` or the Accept button on the board when its verification failed but the work is good.\n- The task card now tells the worker result apart from the verification result, showing the failed or timed-out check command.\n- The phone shows when Claude is compacting the conversation.\n- The phone receives the model label, file attachments, context usage and plan usage for each agent tile.\n\n### Fixed\n- Orchestration verify commands no longer always time out after a second brain instance started; a lost exit now fails fast with a clear message.\n- Worktree `link` entries work with repository paths written with forward slashes on Windows.\n- Phone notifications from the same tile replace each other instead of piling up.\n- Orchestration worker tiles no longer send phone notifications.",
-  "pub_date": "2026-11-29T06:38:51Z",
+  "version": "0.4.25",
+  "notes": "### Added\n- Phone: stage, unstage, commit and push from the Git screen (push asks for confirmation).\n- Phone: search files by name across the project and preview images.\n- Phone: rename or close a tile, and mute notifications per tile.\n- Phone: per-device notification settings for \"only when away from the computer\" and sound.\n- The phone asks the computer which features it supports, so new controls stay hidden on older versions.",
+  "pub_date": "2026-11-29T16:23:38Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.24/Panorama_0.4.24_aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGxWbUlBZXRBSHJwYmpwTGVobEszWjZ4TGlYWEFXWEZxVHFCSWhKWHZxWDBiOCtnVlhOQlhkb1k2dk9MUkN5OW5IMjFtZ0Z1Qk8yVFhFTXpWVGdxa1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTMzMDI5CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4yNApDQys4eHhlLzR5QmsrNXl2RCs3eXJaWlhESnNiMDJmREtQc0JNZE9MQXNHeHRxNHAxUEJCcDhxZnNkSDgyMURSNTIxdk5nakJackwrYXpMNkZ5dG5BQT09Cg=="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.25/Panorama_0.4.25_aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHRUUGxVOWlaLzNCSjlIUnVWUE4vRmRPQ2k0bE1WWnFyRjRSRGlobTRDT2tuejlQeWg1K24zMThLc0hKRkd0ZjVJVnNCSng0MVloLytmNStLL25XWWdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY5MjIxCWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4yNQphdzhjQmt0dExaSmkzK1ZsbjJHeVVhWFF6bVBMSjk3NE1pUktLQnV6NHpxVFBiR2M1aVNiRGZ3RGcyT2w1MHBsaitVOGFGTnlNVUpYWTVJa2Vyc2hCZz09Cg=="
     },
     "darwin-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.24/Panorama_0.4.24_x64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGt2SnowVlljeU5VU3F4emFJVjhXNCtPRm15VTQxVUNkYzRxQ2dDTS8rQ3BIZ1p0QWhYZU9mNUVOWktCRWJUU0FnQWxKOG1VQTVkcWJtR0RGRHRFUlFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTMzMTQ5CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4yNAp1MDBZUTFNWXUrWkN4cFQvaTRsSWRuRnkrVzVGSUJLV2lER2Qwa3RHSktlZTJ1aVErbDRscE5mNjYyLzd3bWdkZGRhbkhNQmEwaElRZGx2eXdlUmtDdz09Cg=="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.25/Panorama_0.4.25_x64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGxoeUFGbGlBZjN5bnFTK2JUeXQwOWJPWUFxMGVKbThSRUlwQUJWakgrS3ZKaWtlYW5meDJOM2Q0Z2Y5M0JYYnltcWFhRlhQcUdGRmpLdVVYUUlEWVE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY5MzA5CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4yNQpsR21iTXY0Q1RwekpGL0pERDhzREE5aFpNam5IcVN1cFl3WEltS1FiZ2tSWXdrTFdaQ0FZQVcrQ1RCa2N0Qk5kOU9lVEpRYXpFaEJsZ251RG1QRWRCQT09Cg=="
     },
     "linux-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.24/Panorama_0.4.24_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGtvdlJTWkVsVnQrM0wva3dGa3NpOVI2Q0E2MExLYm02SzcvUWdyU0ErMVVJYk4vRU1QVDZoTHYwcUo3SmM1U1N4QTYxNG1LZ2NzU090OVptNTRMNUFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTM0MjAzCWZpbGU6UGFub3JhbWFfMC40LjI0X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC40LjI0CjZYcFJwdEpkMDZLVnpOc2JOZDVmdUdXQ0E3ZTZ4TERKekZaVy9xd1NrOWlwWVVNY1RPZDNZUWEwUlRHSnhzd0hHb2pmdzZYeEV3TFlYYURvSGt0dEJBPT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.25/Panorama_0.4.25_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGtKK2xoZCtKRi9Lc1F0U3BHdlRyT2RzbENWL3VyakxVRlpMd2h2STZQczNGUkRiVXJld0oyc2IxT09LTDVmOXVHU0dXT0FQelMwM1huMUwxQmJwSkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY5MjYwCWZpbGU6UGFub3JhbWFfMC40LjI1X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC40LjI1CiszTFk4VjZBY0RqUWFQYlM1TlQ0OHhuaUU1SFJjMkl6WnpmMUNJNHVaQUVLY3BjQktBR0lleWNYTjl2dkRBQXYvNEpSSXRuTU95U0FGUDIrMjNYU0JRPT0K"
     },
     "windows-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.24/Panorama_0.4.24_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVG4wYjNHWjZRL0w4NTlKQXMwUUxBdEJUbUZhUnJXSjZQd0FCb0ZHdUNROENIZlpLRExIVWN5L1VGUnlQS29vTzhDM1l2SDJKU2p4ZFlvbkhha09QNEFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTM0MzEwCWZpbGU6UGFub3JhbWFfMC40LjI0X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjQuMjQKNUNySmVKbjh2QStxaFlmMEM0d0VSUmo4Y0dkakhJMkFiOXRHRTdieEMrU3BUQk5LK3BSVXBaK2RFWjRKdDA1YjAzNTNjYjRtWElieE84bERXaU1CQmc9PQo="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.25/Panorama_0.4.25_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHJDZlV3VU5jQUI2OFc3N3Q1SnRzZU5oU2hMLzV0UDhrVTZybUFkK08yOHh0dWlydlNZQWtSaDFlTFNGUjBGZWpiMW5ScGFNZTFhK3pLeDBBOXJFeFFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY5MzIwCWZpbGU6UGFub3JhbWFfMC40LjI1X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjQuMjUKa29iRW5TODQ0YVhKb1o4ZEJuT1BsMkROZjkxSTRlZ09pY0xwand5Z3VsbFc3M3NwRVNBRzNCUENhNzZvV3BZSTMzU2IzajdkSDdCWmMrSmUzRWdWQmc9PQo="
     }
   }
 }
