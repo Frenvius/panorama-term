@@ -971,6 +971,14 @@ fn agent_statuses() -> MutexGuard<'static, HashMap<String, Value>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+fn agent_compactings() -> MutexGuard<'static, HashMap<String, bool>> {
+    static COMPACTING: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    COMPACTING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn record_status(tile_id: &str, status: &Value) {
     if !status.is_string() {
         return;
@@ -980,13 +988,26 @@ pub fn record_status(tile_id: &str, status: &Value) {
     }
     if status == "exited" {
         agent_statuses().remove(tile_id);
+        agent_compactings().remove(tile_id);
         return;
     }
     agent_statuses().insert(tile_id.to_string(), status.clone());
 }
 
+pub fn record_compacting(tile_id: &str, compacting: bool) {
+    if compacting {
+        agent_compactings().insert(tile_id.to_string(), true);
+    } else {
+        agent_compactings().remove(tile_id);
+    }
+}
+
 fn agent_status(tile_id: &str) -> Value {
     agent_statuses().get(tile_id).cloned().unwrap_or(Value::Null)
+}
+
+fn agent_compacting(tile_id: &str) -> bool {
+    agent_compactings().get(tile_id).copied().unwrap_or(false)
 }
 
 pub(crate) fn model_label_from(model_id: &str, catalog: Option<&Vec<Value>>) -> String {
@@ -1168,7 +1189,9 @@ fn notify(tile_id: &str, title: &str, prompt: Option<&Value>) {
                 "priority": "high",
                 "channelId": PUSH_CHANNEL,
                 "tag": tile_id,
+                "collapseId": tile_id,
                 "data": {
+                    "tag": tile_id,
                     "hostKey": host_key,
                     "tileId": tile_id,
                     "title": project,
@@ -1274,6 +1297,7 @@ struct ChatCursor {
     session_id: String,
     offset: u64,
     status: Value,
+    compacting: bool,
     prompt: Value,
     model: Value,
     effort: Value,
@@ -1305,10 +1329,12 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
     let model = agent_model_label(tile_id);
     let effort = agent_effort(tile_id);
     let context = agent_context(tile_id);
+    let compacting = agent_compacting(tile_id);
     let next = ChatCursor {
         session_id: session_id.clone(),
         offset: chunk.offset,
         status: agent_status(tile_id),
+        compacting,
         prompt: prompt::current(tile_id),
         model: model.clone(),
         effort: effort.clone(),
@@ -1320,6 +1346,7 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
         "offset": chunk.offset,
         "items": chunk.items,
         "status": next.status,
+        "compacting": compacting,
         "prompt": next.prompt,
         "model": model,
         "effort": effort,
@@ -1338,6 +1365,7 @@ fn chat_changed(tile_id: &str, cursor: &ChatCursor) -> bool {
     session_id != cursor.session_id
         || grown
         || agent_status(tile_id) != cursor.status
+        || agent_compacting(tile_id) != cursor.compacting
         || prompt::current(tile_id) != cursor.prompt
         || agent_model_label(tile_id) != cursor.model
         || agent_effort(tile_id) != cursor.effort
@@ -2048,5 +2076,19 @@ mod tests {
         assert_eq!(model_label_from("claude-haiku-4-5", cat), "Claude Haiku 4.5 \u{00b7} 48k");
         assert_eq!(model_label_from("unknown-model", cat), "unknown-model");
         assert_eq!(model_label_from("claude-sonnet-4-6", None), "claude-sonnet-4-6");
+    }
+
+    #[test]
+    fn compacting_set_clear_and_exited_cleanup() {
+        let tile = "tile-compact-test";
+        assert!(!agent_compacting(tile));
+        record_compacting(tile, true);
+        assert!(agent_compacting(tile));
+        record_compacting(tile, false);
+        assert!(!agent_compacting(tile));
+        record_compacting(tile, true);
+        assert!(agent_compacting(tile));
+        record_status(tile, &serde_json::json!("exited"));
+        assert!(!agent_compacting(tile));
     }
 }

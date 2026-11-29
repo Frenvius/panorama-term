@@ -2250,6 +2250,11 @@ fn handle_agent_status(body: &[u8]) {
     }
     if from_mod || from_codex || from_agy {
         mobile::record_status(&tile_id, &v["status"]);
+        if from_mod {
+            if let Some(c) = v["compacting"].as_bool() {
+                mobile::record_compacting(&tile_id, c);
+            }
+        }
     }
     let msg = if from_mod || from_codex || from_agy {
         agent_state_ws_msg(&v.to_string())

@@ -393,6 +393,14 @@ export const register: Register = (on) => {
 
   on('session.compact', async ($, e, next) => {
     await closeCommandDialog($)
+    if (e.trigger === 'manual' || e.trigger === 'auto') {
+      await post($, { compacting: true })
+      try {
+        return await next(e)
+      } finally {
+        await post($, { compacting: false })
+      }
+    }
     return next(e)
   })
 
