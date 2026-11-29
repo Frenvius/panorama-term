@@ -7,10 +7,11 @@ import MarkdownView from '~/components/MarkdownView';
 import EditForm from './EditForm';
 import styles from './styles.module.scss';
 import ReopenForm from './ReopenForm';
+import AcceptForm from './AcceptForm';
 import CardButton from './CardButton';
 import RoutingInfo from './RoutingInfo';
 import { latestDispatch } from '../columns';
-import { cancelTask, updateTask, startWorker, workerStop, resolveConflict, OrchError } from '~/adapter/orch/orch.client';
+import { cancelTask, updateTask, taskAccept, startWorker, workerStop, resolveConflict, OrchError } from '~/adapter/orch/orch.client';
 import { totalCost, formatDuration, conflictFiles } from '~/usecase/util/orch';
 import { waitLabel, decisionLine } from '~/usecase/util/orchRouting';
 import { requestOrchDiff, requestShowWorker } from '~/usecase/util/orchBoardRequest';
@@ -26,7 +27,17 @@ export interface TaskCardProps {
   runBaseSha?: string;
 }
 
-type InlineView = 'reopen' | 'edit' | 'confirm-retry' | 'report' | 'routing' | null;
+type InlineView = 'reopen' | 'edit' | 'confirm-retry' | 'report' | 'routing' | 'accept' | null;
+
+type Verification = NonNullable<Dispatch['verifications']>[number];
+
+const verifyFailureLine = (v: Verification | undefined): string => {
+  if (!v) return 'Worker done, verification failed';
+  if (v.timedOut) return `Worker done, verification timed out: ${v.command}`;
+  return `Worker done, verification failed: ${v.command} (exit ${v.exitCode ?? 'unknown'})`;
+};
+
+const conflictLabel = (count: number) => `Merge conflict: ${count} ${count === 1 ? 'file' : 'files'}`;
 
 const FLAGGED_STATUS: Partial<Record<Task['status'], string>> = {
   failed: 'failed',
@@ -52,7 +63,10 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
   const flag = FLAGGED_STATUS[task.status];
   const conflicted = conflictFiles(task);
   const hasConflict = conflicted.length > 0;
-  const flagLabel = hasConflict ? `Merge conflict: ${conflicted.length} ${conflicted.length === 1 ? 'file' : 'files'}` : flag;
+  const isVerifyFailed = task.status === 'failed' && dispatch?.status === 'reported';
+  const lastVerification = isVerifyFailed ? dispatch?.verifications?.at(-1) : undefined;
+  const verifyFlag = isVerifyFailed ? 'verify failed' : flag;
+  const flagLabel = hasConflict ? conflictLabel(conflicted.length) : verifyFlag;
   const failureReason = dispatch?.summary ? dispatch.summary.split('\n')[0] : null;
   const decision = dispatch ? decisionLine(dispatch) : null;
   const hasRouting = task.routing === 1 && dispatches.some((d) => d.taskId === task.id);
@@ -222,6 +236,20 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
 
   const handleInlineCancel = () => setInlineView(null);
 
+  const handleVerifyAcceptClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setInlineView('accept');
+  };
+
+  const handleAcceptSubmit = (note: string) => {
+    setActionError(null);
+    setActing(true);
+    taskAccept({ runId, taskId: task.id, note, by: 'user' })
+      .then(() => setInlineView(null))
+      .catch((err) => setActionError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setActing(false));
+  };
+
   const isClickable = live && !!dispatch?.tileId;
   const hasDiff = fileCount > 0;
   const hasMeta = !!(flag || task.role || profile || elapsed || task.attempts > 1 || hasDiff || taskCost != null);
@@ -285,11 +313,13 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
         <>
           {showBtn}
           <CardButton label="Stop worker" icon={Square} tone="stop" onClick={handleStopWorker} />
+          {isVerifyFailed && <CardButton label="Accept" icon={Check} tone="accept" disabled={acting} onClick={handleVerifyAcceptClick} />}
         </>
       )}
 
       {task.status === 'failed' && !isClickable && (
         <>
+          {isVerifyFailed && <CardButton label="Accept" icon={Check} tone="accept" disabled={acting} onClick={handleVerifyAcceptClick} />}
           <CardButton
             tone="play"
             label="Retry"
@@ -349,7 +379,13 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
         </div>
       )}
 
-      {task.status === 'failed' && live && inlineView === null && (
+      {isVerifyFailed && inlineView === null && (
+        <div className={styles.infoMsg}>
+          {verifyFailureLine(lastVerification)}
+        </div>
+      )}
+
+      {task.status === 'failed' && !isVerifyFailed && live && inlineView === null && (
         <div className={styles.infoMsg}>failed, but the agent is still running</div>
       )}
 
@@ -362,6 +398,10 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
 
       {inlineView === 'reopen' && (
         <ReopenForm onSubmit={handleReopenSubmit} onCancel={handleInlineCancel} submitting={acting} />
+      )}
+
+      {inlineView === 'accept' && (
+        <AcceptForm onSubmit={handleAcceptSubmit} onCancel={handleInlineCancel} submitting={acting} />
       )}
 
       {inlineView === 'edit' && (

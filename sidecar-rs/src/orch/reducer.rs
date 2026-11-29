@@ -427,6 +427,13 @@ pub enum Cmd {
         task_id: String,
         now: u64,
     },
+    TaskAccept {
+        run_id: String,
+        task_id: String,
+        note: String,
+        by: String,
+        now: u64,
+    },
     TaskWait {
         run_id: String,
         task_id: String,
@@ -1259,6 +1266,48 @@ impl State {
                 }))
             }
 
+            Cmd::TaskAccept { run_id, task_id, note, by, now } => {
+                let Some(entry) = self.runs.get(run_id.as_str()) else {
+                    return ApplyResult::Err(OrchError::NotFound("run not found".into()));
+                };
+                if entry.run.status.is_terminal() {
+                    return ApplyResult::Err(OrchError::Conflict("run is terminal".into()));
+                }
+                let Some(task) = entry.tasks.get(task_id.as_str()) else {
+                    return ApplyResult::Err(OrchError::NotFound("task not found".into()));
+                };
+                if note.trim().is_empty() {
+                    return ApplyResult::Err(OrchError::BadRequest("note must not be empty".into()));
+                }
+                let ok = match &task.status {
+                    TaskStatus::Review | TaskStatus::Verifying => true,
+                    TaskStatus::Failed => entry.latest_dispatch_for_task(task_id.as_str())
+                        .is_some_and(|d| d.status == DispatchStatus::Reported),
+                    _ => false,
+                };
+                if !ok {
+                    let detail = if task.status == TaskStatus::Failed {
+                        let ds = entry.latest_dispatch_for_task(task_id.as_str())
+                            .and_then(|d| serde_json::to_string(&d.status).ok())
+                            .map(|s| s.trim_matches('"').to_string())
+                            .unwrap_or_else(|| "no dispatch".to_string());
+                        format!("failed (dispatch is {ds})")
+                    } else {
+                        serde_json::to_string(&task.status)
+                            .map(|s| s.trim_matches('"').to_string())
+                            .unwrap_or_else(|_| format!("{:?}", task.status))
+                    };
+                    return ApplyResult::Err(OrchError::Conflict(format!(
+                        "task-accept needs a task whose worker reported; {} is {}", task_id, detail
+                    )));
+                }
+                let msg_seq = entry.next_msg_seq();
+                ApplyResult::Ok("task-accept".into(), serde_json::json!({
+                    "runId": run_id, "taskId": task_id, "note": note, "by": by,
+                    "msgSeq": msg_seq, "now": now
+                }))
+            }
+
             Cmd::RunCoordinatorCost { run_id, cost_usd, now } => {
                 if !self.runs.contains_key(run_id.as_str()) {
                     return ApplyResult::Err(OrchError::NotFound("run not found".into()));
@@ -1312,6 +1361,7 @@ impl State {
             "task-verified" => self.replay_task_verified(data),
             "task-verification-failed" => self.replay_task_verification_failed(data),
             "task-re-verify" => self.replay_task_re_verify(data),
+            "task-accept" => self.replay_task_accept(data),
             "run-coordinator-cost" => self.replay_run_coordinator_cost(data),
             "run-coordinator-baseline" => self.replay_run_coordinator_baseline(data),
             "task-wait" => self.replay_task_wait(data),
@@ -2088,6 +2138,41 @@ impl State {
         if let Some(task) = entry.tasks.get_mut(&task_id) {
             task.status = TaskStatus::Verifying;
             task.updated_at = now;
+        }
+        Ok(())
+    }
+
+    fn replay_task_accept(&mut self, data: &Value) -> Result<(), String> {
+        let run_id = str_field(data, "runId");
+        let task_id = str_field(data, "taskId");
+        if run_id.is_empty() { return Err("task-accept: empty runId".into()); }
+        if task_id.is_empty() { return Err("task-accept: empty taskId".into()); }
+        let now = u64_field(data, "now");
+        let note = data["note"].as_str().unwrap_or("");
+        let by = data["by"].as_str().unwrap_or("user");
+        let Some(entry) = self.runs.get_mut(&run_id) else { return Ok(()) };
+        if let Some(task) = entry.tasks.get_mut(&task_id) {
+            task.status = TaskStatus::Completed;
+            task.result = Some(format!("Accepted manually: {note}"));
+            task.last_failure = None;
+            task.updated_at = now;
+        }
+        let msg_seq = data["msgSeq"].as_u64().unwrap_or(0) as u32;
+        let msg = Message {
+            seq: msg_seq,
+            from: "user".to_string(),
+            to: "coordinator".to_string(),
+            msg_type: "task_accepted_manually".to_string(),
+            task_id: Some(task_id.clone()),
+            dispatch_id: None,
+            reply_to: None,
+            body: Some(format!("task {task_id} accepted manually by {by}: {note}")),
+            at: now,
+            acked: false,
+        };
+        entry.messages.push(msg);
+        if msg_seq > entry.msg_seq {
+            entry.msg_seq = msg_seq;
         }
         Ok(())
     }
@@ -4700,5 +4785,100 @@ mod tests {
         assert_eq!(serde_json::to_value(TaskStatus::Waiting).unwrap(), "waiting");
         assert_eq!(serde_json::to_value(Trigger::Escalation).unwrap(), "escalation");
         assert_eq!(serde_json::to_value(WaitKind::Intervention).unwrap(), "intervention");
+    }
+
+    fn mk_failed_reported(state: &mut State, run_id: &str, task_id: &str) -> String {
+        let dispatch_id = mk_dispatch(state, run_id, task_id, 1);
+        let seq = state.runs[run_id].next_msg_seq();
+        let worker_done = Cmd::Send {
+            run_id: run_id.into(), seq, from: dispatch_id.clone(),
+            to: vec!["coordinator".into()], msg_type: "worker_done".into(),
+            task_id: None, dispatch_id: None, reply_to: None,
+            body: None, outcome: Some("succeeded".into()),
+            files_modified: vec![], summary: None, now: ts(),
+        };
+        match state.apply(&worker_done) {
+            ApplyResult::Ok(k, d) | ApplyResult::Stale(k, d) => {
+                state.replay(&k, &d).expect("worker_done replay")
+            }
+            ApplyResult::Err(e) => panic!("worker_done failed: {}", e.message()),
+        }
+        let seq2 = state.runs[run_id].next_msg_seq();
+        let vfail = Cmd::TaskVerificationFailed {
+            run_id: run_id.into(), task_id: task_id.into(),
+            dispatch_id: dispatch_id.clone(), command: "bun test".into(),
+            exit_code: Some(1), timed_out: false, tail: "FAIL".into(),
+            msg_seq: seq2, now: ts(),
+        };
+        match state.apply(&vfail) {
+            ApplyResult::Ok(k, d) => state.replay(&k, &d).expect("vfail replay"),
+            _ => panic!("task-verification-failed failed"),
+        }
+        dispatch_id
+    }
+
+    #[test]
+    fn task_accept_from_failed_reported_completes() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        mk_task_with_verify(&mut s, "r1", "t1", false);
+        mk_failed_reported(&mut s, "r1", "t1");
+        assert_eq!(s.runs["r1"].tasks["t1"].status, TaskStatus::Failed);
+        assert_eq!(s.runs["r1"].dispatches["r1.t1.1"].status, DispatchStatus::Reported);
+
+        let cmd = Cmd::TaskAccept { run_id: "r1".into(), task_id: "t1".into(), note: "verified by hand".into(), by: "user".into(), now: ts() };
+        commit_cmd(&mut s, cmd).unwrap();
+        assert_eq!(s.runs["r1"].tasks["t1"].status, TaskStatus::Completed);
+        assert_eq!(s.runs["r1"].tasks["t1"].result.as_deref(), Some("Accepted manually: verified by hand"));
+    }
+
+    #[test]
+    fn task_accept_then_run_set_status_completed_succeeds() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        mk_task_with_verify(&mut s, "r1", "t1", false);
+        mk_failed_reported(&mut s, "r1", "t1");
+
+        let cmd = Cmd::TaskAccept { run_id: "r1".into(), task_id: "t1".into(), note: "ok".into(), by: "user".into(), now: ts() };
+        commit_cmd(&mut s, cmd).unwrap();
+
+        let complete = Cmd::RunSetStatus { run_id: "r1".into(), status: RunStatus::Completed, now: ts() };
+        assert!(commit_cmd(&mut s, complete).is_ok());
+    }
+
+    #[test]
+    fn task_accept_from_pending_refused() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        mk_task(&mut s, "r1", "t1", vec![]);
+        let cmd = Cmd::TaskAccept { run_id: "r1".into(), task_id: "t1".into(), note: "note".into(), by: "user".into(), now: ts() };
+        assert!(matches!(s.apply(&cmd), ApplyResult::Err(OrchError::Conflict(_))));
+    }
+
+    #[test]
+    fn task_accept_with_empty_note_refused() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        mk_task_with_verify(&mut s, "r1", "t1", false);
+        mk_failed_reported(&mut s, "r1", "t1");
+        let cmd = Cmd::TaskAccept { run_id: "r1".into(), task_id: "t1".into(), note: "  ".into(), by: "user".into(), now: ts() };
+        assert!(matches!(s.apply(&cmd), ApplyResult::Err(OrchError::BadRequest(_))));
+    }
+
+    #[test]
+    fn task_accept_replay_reproduces_completed_and_result() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        mk_task_with_verify(&mut s, "r1", "t1", false);
+        mk_failed_reported(&mut s, "r1", "t1");
+
+        let cmd = Cmd::TaskAccept { run_id: "r1".into(), task_id: "t1".into(), note: "it passed".into(), by: "user".into(), now: ts() };
+        let (kind, event) = match s.apply(&cmd) {
+            ApplyResult::Ok(k, d) => (k, d),
+            _ => panic!("task-accept apply failed"),
+        };
+        s.replay(&kind, &event).expect("task-accept replay");
+        assert_eq!(s.runs["r1"].tasks["t1"].status, TaskStatus::Completed);
+        assert_eq!(s.runs["r1"].tasks["t1"].result.as_deref(), Some("Accepted manually: it passed"));
     }
 }

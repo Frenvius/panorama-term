@@ -186,6 +186,16 @@ export interface WorkerStopOpts {
 export const workerStop = (opts: WorkerStopOpts): Promise<void> =>
   post('worker-stop', opts).then(() => undefined);
 
+export interface TaskAcceptOpts {
+  runId: string;
+  taskId: string;
+  note: string;
+  by: string;
+}
+
+export const taskAccept = (opts: TaskAcceptOpts): Promise<void> =>
+  post('task-accept', opts).then(() => undefined);
+
 export const aiCommitMessage = (repo: string, files: string[]): Promise<string> =>
   post<{ message: string }>('ai-commit-message', { repo, files }).then((r) => r.message);
 

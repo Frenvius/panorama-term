@@ -632,6 +632,7 @@ pub async fn handle(command: &str, body: &[u8]) -> String {
         "worker-read" => handle_worker_read(body),
         "worker-transcript" => handle_worker_transcript(body),
         "worker-send" => handle_worker_send(body),
+        "task-accept" => handle_task_accept(body).await,
         "task-cancel" => handle_task_cancel(body).await,
         "worker-stop" => handle_worker_stop(body).await,
         "worker-release" => handle_worker_release(body).await,
@@ -1863,6 +1864,56 @@ async fn handle_task_update(body: &[u8]) -> String {
             ok_resp(serde_json::json!({}))
         }
         CommitResult::Stale => err_resp("stale", "task update stale"),
+        CommitResult::Err(e) => err_from_str(&e),
+    }
+}
+
+async fn handle_task_accept(body: &[u8]) -> String {
+    let v = match parse_body(body) { Ok(v) => v, Err(e) => return e };
+    let run_id = v["runId"].as_str().unwrap_or("").to_string();
+    let task_id = v["taskId"].as_str().unwrap_or("").to_string();
+    let note = v["note"].as_str().unwrap_or("").to_string();
+    if run_id.is_empty() || task_id.is_empty() {
+        return err_resp("bad_request", "runId and taskId required");
+    }
+    if note.trim().is_empty() {
+        return err_resp("bad_request", "note must not be empty");
+    }
+    let by = v["by"].as_str().unwrap_or("user").to_string();
+    let now = unix_ms();
+    let run_id_c = run_id.clone();
+    let task_id_c = task_id.clone();
+    let note_c = note.clone();
+    let by_c = by.clone();
+    let commit_result = commit(move |_| {
+        Ok(Cmd::TaskAccept { run_id: run_id_c, task_id: task_id_c, note: note_c, by: by_c, now })
+    }, run_id.clone()).await;
+
+    match commit_result {
+        CommitResult::Ok(_) => {
+            let (dispatch_id, tile_id) = {
+                let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+                guard.runs.get(&run_id)
+                    .and_then(|e| e.latest_dispatch_for_task(&task_id))
+                    .map(|d| (d.id.clone(), d.tile_id.clone().unwrap_or_default()))
+                    .unwrap_or_default()
+            };
+            if !tile_id.is_empty() && crate::lookup_live(&tile_id).is_some() {
+                stop_worker_session(&run_id, &dispatch_id, &tile_id);
+            }
+            let coord_tile = {
+                let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+                guard.runs.get(&run_id).and_then(|e| e.run.coordinator_tile.clone())
+            };
+            if by == "user" && coord_tile.is_some() {
+                let body_str = format!("user manually accepted {task_id}; note: {note}");
+                if let Err(e) = notify_coordinator_from_user(&run_id, &task_id, body_str).await {
+                    return err_resp("io", &format!("task accepted, but the coordinator was not notified: {e}"));
+                }
+            }
+            ok_resp(serde_json::json!({}))
+        }
+        CommitResult::Stale => err_resp("stale", "task accept stale"),
         CommitResult::Err(e) => err_from_str(&e),
     }
 }
