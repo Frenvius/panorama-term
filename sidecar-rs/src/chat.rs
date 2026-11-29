@@ -259,7 +259,7 @@ fn entry_items(entry: &Value) -> Vec<Value> {
             match (role, block["type"].as_str()?) {
                 ("user", "text") => {
                     let text = user_text(block["text"].as_str()?)?;
-                    Some(json!({ "id": key, "kind": "user", "text": text }))
+                    Some(json!({ "id": key, "kind": "user", "text": text, "parent": entry["parentUuid"] }))
                 }
                 ("user", "tool_result") => Some(json!({
                     "id": key,
@@ -359,6 +359,19 @@ mod tests {
         assert_eq!(items[2]["detail"], "git  status");
         assert_eq!(items[3]["isError"], true);
         assert_eq!(items[3]["output"], "fatal: not a repo");
+    }
+
+    #[test]
+    fn user_items_carry_parent_for_rewound_prompts() {
+        let raw = [
+            r#"{"type":"user","uuid":"u1","parentUuid":"p0","message":{"content":"commit"}}"#,
+            r#"{"type":"user","uuid":"u2","parentUuid":"p0","message":{"content":"commit all"}}"#,
+        ]
+        .join("
+");
+        let items = parse_lines(&raw);
+        assert_eq!(items[0]["parent"], "p0");
+        assert_eq!(items[1]["parent"], "p0");
     }
 
     #[test]
