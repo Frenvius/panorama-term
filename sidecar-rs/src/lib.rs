@@ -499,6 +499,12 @@ pub fn host_main() {
     host::run_host_server(host_port());
 }
 
+fn bind_brain_port() -> std::io::Result<TcpListener> {
+    let std_listener = std::net::TcpListener::bind(("127.0.0.1", port()))?;
+    std_listener.set_nonblocking(true)?;
+    TcpListener::from_std(std_listener)
+}
+
 pub async fn brain_main() {
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() != Some(DAEMON_ARG) {
@@ -507,6 +513,14 @@ pub async fn brain_main() {
     if let Some(path) = fresh_path() {
         std::env::set_var("PATH", path);
     }
+    // a second brain must exit before it connects to the host: the host routes exit events to its newest client
+    let listener = match bind_brain_port() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[brain] port {} unavailable, another brain is running: {e}", port());
+            return;
+        }
+    };
     orch::cli_env::prewarm();
     tokio::task::block_in_place(|| reconnect_sessions());
     uninstall_claude_hook();
@@ -515,9 +529,6 @@ pub async fn brain_main() {
     install_kimi_statusline();
     install_agy_hooks();
     install_codex_shims();
-    let listener = TcpListener::bind(("127.0.0.1", port()))
-        .await
-        .expect("bind sidecar port");
     if let Err(e) = service_bridge::init() { eprintln!("[host service] {e}"); }
     mobile::boot();
     tokio::task::block_in_place(|| orch::init());

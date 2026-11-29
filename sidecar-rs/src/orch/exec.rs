@@ -19,7 +19,11 @@ pub(crate) trait ExecBackend: Send + Sync {
     fn is_exited(&self, tile: &str) -> Option<i64>;
     fn stop_tile(&self, tile: &str);
     fn tail_lines(&self, tile: &str, n: usize) -> Vec<String>;
+    fn host_alive(&self, tile: &str) -> Option<bool>;
 }
+
+const HOST_CHECK_EVERY: u32 = 8;
+pub(crate) const LOST_EXIT_NOTE: &str = "[panorama] the process ended but its exit code never reached the brain; restart the brain and verify again";
 
 pub(crate) async fn run_to_exit(input: RunToExitInput) -> Result<RunOutcome, String> {
     run_to_exit_with(input, &LiveRunner).await
@@ -30,11 +34,23 @@ pub(crate) async fn run_to_exit_with(input: RunToExitInput, backend: &dyn ExecBa
     backend.start(&tile, &input.cwd, &input.cmd)?;
 
     let deadline = tokio::time::Instant::now() + input.timeout;
+    let mut polls: u32 = 0;
+    let mut host_dead_seen = false;
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
         if let Some(code) = backend.is_exited(&tile) {
             let tail = backend.tail_lines(&tile, 50);
             return Ok(RunOutcome { exit_code: Some(code), timed_out: false, tail });
+        }
+        polls += 1;
+        if polls % HOST_CHECK_EVERY == 0 {
+            let dead = backend.host_alive(&tile) == Some(false);
+            if dead && host_dead_seen {
+                let mut tail = backend.tail_lines(&tile, 50);
+                tail.push(LOST_EXIT_NOTE.to_string());
+                return Ok(RunOutcome { exit_code: None, timed_out: false, tail });
+            }
+            host_dead_seen = dead;
         }
         if tokio::time::Instant::now() >= deadline {
             backend.stop_tile(&tile);
@@ -86,6 +102,11 @@ impl ExecBackend for LiveRunner {
     fn tail_lines(&self, tile: &str, n: usize) -> Vec<String> {
         crate::run_tail_lines("build", tile, n)
     }
+
+    fn host_alive(&self, tile: &str) -> Option<bool> {
+        let s = crate::run_lookup_tile("build", tile)?;
+        tokio::task::block_in_place(|| crate::host_session_alive(&s.tile_id))
+    }
 }
 
 #[cfg(test)]
@@ -97,15 +118,20 @@ mod tests {
         exit_code: Option<i64>,
         exit_after_polls: usize,
         poll_count: AtomicUsize,
+        host_alive: Option<bool>,
     }
 
     impl FakeRunner {
         fn exits_after(code: i64, polls: usize) -> Self {
-            Self { exit_code: Some(code), exit_after_polls: polls, poll_count: AtomicUsize::new(0) }
+            Self { exit_code: Some(code), exit_after_polls: polls, poll_count: AtomicUsize::new(0), host_alive: Some(true) }
         }
 
         fn never_exits() -> Self {
-            Self { exit_code: None, exit_after_polls: usize::MAX, poll_count: AtomicUsize::new(0) }
+            Self { exit_code: None, exit_after_polls: usize::MAX, poll_count: AtomicUsize::new(0), host_alive: Some(true) }
+        }
+
+        fn exit_event_lost() -> Self {
+            Self { host_alive: Some(false), ..Self::never_exits() }
         }
     }
 
@@ -119,6 +145,7 @@ mod tests {
         }
         fn stop_tile(&self, _tile: &str) {}
         fn tail_lines(&self, _tile: &str, _n: usize) -> Vec<String> { vec![] }
+        fn host_alive(&self, _tile: &str) -> Option<bool> { self.host_alive }
     }
 
     fn input(purpose: &str, timeout: Duration) -> RunToExitInput {
@@ -156,5 +183,25 @@ mod tests {
         let out = run_to_exit_with(input("setup", Duration::from_millis(300)), &runner).await.unwrap();
         assert!(out.timed_out);
         assert_eq!(out.exit_code, None);
+    }
+
+    #[tokio::test]
+    async fn lost_exit_event_fails_fast_instead_of_timing_out() {
+        tokio::time::pause();
+        let runner = FakeRunner::exit_event_lost();
+        let started = tokio::time::Instant::now();
+        let out = run_to_exit_with(input("verify", Duration::from_secs(900)), &runner).await.unwrap();
+        assert!(!out.timed_out);
+        assert_eq!(out.exit_code, None);
+        assert_eq!(out.tail.last().map(String::as_str), Some(LOST_EXIT_NOTE));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn host_alive_unknown_keeps_waiting_for_timeout() {
+        tokio::time::pause();
+        let runner = FakeRunner { host_alive: None, ..FakeRunner::never_exits() };
+        let out = run_to_exit_with(input("verify", Duration::from_secs(5)), &runner).await.unwrap();
+        assert!(out.timed_out);
     }
 }
