@@ -988,6 +988,52 @@ fn agent_status(tile_id: &str) -> Value {
     agent_statuses().get(tile_id).cloned().unwrap_or(Value::Null)
 }
 
+pub(crate) fn model_label_from(model_id: &str, catalog: Option<&Vec<Value>>) -> String {
+    let base_id = model_id.split('[').next().unwrap_or(model_id).to_lowercase();
+    let is_1m = model_id.to_lowercase().contains("[1m]");
+    let entry = catalog.and_then(|c| {
+        c.iter().find(|e| e["id"].as_str().map_or(false, |id| id == base_id))
+    });
+    if let Some(entry) = entry {
+        let name = entry["name"].as_str().unwrap_or(model_id);
+        let ctx_window = entry["contextWindow"].as_u64();
+        const OPTIONAL_1M: &[&str] = &["claude-opus-4-6", "claude-sonnet-4-6"];
+        let is_optional_1m = OPTIONAL_1M.contains(&base_id.as_str());
+        let context = if is_optional_1m {
+            Some(if is_1m { "1M" } else { "200k" }.to_string())
+        } else {
+            match ctx_window {
+                None => if is_1m { Some("1M".to_string()) } else { None },
+                Some(w) if w >= 1_000_000 => Some("1M".to_string()),
+                Some(w) => Some(format!("{}k", (w + 500) / 1000)),
+            }
+        };
+        match context {
+            Some(c) => format!("{name} \u{00b7} {c}"),
+            None => name.to_string(),
+        }
+    } else {
+        model_id.to_string()
+    }
+}
+
+fn agent_model_label(tile_id: &str) -> Value {
+    let Some(session) = lookup(tile_id) else { return Value::Null; };
+    let state = session.agent_state.lock().unwrap_or_else(|e| e.into_inner());
+    let model_id = match state.get("model").and_then(|v| v.as_str()) {
+        Some(s) if !s.is_empty() => s.to_string(),
+        _ => return Value::Null,
+    };
+    let catalog = state.get("modelCatalog").and_then(|v| v.as_array());
+    Value::String(model_label_from(&model_id, catalog))
+}
+
+fn agent_effort(tile_id: &str) -> Value {
+    let Some(session) = lookup(tile_id) else { return Value::Null; };
+    let state = session.agent_state.lock().unwrap_or_else(|e| e.into_inner());
+    state.get("effort").cloned().unwrap_or(Value::Null)
+}
+
 fn has_devices() -> bool {
     let st = state();
     st.enabled && !st.devices.is_empty()
@@ -1216,6 +1262,8 @@ struct ChatCursor {
     offset: u64,
     status: Value,
     prompt: Value,
+    model: Value,
+    effort: Value,
 }
 
 fn transcript_for(tile_id: &str) -> Result<(String, Option<PathBuf>), String> {
@@ -1240,11 +1288,15 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
             offset: offset.unwrap_or(0),
         },
     };
+    let model = agent_model_label(tile_id);
+    let effort = agent_effort(tile_id);
     let next = ChatCursor {
         session_id: session_id.clone(),
         offset: chunk.offset,
         status: agent_status(tile_id),
         prompt: prompt::current(tile_id),
+        model: model.clone(),
+        effort: effort.clone(),
     };
     let body = json!({
         "sessionId": session_id,
@@ -1253,6 +1305,8 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
         "items": chunk.items,
         "status": next.status,
         "prompt": next.prompt,
+        "model": model,
+        "effort": effort,
     });
     Ok((next, body))
 }
@@ -1268,6 +1322,8 @@ fn chat_changed(tile_id: &str, cursor: &ChatCursor) -> bool {
         || grown
         || agent_status(tile_id) != cursor.status
         || prompt::current(tile_id) != cursor.prompt
+        || agent_model_label(tile_id) != cursor.model
+        || agent_effort(tile_id) != cursor.effort
 }
 
 fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
@@ -1442,16 +1498,19 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             Ok(json!({}))
         }
         "agent.attach" => {
-            let data = str_param(p, "data")?.to_string();
-            let mime = str_param(p, "mime")?.to_string();
-            blocking(move || attach::save(&data, &mime)).await
+            let p = p.clone();
+            blocking(move || attach::save(&p)).await
         }
         "agent.send" => {
             let images: Vec<String> = p["images"]
                 .as_array()
                 .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
-            attach::send(str_param(p, "tileId")?, str_param(p, "text")?, &images).await?;
+            let files: Vec<String> = p["files"]
+                .as_array()
+                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            attach::send(str_param(p, "tileId")?, str_param(p, "text")?, &images, &files).await?;
             Ok(json!({}))
         }
         "push.register" => {
@@ -1491,6 +1550,8 @@ async fn push_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pacer: &mu
         let quiet = next.session_id == cursor.session_id
             && next.status == cursor.status
             && next.prompt == cursor.prompt
+            && next.model == cursor.model
+            && next.effort == cursor.effort
             && body["items"] == json!([]);
         *cursor = next;
         if quiet {
@@ -1947,5 +2008,22 @@ mod tests {
         }];
         let result = merge_tiles(&sessions, &[], &workers);
         assert_eq!(result[0]["cwd"], "/worktree");
+    }
+
+    #[test]
+    fn model_label_uses_catalog_name_and_context() {
+        let catalog = vec![
+            json!({ "id": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6", "contextWindow": 200000u64 }),
+            json!({ "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "contextWindow": 1_000_000u64 }),
+            json!({ "id": "claude-haiku-4-5", "name": "Claude Haiku 4.5", "contextWindow": 48000u64 }),
+        ];
+        let cat = Some(&catalog);
+
+        assert_eq!(model_label_from("claude-sonnet-4-6", cat), "Claude Sonnet 4.6 \u{00b7} 200k");
+        assert_eq!(model_label_from("claude-sonnet-4-6[1m]", cat), "Claude Sonnet 4.6 \u{00b7} 1M");
+        assert_eq!(model_label_from("claude-opus-5-5", cat), "Claude Opus 5.5 \u{00b7} 1M");
+        assert_eq!(model_label_from("claude-haiku-4-5", cat), "Claude Haiku 4.5 \u{00b7} 48k");
+        assert_eq!(model_label_from("unknown-model", cat), "unknown-model");
+        assert_eq!(model_label_from("claude-sonnet-4-6", None), "claude-sonnet-4-6");
     }
 }
