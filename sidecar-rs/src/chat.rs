@@ -240,10 +240,16 @@ fn entry_items(entry: &Value) -> Vec<Value> {
     if entry.get("payload").is_some_and(|p| p.is_object()) {
         return codex_entry_items(entry);
     }
-    if entry["isSidechain"].as_bool() == Some(true) || entry["isMeta"].as_bool() == Some(true) {
+    if entry["isSidechain"].as_bool() == Some(true)
+        || entry["isMeta"].as_bool() == Some(true)
+        || entry["isCompactSummary"].as_bool() == Some(true)
+    {
         return Vec::new();
     }
     let id = entry["uuid"].as_str().unwrap_or_default();
+    if entry["type"] == "system" && entry["subtype"] == "compact_boundary" {
+        return vec![json!({ "id": id, "kind": "notice", "text": "Conversation compacted" })];
+    }
     let content = &entry["message"]["content"];
     let blocks: Vec<Value> = match content {
         Value::String(s) => vec![json!({ "type": "text", "text": s })],
@@ -386,6 +392,18 @@ mod tests {
         let items = parse_lines(&raw);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["text"], "/compact");
+    }
+
+    #[test]
+    fn compaction_shows_a_notice_instead_of_the_summary() {
+        let raw = [
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b1","content":"Conversation compacted"}"#,
+            r#"{"type":"user","uuid":"s1","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"content":"This session is being continued from a previous conversation"}}"#,
+        ]
+        .join("
+");
+        let items = parse_lines(&raw);
+        assert_eq!(items, vec![json!({ "id": "b1", "kind": "notice", "text": "Conversation compacted" })]);
     }
 
     #[test]

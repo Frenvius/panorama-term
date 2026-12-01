@@ -1416,6 +1416,26 @@ fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
     Ok(body)
 }
 
+async fn agent_history(p: &Value) -> Result<Value, String> {
+    let tile_id = p["tileId"].as_str();
+    let binding = tile_id.and_then(read_binding_rec);
+    let agent = match p["agent"].as_str() {
+        Some(agent) => agent.to_string(),
+        None => binding.as_ref().and_then(|b| b["agent"].as_str()).ok_or("tile has no agent")?.to_string(),
+    };
+    let cwd = match p["cwd"].as_str() {
+        Some(cwd) => cwd.to_string(),
+        None => {
+            let tile_id = tile_id.ok_or("missing cwd or tileId")?;
+            tile_cwd(tile_id).or_else(|e| {
+                binding.as_ref().and_then(|b| b["cwd"].as_str()).map(String::from).ok_or(e)
+            })?
+        }
+    };
+    crate::service_bridge::call("agent_history", json!({ "agent": agent, "cwd": cwd, "tileId": tile_id }))
+        .await
+}
+
 fn tile_cwd(tile_id: &str) -> Result<String, String> {
     let session = live_session(tile_id)?;
     session.effective_cwd().ok_or_else(|| "tile has no folder yet".to_string())
@@ -1482,7 +1502,7 @@ const METHODS: &[&str] = &[
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "term.input", "agent.answer",
     "agent.attach", "agent.send", "push.register", "push.prefs", "push.setPrefs", "push.mute",
-    "agent.usage",
+    "agent.usage", "agent.history",
 ];
 
 async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, String> {
@@ -1501,7 +1521,8 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         }
 
         "tiles.list" => Ok(tiles_json().await),
-        "tile.open" => ui::open_tile(str_param(p, "cwd")?, p["agent"].as_str()),
+        "tile.open" => ui::open_tile(str_param(p, "cwd")?, p["agent"].as_str(), p["resume"].as_str()),
+        "agent.history" => agent_history(p).await,
         "tile.rename" => ui::rename_tile(str_param(p, "tileId")?, str_param(p, "title")?),
         "tile.close" => ui::close_tile(str_param(p, "tileId")?),
         "run.list" => run_overview(str_param(p, "tileId")?).await,
