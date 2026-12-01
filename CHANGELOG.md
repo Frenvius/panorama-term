@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.26]
+
+### Added
+- Phone: continue a past Claude or Codex conversation when opening a new terminal.
+- Phone: typing /resume in a Claude tile opens a list of past conversations to switch to.
+
+### Fixed
+- Phone: a compacted conversation shows a short "Conversation compacted" marker instead of the full summary as if you had sent it.
+
 ## [0.4.25]
 
 ### Added
