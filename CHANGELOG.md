@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.27]
+
+### Added
+- Orchestration: finished runs clean up their worktrees and branches, and `orch gc` removes leftovers from older runs.
+
+### Fixed
+- Projects panel: clicking the "outside frame" warning now moves the tile into a full frame by growing it and pushing the rows below down, instead of leaving the tile outside.
+
 ## [0.4.26]
 
 ### Added
