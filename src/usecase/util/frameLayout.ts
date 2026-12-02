@@ -238,6 +238,42 @@ export const placeTileInFrame = ({
   return { x: fx, y: fy, frame: null, fitted: false };
 };
 
+interface Move {
+  x: number;
+  y: number;
+  id: string;
+}
+
+export interface PushDownPlan {
+  x: number;
+  y: number;
+  frame: Rect;
+  tileMoves: Move[];
+  frameMoves: Move[];
+}
+
+export const growFrameDownPushingBelow = ({ frame, width, height, tiles, frames, spacing }: PlaceTileInFrameArgs): PushDownPlan => {
+  const { gap, pad } = spacing;
+  const memberIds = new Set(tiles.filter((t) => frameOf(frames, t)?.id === frame.id).map((t) => t.id));
+  const memberBottoms = tiles.filter((t) => memberIds.has(t.id)).map((t) => t.y + t.height);
+  const bottom = frame.y + frame.height;
+  const x = frame.x + pad;
+  const y = memberBottoms.length > 0 ? Math.max(...memberBottoms) + gap : frame.y + pad;
+  const grown: Rect = {
+    x: frame.x,
+    y: frame.y,
+    width: Math.max(frame.width, width + 2 * pad),
+    height: Math.max(frame.height, y + height + pad - frame.y)
+  };
+  const dy = grown.y + grown.height - bottom;
+  const isBelow = (r: Rect) => r.y >= bottom;
+
+  const frameMoves = frames.filter((f) => f.id !== frame.id && isBelow(f)).map((f) => ({ id: f.id, x: f.x, y: f.y + dy }));
+  const tileMoves = tiles.filter((t) => !memberIds.has(t.id) && isBelow(t)).map((t) => ({ id: t.id, x: t.x, y: t.y + dy }));
+
+  return { x, y, frame: grown, tileMoves, frameMoves };
+};
+
 interface PlaceBesideArgs {
   src: Tile;
   tiles: Tile[];

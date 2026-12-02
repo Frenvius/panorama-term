@@ -3,8 +3,8 @@ import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 
 import { frameOf } from '~/usecase/util/frame';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
-import { planGroupFrame, placeTileInFrame, findFreeRect } from '~/usecase/util/frameLayout';
 import { FRAME_COLOR, FRAME_WIDTH, FRAME_HEIGHT } from '~/usecase/util/constants';
+import { planGroupFrame, placeTileInFrame, findFreeRect, growFrameDownPushingBelow } from '~/usecase/util/frameLayout';
 
 export interface GroupOps {
   tiles: Tile[];
@@ -55,14 +55,23 @@ export const moveTileIntoFrame = ({ ops, tile, frameId }: MoveTileIntoFrameArgs)
   if (!frame) return false;
 
   const tilesExcludingThis = tiles.filter((t) => t.id !== tile.id);
-  const result = placeTileInFrame({
+  const placeArgs = {
     frame,
     frames,
     width: tile.width,
     height: tile.height,
     tiles: tilesExcludingThis,
     spacing: currentLayoutSpacing()
-  });
+  };
+  const result = placeTileInFrame(placeArgs);
+
+  if (!result.fitted) {
+    const plan = growFrameDownPushingBelow(placeArgs);
+    for (const move of plan.frameMoves) patchFrame(move.id, { y: move.y });
+    patchFrame(frameId, { ...plan.frame });
+    placeTiles([...plan.tileMoves, { id: tile.id, x: plan.x, y: plan.y }]);
+    return true;
+  }
 
   if (result.frame !== null) {
     patchFrame(frameId, { x: result.frame.x, y: result.frame.y, width: result.frame.width, height: result.frame.height });

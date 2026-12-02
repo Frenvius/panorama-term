@@ -107,6 +107,28 @@ describe('moveTileIntoFrame', () => {
       expect(p.width ?? 300).toBeGreaterThanOrEqual(300);
     }
   });
+
+  test('boxed-in frame grows down and pushes everything below it', () => {
+    const frame = makeFrame('fr1', 0, 0, 300, 300);
+    const right = makeFrame('right', 320, 0, 300, 300);
+    const below = makeFrame('below', 0, 320, 620, 300);
+    const occupant = makeTile('occ', 24, 24, 252, 252);
+    const belowTile = makeTile('bt', 24, 344, 200, 160);
+    const tile = makeTile('t1', 2000, 2000, 200, 160);
+    const { ops, patched, moved } = makeOps([occupant, belowTile, tile], [frame, right, below]);
+
+    expect(moveTileIntoFrame({ ops, tile, frameId: 'fr1' })).toBe(true);
+
+    const grown = patched.get('fr1')!;
+    const placed = moved.flat().find((m) => m.id === 't1')!;
+    expect(placed.y).toBeGreaterThanOrEqual(276);
+    expect(placed.y + 160).toBeLessThanOrEqual(grown.y! + grown.height!);
+    const dy = grown.height! - 300;
+    expect(patched.get('below')!.y).toBe(320 + dy);
+    expect(moved.flat().find((m) => m.id === 'bt')!.y).toBe(344 + dy);
+    expect(patched.has('right')).toBe(false);
+    expect(moved.flat().some((m) => m.id === 'occ')).toBe(false);
+  });
 });
 
 describe('moveTileToGroup', () => {
