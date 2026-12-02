@@ -1,4 +1,5 @@
 pub(crate) mod model;
+pub(crate) mod cleanup;
 mod autonomy;
 pub(crate) mod repo_config;
 mod candidates;
@@ -607,6 +608,15 @@ pub fn init() {
         }
     }
     tokio::runtime::Handle::current().spawn(supervision_loop());
+    if let Some(base) = crate::panorama_dir() {
+        tokio::runtime::Handle::current().spawn(async move {
+            loop {
+                let base_c = base.clone();
+                tokio::task::spawn_blocking(move || cleanup::check_deferred_integration_branches(&base_c)).await.ok();
+                tokio::time::sleep(Duration::from_secs(300)).await;
+            }
+        });
+    }
 }
 
 pub async fn handle(command: &str, body: &[u8]) -> String {
@@ -658,6 +668,7 @@ pub async fn handle(command: &str, body: &[u8]) -> String {
         "ai-commit-message" => handle_ai_commit_message(body).await,
         "ai-tidy" => handle_ai_tidy(body).await,
         "ai-progress" => handle_ai_progress(body),
+        "gc" => handle_gc(body).await,
         _ => err_resp("bad_request", "unknown command"),
     }
 }
@@ -1277,6 +1288,15 @@ fn handle_run_show(body: &[u8]) -> String {
     if let Some(c) = coord_cost {
         resp["coordinatorCostUsd"] = c.into();
     }
+    if let Some(cleanup_path) = crate::panorama_dir().map(|b| b.join("orch").join("runs").join(&run_id).join("cleanup.json")) {
+        if cleanup_path.exists() {
+            if let Ok(text) = std::fs::read_to_string(&cleanup_path) {
+                if let Ok(cs) = serde_json::from_str::<cleanup::CleanupSummary>(&text) {
+                    resp["cleanup"] = serde_json::to_value(&cs).unwrap_or_default();
+                }
+            }
+        }
+    }
     ok_resp(resp)
 }
 
@@ -1327,7 +1347,9 @@ async fn handle_run_set_status(body: &[u8]) -> String {
             Err(_) => return err_resp("bad_request", "invalid status value"),
         }
     };
+    let keep_worktrees = v["keepWorktrees"].as_bool().unwrap_or(false);
     let is_terminal = matches!(status, RunStatus::Completed | RunStatus::Cancelled);
+    let is_cancelled = matches!(status, RunStatus::Cancelled);
     let now = unix_ms();
     let run_id_c = run_id.clone();
     let result = commit(move |_| {
@@ -1350,15 +1372,333 @@ async fn handle_run_set_status(body: &[u8]) -> String {
                         let now_b = unix_ms();
                         let _ = commit(move |_| {
                             Ok(Cmd::RunCoordinatorCost { run_id: run_id_b, cost_usd: delta, now: now_b })
-                        }, run_id).await;
+                        }, run_id.clone()).await;
                     }
                 }
+                if let Some(worktree_lock) = run_worktree_lock(&run_id) {
+                    let _guard = worktree_lock.lock().await;
+                    let cleanup_summary = run_cleanup_for(&run_id, is_cancelled, keep_worktrees).await;
+                    crate::ui::broadcast_orch_changed(&run_id);
+                    return ok_resp(serde_json::json!({"cleanup": serde_json::to_value(&cleanup_summary).unwrap_or_default()}));
+                }
             }
+            crate::ui::broadcast_orch_changed(&run_id);
             ok_resp(serde_json::json!({}))
         }
         CommitResult::Stale => err_resp("stale", "run set-status stale"),
         CommitResult::Err(e) => err_from_str(&e),
     }
+}
+
+async fn run_cleanup_for(run_id: &str, is_cancelled: bool, keep_worktrees: bool) -> cleanup::CleanupSummary {
+    let (cleanup_input, dispatch_tiles, dispatch_ids) = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = guard.runs.get(run_id) else {
+            return cleanup::CleanupSummary::default();
+        };
+        let effective_keep = {
+            let keep_failed = crate::panorama_dir()
+                .map(|b| settings::load(&b).keep_failed_runs)
+                .unwrap_or(false);
+            keep_worktrees || (is_cancelled && keep_failed)
+        };
+        let dispatches: Vec<cleanup::WorktreeDispatch> = entry.dispatches.values().map(|d| {
+            cleanup::WorktreeDispatch {
+                dispatch_id: d.id.clone(),
+                tile_id: d.tile_id.clone(),
+                worktree: d.worktree.clone(),
+                branch: d.branch.clone(),
+                task_id: d.task_id.clone(),
+            }
+        }).collect();
+        let dispatch_tiles: Vec<(String, String)> = entry.dispatches.values()
+            .filter_map(|d| d.tile_id.clone().map(|t| (d.id.clone(), t)))
+            .collect();
+        let dispatch_ids: Vec<String> = entry.dispatches.keys().cloned().collect();
+        let int_path = {
+            let p = crate::orch::git::integration_worktree_path(&entry.run.repo, run_id);
+            if std::path::Path::new(&p).exists() { Some(p) } else { None }
+        };
+        let run_dir = crate::panorama_dir()
+            .map(|b| b.join("orch").join("runs").join(run_id))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let input = cleanup::RunCleanupInput {
+            run_id: run_id.to_string(),
+            repo: entry.run.repo.clone(),
+            base_ref: entry.run.base_ref.clone(),
+            is_cancelled,
+            keep_worktrees: effective_keep,
+            dispatches,
+            integration_path: int_path,
+            integration_branch: crate::orch::git::integration_branch(run_id),
+            coordinator_tile: entry.run.coordinator_tile.clone(),
+            run_dir,
+        };
+        (input, dispatch_tiles, dispatch_ids)
+    };
+
+    let mut processes_stopped: Vec<String> = Vec::new();
+
+    for (dispatch_id, tile) in &dispatch_tiles {
+        if let Err(e) = save_worker_transcript(run_id, dispatch_id, tile) {
+            eprintln!("[orch] cleanup: transcript {run_id}/{dispatch_id}: {e}");
+        }
+        if let Some(session) = crate::lookup_live(tile) {
+            crate::kill_session(&session);
+            processes_stopped.push(tile.clone());
+        }
+    }
+
+    let all_sessions: Vec<_> = crate::sessions().lock().unwrap_or_else(|e| e.into_inner())
+        .values().cloned().collect();
+    for s in &all_sessions {
+        if s.exited.load(std::sync::atomic::Ordering::Relaxed) { continue }
+        let tile_id = &s.tile_id;
+        if dispatch_tiles.iter().any(|(_, t)| t == tile_id) { continue }
+        if dispatch_ids.iter().any(|d| tile_id.starts_with("build:orch-") && tile_id.ends_with(&format!("-{d}"))) {
+            crate::kill_session(s);
+            processes_stopped.push(tile_id.clone());
+            continue;
+        }
+    }
+
+    let worktree_dirs: Vec<String> = cleanup_input.dispatches.iter()
+        .filter_map(|d| d.worktree.clone())
+        .chain(cleanup_input.integration_path.clone())
+        .collect();
+
+    if !worktree_dirs.is_empty() {
+        let session_cwds = crate::live_session_cwds();
+        for (tile_id, cwds) in &session_cwds {
+            if processes_stopped.contains(tile_id) { continue }
+            if cleanup_input.coordinator_tile.as_deref() == Some(tile_id) { continue }
+            if cleanup::cwd_in_worktree_dirs(cwds, &worktree_dirs) {
+                if let Some(s) = crate::sessions().lock().unwrap_or_else(|e| e.into_inner()).get(tile_id).cloned() {
+                    crate::kill_session(&s);
+                    processes_stopped.push(tile_id.clone());
+                }
+            }
+        }
+
+        let own_pid = std::process::id();
+        if !cleanup_input.keep_worktrees {
+            for (pid, _cmd) in cleanup::os_processes_in_dirs(&worktree_dirs, &[own_pid]) {
+                cleanup::kill_os_process(pid);
+                processes_stopped.push(format!("os:{pid}"));
+            }
+        }
+    }
+
+    if !processes_stopped.is_empty() {
+        tokio::time::sleep(Duration::from_millis(SESSION_RELEASE_SETTLE_MS)).await;
+    }
+
+    let input = cleanup_input;
+    let procs = processes_stopped;
+    tokio::task::spawn_blocking(move || cleanup::run_end_cleanup_sync(&input, procs))
+        .await
+        .unwrap_or_default()
+}
+
+async fn handle_gc(body: &[u8]) -> String {
+    let v = match parse_body(body) { Ok(v) => v, Err(e) => return e };
+    let repo = v["repo"].as_str().unwrap_or("").to_string();
+    if repo.is_empty() { return err_resp("bad_request", "repo required"); }
+    let base = v["base"].as_str().unwrap_or("").to_string();
+    let force = v["force"].as_bool().unwrap_or(false);
+    let dry_run = v["dryRun"].as_bool().unwrap_or(false);
+
+    let base_branch = if base.is_empty() {
+        let repo_c = repo.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::orch::git::symbolic_ref_short(&repo_c, "refs/remotes/origin/HEAD")
+                .ok()
+                .or_else(|| crate::orch::git::rev_parse(&repo_c, "main").ok().map(|_| "main".to_string()))
+                .or_else(|| crate::orch::git::rev_parse(&repo_c, "master").ok().map(|_| "master".to_string()))
+                .unwrap_or_else(|| "HEAD".to_string())
+        }).await.unwrap_or_else(|_| "HEAD".to_string())
+    } else {
+        base
+    };
+
+    let gc_dir = crate::panorama_dir()
+        .map(|b| {
+            let ts = unix_ms();
+            b.join("orch").join("gc").join(ts.to_string())
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+
+    let (active_run_ids, task_title_map) = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        let ids: std::collections::HashSet<String> = guard.runs.values()
+            .filter(|e| matches!(e.run.status, RunStatus::Active | RunStatus::Paused))
+            .filter(|e| normalize_path_lc(&e.run.repo) == normalize_path_lc(&repo))
+            .map(|e| e.run.id.clone())
+            .collect();
+        let titles: std::collections::HashMap<String, String> = guard.runs.values()
+            .filter(|e| normalize_path_lc(&e.run.repo) == normalize_path_lc(&repo))
+            .flat_map(|e| {
+                e.tasks.values().map(|t| (format!("{}/{}", e.run.id, t.id), t.title.clone()))
+            })
+            .collect();
+        (ids, titles)
+    };
+
+    let (candidates_wt, orphan_dirs, branches) = tokio::task::spawn_blocking({
+        let repo_c = repo.clone();
+        let active = active_run_ids.clone();
+        move || collect_gc_candidates(&repo_c, &active)
+    }).await.unwrap_or_default();
+
+    let candidates = cleanup::GcCandidates {
+        worktrees: candidates_wt,
+        orphan_dirs,
+        branches,
+        task_title_map,
+    };
+
+    let dirty = cleanup::gc_dirty_scan(&candidates);
+    if !dirty.is_empty() && !force {
+        let dirty_v: Vec<serde_json::Value> = dirty.iter().map(|d| serde_json::json!({
+            "path": d.path,
+            "status": d.status,
+            "diffStat": d.diff_stat,
+            "diffPreview": d.diff_preview,
+        })).collect();
+        return ok_resp(serde_json::json!({"dirty": dirty_v, "base": base_branch}));
+    }
+
+    let worktree_dirs: Vec<String> = candidates.worktrees.iter()
+        .filter(|w| !w.is_active_run)
+        .map(|w| w.path.clone())
+        .chain(candidates.orphan_dirs.clone())
+        .collect();
+
+    let mut processes_stopped: Vec<String> = Vec::new();
+    if !dry_run {
+        let all_sessions: Vec<_> = crate::sessions().lock().unwrap_or_else(|e| e.into_inner())
+            .values().cloned().collect();
+        for s in &all_sessions {
+            if s.exited.load(std::sync::atomic::Ordering::Relaxed) { continue }
+            let cwds = {
+                let a = s.agent_cwd.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let c = s.cwd.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                [a, c].into_iter().flatten().collect::<Vec<_>>()
+            };
+            if cleanup::cwd_in_worktree_dirs(&cwds, &worktree_dirs) {
+                crate::kill_session(s);
+                processes_stopped.push(s.tile_id.clone());
+            }
+        }
+        let own_pid = std::process::id();
+        for (pid, _cmd) in cleanup::os_processes_in_dirs(&worktree_dirs, &[own_pid]) {
+            cleanup::kill_os_process(pid);
+            processes_stopped.push(format!("os:{pid}"));
+        }
+        if !processes_stopped.is_empty() {
+            tokio::time::sleep(Duration::from_millis(SESSION_RELEASE_SETTLE_MS)).await;
+        }
+    }
+
+    let input = cleanup::GcInput {
+        repo: repo.clone(),
+        base: base_branch.clone(),
+        force,
+        dry_run,
+        gc_dir,
+    };
+    let procs = processes_stopped;
+    let result = tokio::task::spawn_blocking(move || cleanup::gc_cleanup_sync(&input, candidates, procs))
+        .await
+        .unwrap_or_else(|_| cleanup::GcResult { summary: cleanup::CleanupSummary::default(), dirty_worktrees: vec![] });
+
+    ok_resp(serde_json::json!({"base": base_branch, "dryRun": dry_run, "summary": serde_json::to_value(&result.summary).unwrap_or_default()}))
+}
+
+fn collect_gc_candidates(repo: &str, active_run_ids: &std::collections::HashSet<String>) -> (Vec<cleanup::GcWorktree>, Vec<String>, Vec<String>) {
+    let worktrees_dir = std::path::Path::new(repo).join(".claude").join("worktrees");
+    let mut gc_worktrees: Vec<cleanup::GcWorktree> = Vec::new();
+    let mut orphan_dirs: Vec<String> = Vec::new();
+
+    let all_wt = crate::orch::git::worktree_list_all(repo).unwrap_or_default();
+    let registered_paths: std::collections::HashSet<String> = all_wt.iter()
+        .map(|e| normalize_path_lc(&e.path))
+        .collect();
+
+    for (idx, entry) in all_wt.iter().enumerate() {
+        if idx == 0 { continue }
+        if entry.is_bare { continue }
+        let name = std::path::Path::new(&entry.path).file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let is_orch_branch = entry.branch.as_deref().map(|b| b.starts_with("orch/")).unwrap_or(false);
+        let is_orch_name = name.starts_with("orch-");
+        let is_detached = entry.branch.is_none();
+
+        let run_id_from_branch = entry.branch.as_deref().and_then(run_id_of_orch_branch);
+        let run_id_from_name = if is_orch_name {
+            name.strip_prefix("orch-").and_then(|rest| rest.split('-').next()).map(str::to_string)
+        } else {
+            None
+        };
+        let run_id_from_head = if is_detached && !is_orch_name {
+            let sha = crate::orch::git::rev_parse(&entry.path, "HEAD").unwrap_or_default();
+            if sha.is_empty() { None } else {
+                crate::orch::git::branches_containing(repo, &sha, "orch/*").unwrap_or_default()
+                    .first().and_then(|b| run_id_of_orch_branch(b))
+            }
+        } else {
+            None
+        };
+        if !is_orch_branch && !is_orch_name && run_id_from_head.is_none() { continue }
+
+        let run_id = run_id_from_branch.or(run_id_from_name).or(run_id_from_head);
+        let is_active = run_id.as_deref().map(|r| active_run_ids.contains(r)).unwrap_or(false);
+        gc_worktrees.push(cleanup::GcWorktree {
+            path: entry.path.clone(),
+            branch: entry.branch.clone(),
+            run_id,
+            is_active_run: is_active,
+        });
+    }
+
+    if worktrees_dir.exists() {
+        if let Ok(entries) = std::fs::read_dir(&worktrees_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if !name.starts_with("orch-") { continue }
+                let run = name.strip_prefix("orch-").and_then(|rest| rest.split('-').next()).unwrap_or("");
+                if active_run_ids.contains(run) { continue }
+                let path_s = path.to_string_lossy().into_owned();
+                if !registered_paths.contains(&normalize_path_lc(&path_s)) {
+                    orphan_dirs.push(path_s);
+                }
+            }
+        }
+    }
+
+    let all_branches = crate::orch::git::list_branches(repo, "orch/*").unwrap_or_default();
+    let branches: Vec<String> = all_branches.into_iter()
+        .filter(|b| {
+            let run_id = b.strip_prefix("orch/")
+                .and_then(|r| r.splitn(2, '/').next());
+            !run_id.map(|r| active_run_ids.contains(r)).unwrap_or(false)
+        })
+        .collect();
+
+    (gc_worktrees, orphan_dirs, branches)
+}
+
+fn run_id_of_orch_branch(branch: &str) -> Option<String> {
+    branch.strip_prefix("orch/").and_then(|rest| rest.split('/').next()).map(str::to_string)
+}
+
+fn normalize_path_lc(p: &str) -> String {
+    let s = std::fs::canonicalize(p)
+        .map(|cp| cp.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+        .unwrap_or_else(|_| p.to_string());
+    s.replace('\\', "/").to_lowercase().trim_end_matches('/').to_string()
 }
 
 async fn handle_run_delete(body: &[u8]) -> String {
@@ -3160,7 +3500,7 @@ fn verification_verdict(v: &Value) -> &'static str {
     "fail"
 }
 
-fn render_report_markdown(data: &Value, usage: &Value) -> String {
+fn render_report_markdown(data: &Value, usage: &Value, run_dir: Option<&std::path::Path>) -> String {
     let mut out = String::new();
     let run = &data["run"];
     out.push_str(&format!("# Run: {}\n\n", run["title"].as_str().unwrap_or("")));
@@ -3229,6 +3569,16 @@ fn render_report_markdown(data: &Value, usage: &Value) -> String {
         out.push_str(&format!("Cost per completed task (reported figures only): ${c:.4}\n"));
     }
     out.push_str("\nCost figures are what each agent CLI reports (API-equivalent pricing). Subscription plans do not bill these amounts; dispatches without a figure are not estimated.\n");
+    if let Some(dir) = run_dir {
+        let cleanup_path = dir.join("cleanup.json");
+        if cleanup_path.exists() {
+            if let Ok(text) = std::fs::read_to_string(&cleanup_path) {
+                if let Ok(cs) = serde_json::from_str::<cleanup::CleanupSummary>(&text) {
+                    out.push_str(&cleanup::render_cleanup_text(&cs));
+                }
+            }
+        }
+    }
     out
 }
 
@@ -3256,8 +3606,9 @@ async fn handle_report(body: &[u8]) -> String {
         let Some(entry) = guard.runs.get(&run_id) else { return err_resp("not_found", "run not found") };
         (build_report(entry, int_tip), (format == "markdown").then(|| usage::RunUsage::snapshot(entry)))
     };
+    let run_dir = crate::panorama_dir().map(|b| b.join("orch").join("runs").join(&run_id));
     let Some(usage) = usage else { return ok_resp(report) };
-    match tokio::task::spawn_blocking(move || render_report_markdown(&report, &usage.read())).await {
+    match tokio::task::spawn_blocking(move || render_report_markdown(&report, &usage.read(), run_dir.as_deref())).await {
         Ok(text) => ok_resp(serde_json::json!({"text": text})),
         Err(e) => err_resp("io", &e.to_string()),
     }
@@ -3391,7 +3742,26 @@ async fn handle_integrate(body: &[u8]) -> String {
                 })
             }, run_id.clone()).await;
             match result {
-                CommitResult::Ok(_) => ok_resp(serde_json::json!({"integrated": true})),
+                CommitResult::Ok(_) => {
+                    let task_dispatches: Vec<(String, String)> = {
+                        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+                        guard.runs.get(&run_id)
+                            .map(|entry| entry.dispatches.values()
+                                .filter(|d| d.task_id == task_id)
+                                .filter_map(|d| d.tile_id.clone().map(|t| (d.id.clone(), t)))
+                                .collect())
+                            .unwrap_or_default()
+                    };
+                    for (dispatch_id, tile) in &task_dispatches {
+                        if let Err(e) = save_worker_transcript(&run_id, dispatch_id, tile) {
+                            eprintln!("[orch] integrate: transcript {run_id}/{dispatch_id}: {e}");
+                        }
+                        if let Some(session) = crate::lookup_live(tile) {
+                            crate::kill_session(&session);
+                        }
+                    }
+                    ok_resp(serde_json::json!({"integrated": true}))
+                }
                 CommitResult::Stale => {
                     undo_integration_merge(int_path.clone()).await;
                     err_resp("stale", "integrate stale")
@@ -3500,8 +3870,11 @@ async fn handle_worktree_clean(body: &[u8]) -> String {
                     continue;
                 }
             }
-            match git::worktree_remove(&repo, &c.worktree) {
-                Ok(()) => removed.push(c.worktree),
+            match cleanup::remove_tree_no_follow(std::path::Path::new(&c.worktree)) {
+                Ok(()) => {
+                    git::worktree_prune(&repo).ok();
+                    removed.push(c.worktree);
+                }
                 Err(e) => failed.push(serde_json::json!({"path": c.worktree, "reason": format!("remove failed: {e}")})),
             }
         }
@@ -7337,7 +7710,7 @@ pub(crate) mod tests {
         entry.tasks.insert("t1".to_string(), t1);
 
         let report = build_report(&entry, None);
-        let md = render_report_markdown(&report, &usage::RunUsage::snapshot(&entry).read());
+        let md = render_report_markdown(&report, &usage::RunUsage::snapshot(&entry).read(), None);
         assert!(md.contains("## Usage\n\n- Coordinator wakes: 0 (event log)"));
         assert!(md.contains("Coordinator tokens: input unavailable"));
         assert!(md.contains("Conflict files:"), "markdown missing conflict files section");

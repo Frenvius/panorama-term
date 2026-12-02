@@ -274,7 +274,6 @@ The user may not know this vocabulary. Plain words, short sentences.
 
 ```
 {cli} orch report --run-id <run> --format markdown
-{cli} orch worktree-clean --run-id <run>
 {cli} orch run-set-status --run-id <run> --status completed
 ```
 
@@ -287,12 +286,29 @@ Show the user the report:
 Costs in the report are what each agent CLI reports at API prices. On a subscription they are not
 real spend: say so.
 
-`worktree-clean` closes the worker terminals of the worktrees it removes, so there is no need to
-run `worker-release` first for those. Kept worktrees are not touched. It removes merged worktrees
-and abandoned ones without commits. It keeps a worktree when its attempt is still running, when it
-has uncommitted changes (often a dead attempt that a retry replaced), or when its branch is
-unmerged. Do not force-remove what it keeps. List each kept path and its reason for the user to
-decide.
+`run-set-status completed` closes worker terminals, removes worktrees, and deletes `orch/<run>/*`
+branches. The integration branch is kept until its commits are in the base branch, then removed
+by a brain check that runs every 5 minutes. Dirty worktrees are saved as patches under the run directory
+before removal. `worktree-clean` is no longer needed before completing.
+
+For a cancelled run, pass `--keep-worktrees` to skip removal of worktrees and branches. The
+`keepFailedRuns` setting in orchestration settings has the same effect for all cancelled runs.
+
+To clean up older completed runs whose branches and worktrees were not removed:
+
+```
+{cli} orch gc
+{cli} orch gc --dry-run
+{cli} orch gc --force
+```
+
+`gc` removes merged and losing-attempt worktrees and branches for the given repo (defaults to the
+cwd repo). Pass `--dry-run` to preview. Pass `--force` to remove dirty worktrees after saving a
+patch. It stops any processes running in the worktrees before removing them.
+
+Do not force-remove what `run-set-status` keeps. List each kept path and its reason for the user.
+
+Never merge into the user's branch. Integration merges only into the run's integration branch.
 
 Other commands: `run-list`, `run-show --run-id <run>` (compact by default: ids, states, owner,
 attempt, live tile, agent status and open gates; add `--detail` for every field and costs, or

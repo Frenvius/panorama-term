@@ -3833,7 +3833,7 @@ fn default_shell() -> String {
 }
 
 #[cfg(windows)]
-fn hidden_command(program: &str) -> std::process::Command {
+pub(crate) fn hidden_command(program: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut c = std::process::Command::new(program);
@@ -3842,7 +3842,7 @@ fn hidden_command(program: &str) -> std::process::Command {
 }
 
 #[cfg(not(windows))]
-fn hidden_command(program: &str) -> std::process::Command {
+pub(crate) fn hidden_command(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
@@ -4644,6 +4644,33 @@ pub(crate) fn kill_session(s: &Arc<Session>) {
         }
         mark_killed(&s);
     });
+}
+
+pub(crate) fn run_release_tile(kind: &str, tile: &str) {
+    if let Some(s) = {
+        let key = run_key(kind, tile);
+        sessions().lock().unwrap().remove(&key)
+    } {
+        kill_session(&s);
+    }
+}
+
+pub(crate) fn live_session_cwds() -> Vec<(String, Vec<String>)> {
+    let list: Vec<Arc<Session>> = sessions().lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+    list.into_iter()
+        .filter(|s| !s.exited.load(Ordering::Relaxed))
+        .filter_map(|s| {
+            let cwds: Vec<String> = [
+                s.agent_cwd.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                s.cwd.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                s.run.as_ref().map(|r| r.cwd.clone()).filter(|c| !c.is_empty()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if cwds.is_empty() { None } else { Some((s.tile_id.clone(), cwds)) }
+        })
+        .collect()
 }
 
 pub(crate) fn run_stop(s: &Arc<Session>) {

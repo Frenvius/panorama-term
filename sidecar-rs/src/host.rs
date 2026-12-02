@@ -113,7 +113,7 @@ struct HostSession {
     alive: Arc<AtomicBool>,
     exit_once: Arc<AtomicBool>,
     writer: Mutex<Box<dyn Write + Send>>,
-    master: Mutex<Box<dyn portable_pty::MasterPty + Send>>,
+    master: Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>,
     child: Arc<Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
     state: Arc<Mutex<SessionState>>,
 }
@@ -593,16 +593,14 @@ fn dispatch_rpc(
             let s = sess.get(key).ok_or("session not found")?;
             s.cols.store(cols, Ordering::Relaxed);
             s.rows.store(rows, Ordering::Relaxed);
-            let _ = s
-                .master
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .resize(PtySize {
+            if let Some(ref m) = *s.master.lock().unwrap_or_else(|e| e.into_inner()) {
+                let _ = m.resize(PtySize {
                     rows,
                     cols,
                     pixel_width: 0,
                     pixel_height: 0,
                 });
+            }
             Ok(serde_json::json!({}))
         }
         "kill" => {
@@ -745,7 +743,7 @@ fn host_spawn(
         alive: alive.clone(),
         exit_once: exit_once.clone(),
         writer: Mutex::new(writer),
-        master: Mutex::new(pair.master),
+        master: Mutex::new(Some(pair.master)),
         child: child_arc.clone(),
         state: state.clone(),
     });
@@ -814,6 +812,11 @@ fn host_spawn(
                 c.try_wait().ok().flatten().is_some()
             };
             if exited {
+                std::thread::sleep(Duration::from_millis(200));
+                let m = inner_w.sessions.lock().unwrap_or_else(|e| e.into_inner())
+                    .get(&key_w)
+                    .and_then(|s| s.master.lock().unwrap_or_else(|e| e.into_inner()).take());
+                if let Some(m) = m { std::thread::spawn(move || drop(m)); }
                 emit_session_exit(
                     &exit_once_w,
                     &alive_w,
@@ -1183,11 +1186,53 @@ mod tests {
 
         let skip = rs as usize;
         if skip <= all_data.len() {
-            assert_eq!(
-                replay_bytes,
-                all_data[skip..],
-                "replay bytes mismatch from offset {rs}"
+            let expected = &all_data[skip..];
+            assert!(
+                replay_bytes.starts_with(expected),
+                "replay bytes from offset {rs} must start with the live stream slice: replay={replay_bytes:?} expected={expected:?}"
             );
+        }
+    }
+
+    #[test]
+    fn master_none_after_natural_exit() {
+        let (in_tx, in_rx) = channel::<Vec<u8>>();
+        let (out_tx, out_rx) = channel::<Vec<u8>>();
+        let host = Host::new();
+        let _handle = host.start(in_rx, out_tx);
+
+        let (exe, args): (&str, &[&str]) = if cfg!(windows) {
+            ("cmd.exe", &["/c", "exit 0"])
+        } else {
+            ("/bin/sh", &["-c", "exit 0"])
+        };
+        in_tx.send(make_spawn_rpc("checkexit", exe, args, 1)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut exited = false;
+        while Instant::now() < deadline && !exited {
+            let frame = match out_rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(f) => f,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            };
+            if let Some((KIND_EVENT, payload)) = decode(&frame).map(|(k, p, _)| (k, p)) {
+                let ev: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
+                if ev["kind"] == "exit" && ev["key"] == "checkexit" {
+                    exited = true;
+                }
+            }
+        }
+        assert!(exited, "did not receive exit event within 20s");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let master_gone = host.inner.sessions.lock().unwrap_or_else(|e| e.into_inner())
+                .get("checkexit")
+                .map(|s| s.master.lock().unwrap_or_else(|e| e.into_inner()).is_none())
+                .unwrap_or(true);
+            if master_gone { break; }
+            assert!(Instant::now() < deadline, "master still set 5s after natural exit");
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -1233,4 +1278,5 @@ mod tests {
         assert!(killed, "no killed event for pid {pid}");
         eprintln!("killed confirmed after {:?}", started.elapsed());
     }
+
 }

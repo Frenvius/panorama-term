@@ -56,6 +56,7 @@ pub fn main() {
 
     let format_markdown = command == "report"
         && body.get("format").and_then(|v| v.as_str()) == Some("markdown");
+    let gc_json = command == "gc" && body.get("json").and_then(|v| v.as_bool()) == Some(true);
 
     match http_post(port, &path, &json_body, read_timeout_ms) {
         Ok(response) => {
@@ -75,6 +76,16 @@ pub fn main() {
                     return;
                 }
             }
+            if ok && command == "gc" && !gc_json {
+                print_gc_result(&v);
+                return;
+            }
+            if ok && command == "run-set-status" {
+                if let Some(cs) = v.get("cleanup").filter(|c| !c.is_null()) {
+                    print_cleanup_summary(cs);
+                }
+                return;
+            }
             if pretty {
                 println!("{}", serde_json::to_string_pretty(&v).unwrap_or_else(|_| body_text.to_string()));
             } else {
@@ -89,6 +100,60 @@ pub fn main() {
         Err(e) => {
             eprintln!("[orch] brain unreachable: {e}");
             std::process::exit(4);
+        }
+    }
+}
+
+fn print_gc_result(v: &serde_json::Value) {
+    if !v["ok"].as_bool().unwrap_or(false) {
+        let code = v["error"]["code"].as_str().unwrap_or("error");
+        eprintln!("[orch] {}: {}", code, v["error"]["message"].as_str().unwrap_or(""));
+        std::process::exit(3);
+    }
+    if let Some(dirty) = v["dirty"].as_array() {
+        eprintln!("Dirty worktrees - commit, stash, or use --force to remove:");
+        for d in dirty {
+            eprintln!("  {}", d["path"].as_str().unwrap_or("?"));
+            if let Some(stat) = d["diffStat"].as_str() { eprintln!("{stat}"); }
+            if let Some(preview) = d["diffPreview"].as_str() {
+                for line in preview.lines().take(20) { eprintln!("{line}"); }
+            }
+        }
+        std::process::exit(1);
+    }
+    if let Some(base) = v["base"].as_str() { println!("Base: {base}"); }
+    if v["dryRun"].as_bool().unwrap_or(false) { println!("Dry run: nothing was changed. Listed items would be removed or deleted."); }
+    print_cleanup_summary(&v["summary"]);
+}
+
+fn print_cleanup_summary(cs: &serde_json::Value) {
+    if let Some(removed) = cs["removed"].as_array() {
+        if !removed.is_empty() {
+            println!("Worktrees removed: {}", removed.len());
+            for r in removed { println!("  - {}", r.as_str().unwrap_or("?")); }
+        }
+    }
+    if let Some(branches) = cs["branchesDeleted"].as_array() {
+        if !branches.is_empty() {
+            println!("Branches deleted: {}", branches.len());
+            for b in branches { println!("  - {}", b.as_str().unwrap_or("?")); }
+        }
+    }
+    if let Some(procs) = cs["processesStopped"].as_array() {
+        if !procs.is_empty() { println!("Processes stopped: {}", procs.len()); }
+    }
+    if let Some(patches) = cs["patches"].as_array() {
+        if !patches.is_empty() {
+            println!("Patches saved: {}", patches.len());
+            for p in patches { println!("  - {}", p.as_str().unwrap_or("?")); }
+        }
+    }
+    if let Some(kept) = cs["kept"].as_array() {
+        if !kept.is_empty() {
+            println!("Kept: {}", kept.len());
+            for k in kept {
+                println!("  - {}: {}", k["item"].as_str().unwrap_or("?"), k["reason"].as_str().unwrap_or("?"));
+            }
         }
     }
 }
@@ -145,6 +210,15 @@ fn apply_env_defaults(command: &str, body: &mut serde_json::Map<String, serde_js
     }
     if command == "run-create" {
         apply_coordinator_tile(body);
+    }
+    if command == "gc" {
+        let dir = body.get("repo").and_then(|v| v.as_str()).unwrap_or(".").to_string();
+        if let Ok(out) = std::process::Command::new("git").args(["-C", &dir, "rev-parse", "--show-toplevel"]).output() {
+            let repo = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !repo.is_empty() {
+                body.insert("repo".into(), repo.into());
+            }
+        }
     }
     if command == "send" && !body.contains_key("to") {
         body.insert("to".into(), "coordinator".into());
@@ -345,7 +419,15 @@ fn exec_run(args: &[String], port: u16) -> ! {
         if let Some(text) = exec_fetch_report(port, &run_id) {
             print!("{text}");
         }
-        if exit_code != 0 {
+        if exit_code == 0 {
+            let ss_body = serde_json::json!({"runId": run_id, "status": "completed"}).to_string();
+            if let Ok(ss_resp) = http_post(port, "/orch/run-set-status", &ss_body, 15_000) {
+                let ss_v: serde_json::Value = serde_json::from_str(parse_response_body(&ss_resp)).unwrap_or_default();
+                if let Some(cs) = ss_v.get("cleanup").filter(|c| !c.is_null()) {
+                    print_cleanup_summary(cs);
+                }
+            }
+        } else {
             exec_print_decisions(msgs, &run_id, &cli);
         }
         std::process::exit(exit_code);
@@ -386,6 +468,7 @@ fn validate_required(command: &str, body: &serde_json::Map<String, serde_json::V
         "candidate-list" | "metrics" => &[],
         "candidate-clear" => &["agent"],
         "usage-report" => &["agent", "accountId"],
+        "gc" => &["repo"],
         _ => return Err(format!("unknown command: {command}")),
     };
     for field in required {
@@ -417,7 +500,7 @@ fn parse_flags(args: &[String], command: &str) -> Result<(serde_json::Map<String
             "plan-apply" => "file",
             "run-show" => "run-id full detail brief last-status",
             "run-list" => "",
-            "run-set-status" => "run-id status",
+            "run-set-status" => "run-id status keep-worktrees",
             "run-update" => "run-id title autonomy max-operational-attempts max-verify-rounds detach corrective-retry worker-summary-cap",
             "candidate-list" | "metrics" => "",
             "candidate-clear" => "agent model account",
@@ -444,6 +527,7 @@ fn parse_flags(args: &[String], command: &str) -> Result<(serde_json::Map<String
             "conflict-resolve" => "run-id task-id profile model effort",
             "retry" => "run-id task-id by profile model effort",
             "report" => "run-id format",
+            "gc" => "repo base dry-run force json",
             _ => return Err(format!("unknown command: {command}")),
         };
         if flag != "pretty" && !allowed.split_whitespace().any(|item| item == flag) {
@@ -548,6 +632,8 @@ fn flag_to_field<'a>(flag: &'a str, command: &str) -> &'a str {
         "verify-timeout-min" => "verifyTimeoutMin",
         "stall-quiet-min" => "stallQuietMin",
         "reply-to" => "replyTo",
+        "keep-worktrees" => "keepWorktrees",
+        "dry-run" => "dryRun",
         other => camel_cache(other),
     }
 }
@@ -583,7 +669,7 @@ fn kebab_to_camel(s: &str) -> String {
 }
 
 fn is_bool_flag(flag: &str) -> bool {
-    matches!(flag, "all" | "full" | "review" | "peek" | "wait" | "decisions" | "pretty" | "keys" | "brief" | "detail" | "stopLive" | "stop-live" | "allow-in-place")
+    matches!(flag, "all" | "full" | "review" | "peek" | "wait" | "decisions" | "pretty" | "keys" | "brief" | "detail" | "stopLive" | "stop-live" | "allow-in-place" | "keep-worktrees" | "dry-run" | "force" | "json")
 }
 
 fn is_array_field(field: &str, command: &str) -> bool {
@@ -714,8 +800,9 @@ mod tests {
             ("send", "type to body report report-file"),
             ("report", "run-id format"),
             ("worktree-clean", "run-id"),
-            ("run-set-status", "run-id status"),
+            ("run-set-status", "run-id status keep-worktrees"),
             ("run-show", "run-id brief detail full"),
+            ("gc", "repo base dry-run force json"),
             ("task-list", "run-id"),
             ("gate-create", "run-id task-id question option"),
             ("gate-resolve", "run-id gate-id resolution"),

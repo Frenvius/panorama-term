@@ -74,6 +74,8 @@ pub struct OrchSettings {
     pub custom_models: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub ai_actions: AiActions,
+    #[serde(default)]
+    pub keep_failed_runs: bool,
 }
 
 impl Default for OrchSettings {
@@ -89,6 +91,7 @@ impl Default for OrchSettings {
             show_worker_tiles: false,
             custom_models: BTreeMap::new(),
             ai_actions: AiActions::default(),
+            keep_failed_runs: false,
         }
     }
 }
@@ -353,6 +356,7 @@ mod tests {
                 fast_model: "ds-fast".into(),
             }],
             ai_actions: AiActions::default(),
+            keep_failed_runs: false,
         };
         save(&dir, &settings).unwrap();
         let loaded = load(&dir);

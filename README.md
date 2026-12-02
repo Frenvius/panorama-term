@@ -58,6 +58,9 @@ Early stage, moving fast.
   `plugin.json` into the plugins folder. See [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Remote desktop** - control a host workspace over the local network, Tailscale or the public relay.
   See [docs/REMOTE.md](docs/REMOTE.md) ([português](docs/REMOTE.pt-BR.md)).
+- **Mobile companion** - pair your phone to watch terminals live, send keys and prompts to agents,
+  and get notified when they finish, end-to-end encrypted. See
+  [panorama-mobile](https://github.com/Frenvius/panorama-mobile).
 
 ### Agent support
 

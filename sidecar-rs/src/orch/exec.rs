@@ -20,6 +20,7 @@ pub(crate) trait ExecBackend: Send + Sync {
     fn stop_tile(&self, tile: &str);
     fn tail_lines(&self, tile: &str, n: usize) -> Vec<String>;
     fn host_alive(&self, tile: &str) -> Option<bool>;
+    fn release(&self, _tile: &str) {}
 }
 
 const HOST_CHECK_EVERY: u32 = 8;
@@ -40,6 +41,7 @@ pub(crate) async fn run_to_exit_with(input: RunToExitInput, backend: &dyn ExecBa
         tokio::time::sleep(Duration::from_millis(250)).await;
         if let Some(code) = backend.is_exited(&tile) {
             let tail = backend.tail_lines(&tile, 50);
+            backend.release(&tile);
             return Ok(RunOutcome { exit_code: Some(code), timed_out: false, tail });
         }
         polls += 1;
@@ -48,6 +50,7 @@ pub(crate) async fn run_to_exit_with(input: RunToExitInput, backend: &dyn ExecBa
             if dead && host_dead_seen {
                 let mut tail = backend.tail_lines(&tile, 50);
                 tail.push(LOST_EXIT_NOTE.to_string());
+                backend.release(&tile);
                 return Ok(RunOutcome { exit_code: None, timed_out: false, tail });
             }
             host_dead_seen = dead;
@@ -59,6 +62,7 @@ pub(crate) async fn run_to_exit_with(input: RunToExitInput, backend: &dyn ExecBa
                 backend.stop_tile(&tile);
             }
             let tail = backend.tail_lines(&tile, 50);
+            backend.release(&tile);
             return Ok(RunOutcome { exit_code: None, timed_out: true, tail });
         }
     }
@@ -107,6 +111,10 @@ impl ExecBackend for LiveRunner {
         let s = crate::run_lookup_tile("build", tile)?;
         tokio::task::block_in_place(|| crate::host_session_alive(&s.tile_id))
     }
+
+    fn release(&self, tile: &str) {
+        crate::run_release_tile("build", tile);
+    }
 }
 
 #[cfg(test)]
@@ -119,15 +127,16 @@ mod tests {
         exit_after_polls: usize,
         poll_count: AtomicUsize,
         host_alive: Option<bool>,
+        released: std::sync::atomic::AtomicBool,
     }
 
     impl FakeRunner {
         fn exits_after(code: i64, polls: usize) -> Self {
-            Self { exit_code: Some(code), exit_after_polls: polls, poll_count: AtomicUsize::new(0), host_alive: Some(true) }
+            Self { exit_code: Some(code), exit_after_polls: polls, poll_count: AtomicUsize::new(0), host_alive: Some(true), released: std::sync::atomic::AtomicBool::new(false) }
         }
 
         fn never_exits() -> Self {
-            Self { exit_code: None, exit_after_polls: usize::MAX, poll_count: AtomicUsize::new(0), host_alive: Some(true) }
+            Self { exit_code: None, exit_after_polls: usize::MAX, poll_count: AtomicUsize::new(0), host_alive: Some(true), released: std::sync::atomic::AtomicBool::new(false) }
         }
 
         fn exit_event_lost() -> Self {
@@ -146,6 +155,7 @@ mod tests {
         fn stop_tile(&self, _tile: &str) {}
         fn tail_lines(&self, _tile: &str, _n: usize) -> Vec<String> { vec![] }
         fn host_alive(&self, _tile: &str) -> Option<bool> { self.host_alive }
+        fn release(&self, _tile: &str) { self.released.store(true, Ordering::Relaxed); }
     }
 
     fn input(purpose: &str, timeout: Duration) -> RunToExitInput {
@@ -203,5 +213,29 @@ mod tests {
         let runner = FakeRunner { host_alive: None, ..FakeRunner::never_exits() };
         let out = run_to_exit_with(input("verify", Duration::from_secs(5)), &runner).await.unwrap();
         assert!(out.timed_out);
+    }
+
+    #[tokio::test]
+    async fn release_called_on_success() {
+        tokio::time::pause();
+        let runner = FakeRunner::exits_after(0, 1);
+        run_to_exit_with(input("setup", Duration::from_secs(10)), &runner).await.unwrap();
+        assert!(runner.released.load(Ordering::Relaxed), "release must be called after exit");
+    }
+
+    #[tokio::test]
+    async fn release_called_on_timeout() {
+        tokio::time::pause();
+        let runner = FakeRunner::never_exits();
+        run_to_exit_with(input("setup", Duration::from_millis(300)), &runner).await.unwrap();
+        assert!(runner.released.load(Ordering::Relaxed), "release must be called on timeout");
+    }
+
+    #[tokio::test]
+    async fn release_called_on_lost_exit() {
+        tokio::time::pause();
+        let runner = FakeRunner::exit_event_lost();
+        run_to_exit_with(input("verify", Duration::from_secs(900)), &runner).await.unwrap();
+        assert!(runner.released.load(Ordering::Relaxed), "release must be called on lost exit");
     }
 }

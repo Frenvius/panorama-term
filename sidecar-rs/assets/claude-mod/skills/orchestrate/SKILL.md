@@ -70,12 +70,23 @@ Costs reported at API prices are not actual subscription spend. Run:
 
 ```
 {cli} orch report --run-id <run> --format markdown
-{cli} orch worktree-clean --run-id <run>
 {cli} orch run-set-status --run-id <run> --status completed
 ```
 
-Cleanup closes worker terminals and retains running, dirty or unmerged worktrees. List retained paths
-and reasons for the user; do not force-remove them.
+`run-set-status completed` closes worker terminals, removes worktrees, and deletes `orch/<run>/*`
+branches. The integration branch is kept until its commits are in the base branch, then deleted
+by a brain check that runs every 5 minutes. Dirty worktrees are saved as patches under the run directory
+before removal; pass `--keep-worktrees` to skip removal entirely for a cancelled run. `worktree-clean`
+is no longer needed before completing.
+
+To clean up older completed runs:
+
+```
+{cli} orch gc
+{cli} orch gc --dry-run
+```
+
+List retained paths and reasons for the user; do not force-remove them.
 
 ## Rules
 

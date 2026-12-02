@@ -229,6 +229,105 @@ pub(crate) fn apply_patch(repo: &str, patch: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn cherry_equivalent(repo: &str, base: &str, branch: &str) -> bool {
+    match git(repo, &["cherry", base, branch]) {
+        Ok(raw) => !String::from_utf8_lossy(&raw).lines().any(|l| l.starts_with('+')),
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn delete_branch(repo: &str, branch: &str) -> Result<(), String> {
+    git(repo, &["branch", "-D", branch]).map(|_| ())
+}
+
+pub(crate) fn list_branches(repo: &str, pattern: &str) -> Result<Vec<String>, String> {
+    head_refs(repo, pattern, None)
+}
+
+fn head_refs(repo: &str, pattern: &str, contains: Option<&str>) -> Result<Vec<String>, String> {
+    let refspec = format!("refs/heads/{}", pattern.trim_end_matches('*'));
+    let mut args = vec!["for-each-ref", "--format=%(refname:short)"];
+    if let Some(sha) = contains { args.extend(["--contains", sha]); }
+    args.push(&refspec);
+    let raw = git(repo, &args)?;
+    Ok(String::from_utf8_lossy(&raw).lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect())
+}
+
+pub(crate) fn worktree_prune(repo: &str) -> Result<(), String> {
+    git(repo, &["worktree", "prune"]).map(|_| ())
+}
+
+pub(crate) fn symbolic_ref_short(repo: &str, refname: &str) -> Result<String, String> {
+    let raw = git(repo, &["symbolic-ref", "--short", refname])?;
+    Ok(String::from_utf8_lossy(&raw).trim().to_string())
+}
+
+pub(crate) fn branches_containing(repo: &str, sha: &str, pattern: &str) -> Result<Vec<String>, String> {
+    head_refs(repo, pattern, Some(sha))
+}
+
+pub(crate) fn refs_containing(repo: &str, sha: &str) -> Result<Vec<String>, String> {
+    let raw = git(repo, &["for-each-ref", "--contains", sha, "--format=%(refname)"])?;
+    Ok(String::from_utf8_lossy(&raw)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect())
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WorktreeEntry {
+    pub path: String,
+    pub branch: Option<String>,
+    pub is_bare: bool,
+}
+
+pub(crate) fn worktree_list_all(repo: &str) -> Result<Vec<WorktreeEntry>, String> {
+    let raw = git(repo, &["worktree", "list", "--porcelain"])?;
+    let text = String::from_utf8_lossy(&raw);
+    let mut entries: Vec<WorktreeEntry> = Vec::new();
+    let mut path: Option<String> = None;
+    let mut branch: Option<String> = None;
+    let mut is_bare = false;
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            if let Some(existing) = path.take() {
+                entries.push(WorktreeEntry { path: existing, branch: branch.take(), is_bare });
+                is_bare = false;
+            }
+            path = Some(p.to_string());
+        } else if let Some(b) = line.strip_prefix("branch ") {
+            branch = Some(b.trim_start_matches("refs/heads/").to_string());
+        } else if line == "bare" {
+            is_bare = true;
+        }
+    }
+    if let Some(p) = path {
+        entries.push(WorktreeEntry { path: p, branch, is_bare });
+    }
+    Ok(entries)
+}
+
+pub(crate) fn branch_checked_out_in(repo: &str, branch: &str) -> Option<String> {
+    let entries = worktree_list_all(repo).ok()?;
+    entries.into_iter()
+        .find(|e| e.branch.as_deref() == Some(branch))
+        .map(|e| e.path)
+}
+
+pub(crate) fn diff_binary_staged(repo: &str) -> Result<Vec<u8>, String> {
+    git(repo, &["diff", "--staged", "--binary"])
+}
+
+pub(crate) fn untracked_files(repo: &str) -> Result<Vec<String>, String> {
+    let raw = git(repo, &["ls-files", "--others", "--exclude-standard"])?;
+    Ok(String::from_utf8_lossy(&raw)
+        .lines()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .collect())
+}
+
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
