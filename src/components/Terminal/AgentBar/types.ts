@@ -35,6 +35,7 @@ export interface ParsedStatus {
   focused?: boolean;
   progress?: number;
   contextInfo?: string;
+  windowProgress?: number;
 }
 
 export interface FooterRead {

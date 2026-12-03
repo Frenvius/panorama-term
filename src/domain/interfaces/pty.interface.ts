@@ -83,8 +83,10 @@ export interface ClaudeState {
   effort?: string;
   defaultModel?: string;
   status?: string;
+  compactAt?: number;
   contextPercent?: number;
   contextWindow?: number;
+  compactWindow?: number;
   costUsd?: number;
   sessionName?: string;
   outputStyle?: string;

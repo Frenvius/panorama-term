@@ -2056,6 +2056,8 @@ const AGENT_STATE_KEYS: &[&str] = &[
     "contextTokens",
     "contextPercent",
     "contextWindow",
+    "compactWindow",
+    "compactAt",
     "permissionMode",
     "thinking",
     "outputStyle",

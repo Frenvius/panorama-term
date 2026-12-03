@@ -1074,11 +1074,22 @@ fn agent_effort(tile_id: &str) -> Value {
 fn agent_context(tile_id: &str) -> Value {
     let Some(session) = lookup(tile_id) else { return Value::Null; };
     let state = session.agent_state.lock().unwrap_or_else(|e| e.into_inner());
+    context_view(&state)
+}
+
+fn context_view(state: &serde_json::Map<String, Value>) -> Value {
     let tokens = state.get("contextTokens").cloned().unwrap_or(Value::Null);
-    let percent = state.get("contextPercent").cloned().unwrap_or(Value::Null);
-    let window = state.get("contextWindow").cloned().unwrap_or(Value::Null);
+    let mut percent = state.get("contextPercent").cloned().unwrap_or(Value::Null);
+    let mut window = state.get("contextWindow").cloned().unwrap_or(Value::Null);
     if tokens.is_null() && percent.is_null() && window.is_null() {
         return Value::Null;
+    }
+    let compact_at = state.get("compactAt").and_then(Value::as_f64).filter(|t| *t > 0.0);
+    if let (Some(at), Some(used)) = (compact_at, tokens.as_f64()) {
+        percent = Value::from((used / at * 100.0).round());
+        if let Some(w) = state.get("compactWindow").filter(|w| w.as_u64().is_some()) {
+            window = w.clone();
+        }
     }
     serde_json::json!({ "tokens": tokens, "percent": percent, "window": window })
 }
@@ -2220,6 +2231,23 @@ mod tests {
         }];
         let result = merge_tiles(&sessions, &[], &workers);
         assert_eq!(result[0]["cwd"], "/worktree");
+    }
+
+    #[test]
+    fn context_view_measures_against_compaction_point() {
+        let state = |v: Value| v.as_object().cloned().unwrap();
+        let base = json!({ "contextTokens": 183500, "contextPercent": 18, "contextWindow": 1_000_000 });
+        assert_eq!(context_view(&state(base.clone())), json!({ "tokens": 183500, "percent": 18, "window": 1_000_000 }));
+
+        let mut compacting = base.clone();
+        compacting["compactWindow"] = json!(400_000);
+        compacting["compactAt"] = json!(367_000);
+        assert_eq!(context_view(&state(compacting)), json!({ "tokens": 183500, "percent": 50.0, "window": 400_000 }));
+
+        let mut off = base;
+        off["compactWindow"] = json!(1_000_000);
+        off["compactAt"] = json!(0);
+        assert_eq!(context_view(&state(off)), json!({ "tokens": 183500, "percent": 18, "window": 1_000_000 }));
     }
 
     #[test]

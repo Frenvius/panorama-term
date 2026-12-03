@@ -70,6 +70,8 @@ const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const progressColor = (p: number): string =>
   p > 30 ? '#ef4444' : p >= 20 ? '#f97316' : p >= 15 ? '#eab308' : '#22c55e';
 
+const windowLabel = (tokens: number): string => (tokens >= 1_000_000 ? '1M' : `${Math.round(tokens / 1000)}k`);
+
 const formatCost = (v: number): string => {
   if (v > 0 && v < 0.01) return '<$0.01';
   if (v >= 1000) return `$${(v / 1000).toFixed(1)}k`;
@@ -1049,17 +1051,18 @@ const AgentBar = ({ tileId, cwd, sessionId, active, send, getLines, getFrame, ge
     }
     if (agentType === 'claude') base.mode = liveMode;
     else if (agentType !== 'codex' && !base.mode && structured) base.mode = prettyMode(structured.permissionMode ?? structured.mode);
-    if (structured?.contextPercent != null) {
+    const compactAt = agentType === 'claude' ? structured?.compactAt : undefined;
+    if (compactAt && structured?.contextTokens != null) {
+      base.progress = Math.min(100, Math.round((structured.contextTokens / compactAt) * 100));
+      base.contextInfo = windowLabel(structured.compactWindow ?? compactAt);
+      if (structured.contextWindow) base.windowProgress = (structured.contextTokens / structured.contextWindow) * 100;
+    } else if (structured?.contextPercent != null) {
       base.progress = Math.min(100, Math.round(structured.contextPercent));
-      base.contextInfo = structured.contextWindow
-        ? structured.contextWindow >= 1_000_000
-          ? '1M'
-          : `${Math.round(structured.contextWindow / 1000)}k`
-        : base.contextInfo;
+      base.contextInfo = structured.contextWindow ? windowLabel(structured.contextWindow) : base.contextInfo;
     } else if (base.progress == null && structured?.contextTokens != null && (agentType !== 'codex' || structured.contextWindow)) {
       const win = structured.contextWindow ?? (is1M ? 1_000_000 : 200_000);
       base.progress = Math.min(100, Math.round((structured.contextTokens / win) * 100));
-      if (!base.contextInfo) base.contextInfo = win >= 1_000_000 ? '1M' : `${Math.round(win / 1000)}k`;
+      if (!base.contextInfo) base.contextInfo = windowLabel(win);
     }
     return base;
   }, [status, scraped, structured, is1M, agentType, currentModel, liveMode]);
@@ -1372,7 +1375,7 @@ const AgentBar = ({ tileId, cwd, sessionId, active, send, getLines, getFrame, ge
                         <span className={styles.track}>
                           <span
                             className={styles.fill}
-                            style={{ width: `${Math.min(100, Math.max(0, parsed.progress))}%`, background: progressColor(parsed.progress) }}
+                            style={{ width: `${Math.min(100, Math.max(0, parsed.progress))}%`, background: progressColor(parsed.windowProgress ?? parsed.progress) }}
                           />
                         </span>
                         <span className={styles.progressLabel}>{parsed.progress}%</span>
