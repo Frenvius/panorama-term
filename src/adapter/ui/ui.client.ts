@@ -13,6 +13,16 @@ type ConnectHandler = () => void;
 type AppUpdateHandler = () => void;
 type AgentChangedHandler = () => void;
 type AgentMailHandler = (parties: string[]) => void;
+type AccountsSwitchHandler = (event: AccountsSwitchEvent) => void;
+type AccountsChangedHandler = () => void;
+
+export interface AccountsSwitchEvent {
+  agent: string;
+  id: string;
+  label?: string;
+  tileId?: string;
+  tiles?: { tileId: string; status: string | null; conversationId: string | null }[];
+}
 
 interface OrchSub {
   onChanged: OrchChangedHandler;
@@ -29,6 +39,11 @@ interface AgentMailSub {
   onConnect: ConnectHandler;
 }
 
+interface AccountsSub {
+  onSwitch: AccountsSwitchHandler;
+  onChanged: AccountsChangedHandler;
+}
+
 const tileOpenSubs = new Set<TileOpenHandler>();
 const tileChangeSubs = new Set<TileChangeHandler>();
 const tileWakeSubs = new Set<TileWakeHandler>();
@@ -37,6 +52,7 @@ const orchNotifySubs = new Set<(event: OrchNotification) => void>();
 const appUpdateSubs = new Set<AppUpdateHandler>();
 const agentSubs = new Set<AgentSub>();
 const agentMailSubs = new Set<AgentMailSub>();
+const accountsSubs = new Set<AccountsSub>();
 
 let ws: WebSocket | null = null;
 let userCap = '';
@@ -45,7 +61,7 @@ export const getUserCap = (): string => userCap;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 const totalSubs = (): number =>
-  tileOpenSubs.size + tileChangeSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + agentSubs.size + agentMailSubs.size;
+  tileOpenSubs.size + tileChangeSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + agentSubs.size + agentMailSubs.size + accountsSubs.size;
 
 const dispatch = (data: string): void => {
   let msg: { t: string; tileId?: string; cwd?: string; group?: { id: string; title: string }; runId?: string; parties?: string[] };
@@ -73,6 +89,11 @@ const dispatch = (data: string): void => {
   } else if (msg.t === 'agents.mail') {
     const parties = msg.parties ?? [];
     for (const sub of agentMailSubs) sub.onMail(parties);
+  } else if (msg.t === 'accounts.switch') {
+    const ev = msg as unknown as AccountsSwitchEvent;
+    for (const sub of accountsSubs) sub.onSwitch(ev);
+  } else if (msg.t === 'accounts.changed') {
+    for (const sub of accountsSubs) sub.onChanged();
   }
 };
 
@@ -176,6 +197,16 @@ export const watchAgentMail = (onMail: AgentMailHandler, onConnect: ConnectHandl
   ensureConnected();
   return () => {
     agentMailSubs.delete(sub);
+    maybeClose();
+  };
+};
+
+export const watchAccountsEvents = (onSwitch: AccountsSwitchHandler, onChanged: AccountsChangedHandler): (() => void) => {
+  const sub: AccountsSub = { onSwitch, onChanged };
+  accountsSubs.add(sub);
+  ensureConnected();
+  return () => {
+    accountsSubs.delete(sub);
     maybeClose();
   };
 };

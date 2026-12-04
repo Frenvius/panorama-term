@@ -21,9 +21,13 @@ interface SwitchTileOpts {
   agent: PerTileAccountKind;
 }
 
+export const restartTileForAccount = (tileId: string, agent: PerTileAccountKind): void => {
+  requestTileRestart(tileId, restartCommand(agent, tileSessionId(tileId), BARE_COMMAND[agent]));
+};
+
 export const switchTileAccount = async ({ id, tileId, agent }: SwitchTileOpts): Promise<void> => {
   await setTileAccount({ id, tileId, agent });
-  requestTileRestart(tileId, restartCommand(agent, tileSessionId(tileId), BARE_COMMAND[agent]));
+  restartTileForAccount(tileId, agent);
 };
 
 const agyCommand = (tile: AgyTile): string => restartCommand('antigravity', tile.conversationId, 'agy');
@@ -55,12 +59,16 @@ const restartWhenIdle = (tile: AgyTile): void => {
   check();
 };
 
-export const switchAgyAccount = async (id: string, name: string): Promise<void> => {
-  const { tiles } = await activateAgyAccount(id);
+export const restartAgyTiles = (tiles: AgyTile[]): void => {
   for (const tile of tiles) {
     if (tile.status === null || tile.status === 'idle') restartNow(tile);
     else restartWhenIdle(tile);
   }
+};
+
+export const switchAgyAccount = async (id: string, name: string): Promise<void> => {
+  const { tiles } = await activateAgyAccount(id);
+  restartAgyTiles(tiles);
   const count = tiles.length;
   const suffix = count > 0 ? `. Restarting ${count} terminal${count === 1 ? '' : 's'}` : '';
   showToast({ kind: 'success', message: `Switched Antigravity to ${name}${suffix}` });

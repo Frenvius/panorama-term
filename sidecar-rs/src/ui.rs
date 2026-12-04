@@ -101,6 +101,18 @@ pub(crate) fn broadcast_agents_changed(agent_id: &str) {
     send_event(json!({ "t": "agents.changed", "agentId": agent_id }));
 }
 
+pub(crate) fn broadcast_accounts_changed() {
+    send_event(json!({ "t": "accounts.changed" }));
+}
+
+pub(crate) fn accounts_switch_broadcast(event: Value) -> bool {
+    if channel().receiver_count() == 0 {
+        return false;
+    }
+    send_event(event);
+    true
+}
+
 pub(crate) fn broadcast_orch_notify(event: Value) {
     send_event(event);
 }

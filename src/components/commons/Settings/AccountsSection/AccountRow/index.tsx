@@ -25,9 +25,9 @@ const AccountRow = ({ account, live, onRemove }: AccountRowProps) => {
   const requestRemove = () => onRemove(account.id);
 
   const commitRename = () => {
-    const label = draft?.trim();
+    const label = (draft ?? '').trim();
     setDraft(null);
-    if (!label || label === account.label) return;
+    if (label === account.label) return;
     void agentAccountsActions.rename({ id: account.id, agent: account.agent, label });
   };
 
@@ -63,6 +63,8 @@ const AccountRow = ({ account, live, onRemove }: AccountRowProps) => {
           <input
             autoFocus
             value={draft}
+            maxLength={40}
+            placeholder={account.email ?? ''}
             className={styles.input}
             aria-label="Account name"
             onChange={changeDraft}
@@ -79,11 +81,9 @@ const AccountRow = ({ account, live, onRemove }: AccountRowProps) => {
           Activate
         </Button>
       )}
-      {!account.system && (
-        <button type="button" className={styles.iconBtn} aria-label="Rename account" onClick={startRename}>
-          <Pencil size={13} strokeWidth={1.75} />
-        </button>
-      )}
+      <button type="button" className={styles.iconBtn} aria-label="Rename account" onClick={startRename}>
+        <Pencil size={13} strokeWidth={1.75} />
+      </button>
       {!account.system && (
         <button type="button" className={`${styles.iconBtn} ${styles.danger}`} aria-label="Remove account" onClick={requestRemove}>
           <Trash2 size={13} strokeWidth={1.75} />

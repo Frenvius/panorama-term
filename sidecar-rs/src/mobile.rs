@@ -845,6 +845,7 @@ fn merge_tiles(
                     .clone()
                     .or_else(|| workers.get(c.id.as_str()).and_then(|w| w.worktree.clone()))
                     .or_else(|| c.cwd.clone());
+                let account = sv.agent.as_deref().map(|a| crate::accounts::tile_account_json(&c.id, a)).unwrap_or(Value::Null);
                 result.push(json!({
                     "tileId": c.id,
                     "type": c.tile_type,
@@ -864,6 +865,7 @@ fn merge_tiles(
                     "order": order,
                     "workspace": workspace,
                     "worker": worker,
+                    "account": account,
                 }));
             } else {
                 let binding = read_binding_rec(&c.id);
@@ -875,6 +877,7 @@ fn merge_tiles(
                         .and_then(|t| t.as_u64())
                         .or_else(|| transcript_mtime_ms(b))
                 });
+                let account = agent.as_deref().map(|a| crate::accounts::tile_account_json(&c.id, a)).unwrap_or(Value::Null);
                 result.push(json!({
                     "tileId": c.id,
                     "type": c.tile_type,
@@ -894,6 +897,7 @@ fn merge_tiles(
                     "order": order,
                     "workspace": workspace,
                     "worker": Value::Null,
+                    "account": account,
                 }));
             }
         } else {
@@ -937,6 +941,7 @@ fn merge_tiles(
             .cwd
             .clone()
             .or_else(|| workers.get(sv.tile_id.as_str()).and_then(|w| w.worktree.clone()));
+        let account = sv.agent.as_deref().map(|a| crate::accounts::tile_account_json(&sv.tile_id, a)).unwrap_or(Value::Null);
         result.push(json!({
             "tileId": sv.tile_id,
             "type": Value::Null,
@@ -956,6 +961,7 @@ fn merge_tiles(
             "order": Value::Null,
             "workspace": Value::Null,
             "worker": worker,
+            "account": account,
         }));
     }
 
@@ -1513,8 +1519,17 @@ const METHODS: &[&str] = &[
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "term.input", "agent.answer",
     "agent.attach", "agent.send", "push.register", "push.prefs", "push.setPrefs", "push.mute",
-    "agent.usage", "agent.history",
+    "agent.usage", "agent.history", "accounts.list", "accounts.switch", "accounts.rename",
 ];
+
+async fn accounts_call(cmd: &str, body: Value) -> Result<Value, String> {
+    let raw = crate::accounts::handle(cmd, body.to_string().as_bytes()).await;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if v["ok"].as_bool() == Some(true) {
+        return Ok(v);
+    }
+    Err(v["error"]["message"].as_str().unwrap_or("accounts error").to_string())
+}
 
 async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, String> {
     match method {
@@ -1703,6 +1718,36 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let tile_id = str_param(p, "tileId")?.to_string();
             let fresh = p["fresh"].as_bool().unwrap_or(false);
             blocking(move || usage::get(&tile_id, fresh)).await
+        }
+        "accounts.list" => {
+            let mut v = accounts_call("list", json!({})).await?;
+            if let Some(obj) = v.as_object_mut() { obj.remove("ok"); }
+            Ok(v)
+        }
+        "accounts.switch" => {
+            let tile_id = str_param(p, "tileId")?.to_string();
+            let agent = str_param(p, "agent")?.to_string();
+            let id = str_param(p, "id")?.to_string();
+            let event = if agent == "claude" || agent == "codex" {
+                accounts_call("tile-set", json!({ "tileId": tile_id, "agent": agent, "id": id })).await?;
+                json!({ "t": "accounts.switch", "agent": agent, "id": id, "tileId": tile_id })
+            } else if agent == "antigravity" {
+                let v = accounts_call("activate", json!({ "agent": agent, "id": id })).await?;
+                let tiles = v.get("tiles").cloned().unwrap_or_else(|| json!([]));
+                json!({ "t": "accounts.switch", "agent": agent, "id": id, "tiles": tiles })
+            } else {
+                return Err(format!("unknown agent: {agent}"));
+            };
+            let mut event = event;
+            event["label"] = crate::accounts::tile_account_json(&tile_id, &agent)["label"].clone();
+            Ok(json!({ "restarted": ui::accounts_switch_broadcast(event) }))
+        }
+        "accounts.rename" => {
+            let agent = str_param(p, "agent")?;
+            let id = str_param(p, "id")?;
+            let label = p["label"].as_str().unwrap_or("");
+            accounts_call("rename", json!({"agent": agent, "id": id, "label": label})).await?;
+            Ok(json!({}))
         }
         _ => Err(format!("unknown method {method}")),
     }

@@ -93,6 +93,8 @@ pub struct Store {
     pub defaults: Defaults,
     #[serde(default)]
     pub tiles: BTreeMap<String, TileSel>,
+    #[serde(default, rename = "systemLabels")]
+    pub system_labels: BTreeMap<String, String>,
 }
 
 pub fn now_ms() -> u64 {
@@ -169,6 +171,7 @@ impl Service {
         let out = f(&mut next)?;
         save_store(&self.root, &next).map_err(|e| fail("store", e))?;
         *store = next;
+        crate::ui::broadcast_accounts_changed();
         Ok(out)
     }
 
@@ -176,13 +179,19 @@ impl Service {
         let store = self.store.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut accounts: Vec<Account> = ["claude", "codex"]
             .iter()
-            .map(|agent| Account {
-                agent: (*agent).into(),
-                id: SYSTEM.into(),
-                label: "System".into(),
-                email: system_email(agent),
-                system: true,
-                created_at: 0,
+            .map(|agent| {
+                let email = system_email(agent);
+                let label = store.system_labels.get(*agent).cloned()
+                    .or_else(|| email.clone())
+                    .unwrap_or_else(|| "System".to_string());
+                Account {
+                    agent: (*agent).into(),
+                    id: SYSTEM.into(),
+                    label,
+                    email,
+                    system: true,
+                    created_at: 0,
+                }
             })
             .collect();
         accounts.extend(store.accounts.into_iter().map(AccountRec::into_account));
@@ -234,14 +243,35 @@ impl Service {
 
     pub fn rename(&self, agent: &str, id: &str, label: &str) -> Result<(), ApiError> {
         let label = label.trim();
-        if label.is_empty() {
-            return Err(fail("invalid", "label is empty"));
+        if label.chars().count() > 40 {
+            return Err(fail("invalid", "label is too long"));
         }
-        self.mutate(|store| {
-            let idx = Self::find_idx(store, agent, id).ok_or_else(|| fail("not_found", "account not found"))?;
-            store.accounts[idx].label = label.to_string();
-            Ok(())
-        })
+        if id == SYSTEM {
+            if agent != "claude" && agent != "codex" {
+                return Err(fail("not_found", "account not found"));
+            }
+            self.mutate(|store| {
+                if label.is_empty() {
+                    store.system_labels.remove(agent);
+                } else {
+                    store.system_labels.insert(agent.to_string(), label.to_string());
+                }
+                Ok(())
+            })
+        } else {
+            self.mutate(|store| {
+                let idx = Self::find_idx(store, agent, id)
+                    .ok_or_else(|| fail("not_found", "account not found"))?;
+                if label.is_empty() {
+                    let fallback = store.accounts[idx].email.clone()
+                        .unwrap_or_else(|| id.to_string());
+                    store.accounts[idx].label = fallback;
+                } else {
+                    store.accounts[idx].label = label.to_string();
+                }
+                Ok(())
+            })
+        }
     }
 
     pub fn set_default(&self, agent: &str, id: &str) -> Result<(), ApiError> {
@@ -261,6 +291,48 @@ impl Service {
     pub fn tile_get(&self, tile_id: &str) -> Value {
         let (claude, codex) = self.effective_ids(tile_id);
         json!({ "claude": claude, "codex": codex })
+    }
+
+    pub fn tile_account_info(&self, tile_id: &str, agent: &str) -> Value {
+        match agent {
+            "claude" | "codex" => {
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                let sel = store.tiles.get(tile_id);
+                let default = if agent == "claude" { &store.defaults.claude } else { &store.defaults.codex };
+                let chosen = if agent == "claude" {
+                    sel.and_then(|s| s.claude.as_ref())
+                } else {
+                    sel.and_then(|s| s.codex.as_ref())
+                };
+                let id = chosen
+                    .filter(|id| Self::selectable(&store, agent, id))
+                    .unwrap_or(default)
+                    .clone();
+                let label = if id == SYSTEM {
+                    store.system_labels.get(agent).cloned()
+                        .or_else(|| system_email(agent))
+                        .unwrap_or_else(|| "System".to_string())
+                } else {
+                    store.accounts.iter()
+                        .find(|a| a.agent == agent && a.id == id)
+                        .map(|a| a.label.clone())
+                        .unwrap_or_else(|| id.clone())
+                };
+                json!({ "id": id, "label": label })
+            }
+            "antigravity" => match self.live_agy() {
+                None => Value::Null,
+                Some(id) => {
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    let label = store.accounts.iter()
+                        .find(|a| a.agent == "antigravity" && a.id == id)
+                        .map(|a| a.label.clone())
+                        .unwrap_or_else(|| id.clone());
+                    json!({ "id": id, "label": label })
+                }
+            },
+            _ => Value::Null,
+        }
     }
 
     pub fn tile_set(&self, tile_id: &str, agent: &str, id: &str) -> Result<(), ApiError> {
@@ -365,6 +437,10 @@ fn system_email(agent: &str) -> Option<String> {
 
 pub fn tile_env(tile_id: &str) -> Vec<(String, String)> {
     service().map(|s| s.tile_env(tile_id)).unwrap_or_default()
+}
+
+pub fn tile_account_json(tile_id: &str, agent: &str) -> Value {
+    service().ok().map(|s| s.tile_account_info(tile_id, agent)).unwrap_or(Value::Null)
 }
 
 pub fn default_account_id(agent: &str) -> Option<String> {
@@ -516,6 +592,66 @@ mod tests {
         assert_eq!(svc.tile_get("t3"), json!({"claude": "system", "codex": "system"}));
         assert!(svc.tile_set("t3", "codex", "missing").is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn system_nickname_set_and_clear() {
+        let (svc, _io, dir) = setup("sysnick");
+        assert!(svc.rename("claude", "system", "My Claude").is_ok());
+        let list = svc.list();
+        let accounts = list["accounts"].as_array().unwrap();
+        let claude_sys = accounts.iter().find(|a| a["agent"] == "claude" && a["id"] == "system").unwrap();
+        assert_eq!(claude_sys["label"], "My Claude");
+        assert!(svc.rename("claude", "system", "").is_ok());
+        let list2 = svc.list();
+        let accounts2 = list2["accounts"].as_array().unwrap();
+        let claude_sys2 = accounts2.iter().find(|a| a["agent"] == "claude" && a["id"] == "system").unwrap();
+        assert_ne!(claude_sys2["label"], "My Claude");
+        assert_eq!(svc.rename("antigravity", "system", "x").unwrap_err().code, "not_found");
+        assert_eq!(svc.rename("claude", "system", &"x".repeat(41)).unwrap_err().code, "invalid");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn empty_label_resets_added_account_to_email() {
+        let (svc, _io, dir) = setup("emptyreset");
+        svc.mutate(|s| {
+            s.accounts.push(AccountRec {
+                agent: "claude".into(),
+                id: "acc00001".into(),
+                label: "Work".into(),
+                email: Some("work@x.com".into()),
+                created_at: 1,
+                identity: None,
+            });
+            Ok(())
+        }).unwrap();
+        assert!(svc.rename("claude", "acc00001", "").is_ok());
+        let store = svc.store.lock().unwrap().clone();
+        assert_eq!(store.accounts[0].label, "work@x.com");
+        svc.mutate(|s| {
+            s.accounts.push(AccountRec {
+                agent: "codex".into(),
+                id: "cod00001".into(),
+                label: "cod00001".into(),
+                email: None,
+                created_at: 1,
+                identity: None,
+            });
+            Ok(())
+        }).unwrap();
+        assert!(svc.rename("codex", "cod00001", "").is_ok());
+        let store2 = svc.store.lock().unwrap().clone();
+        let cod = store2.accounts.iter().find(|a| a.id == "cod00001").unwrap();
+        assert_eq!(cod.label, "cod00001");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn store_without_system_labels_deserializes() {
+        let raw = r#"{"accounts":[],"defaults":{"claude":"system","codex":"system"},"tiles":{}}"#;
+        let store: Store = serde_json::from_str(raw).unwrap();
+        assert!(store.system_labels.is_empty());
     }
 
     #[test]
