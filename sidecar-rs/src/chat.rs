@@ -1,5 +1,6 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
@@ -7,6 +8,7 @@ const INITIAL_ITEMS: usize = 300;
 const TEXT_CAP: usize = 8000;
 const SUMMARY_CAP: usize = 160;
 const OUTPUT_CAP: usize = 1500;
+const IMAGE_CHUNK: usize = 512 * 1024;
 const SUMMARY_KEYS: &[&str] = &["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
 
 pub struct ChatChunk {
@@ -72,6 +74,23 @@ fn result_text(content: &Value) -> String {
         _ => String::new(),
     };
     clip(text.trim(), OUTPUT_CAP)
+}
+
+fn is_base64_image(block: &Value) -> bool {
+    block["type"] == "image" && block["source"]["type"] == "base64"
+}
+
+fn result_images(key: &str, content: &Value) -> Vec<String> {
+    content
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .enumerate()
+                .filter(|(_, b)| is_base64_image(b))
+                .map(|(j, _)| format!("{key}:{j}"))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn codex_text(content: &Value) -> String {
@@ -267,12 +286,14 @@ fn entry_items(entry: &Value) -> Vec<Value> {
                     let text = user_text(block["text"].as_str()?)?;
                     Some(json!({ "id": key, "kind": "user", "text": text, "parent": entry["parentUuid"] }))
                 }
+                ("user", "image") => is_base64_image(block).then(|| json!({ "id": key, "kind": "image", "ref": key })),
                 ("user", "tool_result") => Some(json!({
                     "id": key,
                     "kind": "toolResult",
                     "toolUseId": block["tool_use_id"],
                     "isError": block["is_error"].as_bool().unwrap_or(false),
                     "output": result_text(&block["content"]),
+                    "images": result_images(&key, &block["content"]),
                 })),
                 ("assistant", "text") => {
                     let text = block["text"].as_str()?.trim();
@@ -344,6 +365,54 @@ pub fn read_chunk(path: &Path, offset: Option<u64>) -> std::io::Result<ChatChunk
     }
 }
 
+struct CachedImage {
+    key: String,
+    mime: String,
+    data: Arc<String>,
+}
+
+static IMAGE_CACHE: Mutex<Option<CachedImage>> = Mutex::new(None);
+
+fn find_image(path: &Path, image_ref: &str) -> Result<(String, String), String> {
+    let mut parts = image_ref.split(':');
+    let uuid = parts.next().filter(|u| !u.is_empty()).ok_or("bad image ref")?;
+    let indexes: Vec<usize> = parts.map(|p| p.parse().map_err(|_| "bad image ref")).collect::<Result<_, _>>()?;
+    let (&block_index, nested) = indexes.split_first().ok_or("bad image ref")?;
+    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let needle = format!("\"uuid\":\"{uuid}\"");
+    let entry = raw
+        .lines()
+        .filter(|line| line.contains(&needle))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|entry| entry["uuid"] == uuid)
+        .ok_or("image not found in transcript")?;
+    let mut block = &entry["message"]["content"][block_index];
+    if let Some(&j) = nested.first() {
+        block = &block["content"][j];
+    }
+    if !is_base64_image(block) {
+        return Err("image not found in transcript".into());
+    }
+    let source = &block["source"];
+    let mime = source["media_type"].as_str().unwrap_or("image/png").to_string();
+    let data = source["data"].as_str().unwrap_or_default().to_string();
+    Ok((mime, data))
+}
+
+pub fn image_chunk(path: &Path, image_ref: &str, offset: usize) -> Result<Value, String> {
+    let key = format!("{}|{image_ref}", path.display());
+    let mut cache = IMAGE_CACHE.lock().map_err(|e| e.to_string())?;
+    if cache.as_ref().is_none_or(|c| c.key != key) {
+        let (mime, data) = find_image(path, image_ref)?;
+        *cache = Some(CachedImage { key, mime, data: Arc::new(data) });
+    }
+    let cached = cache.as_ref().ok_or("image not found in transcript")?;
+    let total = cached.data.len();
+    let start = offset.min(total);
+    let end = (start + IMAGE_CHUNK).min(total);
+    Ok(json!({ "mime": cached.mime, "data": &cached.data[start..end], "offset": start, "total": total }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +434,28 @@ mod tests {
         assert_eq!(items[2]["detail"], "git  status");
         assert_eq!(items[3]["isError"], true);
         assert_eq!(items[3]["output"], "fatal: not a repo");
+    }
+
+    #[test]
+    fn maps_and_serves_pasted_and_tool_images() {
+        let raw = [
+            r#"{"type":"user","uuid":"u1","message":{"content":[{"type":"text","text":"look [Image #1]"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}}]}}"#,
+            r#"{"type":"user","uuid":"u2","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"Read image file"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"WFla"}}]}]}}"#,
+        ]
+        .join("
+");
+        let items = parse_lines(&raw);
+        assert_eq!(items[1]["kind"], "image");
+        assert_eq!(items[1]["ref"], "u1:1");
+        assert_eq!(items[2]["images"], json!(["u2:0:1"]));
+        let path = std::env::temp_dir().join(format!("chat-image-test-{}.jsonl", std::process::id()));
+        std::fs::write(&path, &raw).unwrap();
+        let pasted = image_chunk(&path, "u1:1", 0).unwrap();
+        assert_eq!(pasted, json!({ "mime": "image/png", "data": "QUJD", "offset": 0, "total": 4 }));
+        let read = image_chunk(&path, "u2:0:1", 2).unwrap();
+        assert_eq!(read["data"], "la");
+        assert!(image_chunk(&path, "u2:0:0", 0).is_err());
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

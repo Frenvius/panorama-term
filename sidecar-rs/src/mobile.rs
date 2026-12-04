@@ -1517,7 +1517,7 @@ const METHODS: &[&str] = &[
     "caps", "ping", "host.call", "tiles.list", "tile.open", "tile.rename", "tile.close",
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
-    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "term.input", "agent.answer",
+    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
     "agent.attach", "agent.send", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "accounts.list", "accounts.switch", "accounts.rename",
 ];
@@ -1646,6 +1646,13 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             Ok(json!({}))
         }
         "chat.subscribe" => subscribe_chat(p, subs),
+        "chat.image" => {
+            let (_, path) = transcript_for(str_param(p, "tileId")?)?;
+            let path = path.ok_or("tile has no transcript")?;
+            let image_ref = str_param(p, "ref")?.to_string();
+            let offset = p["offset"].as_u64().unwrap_or(0) as usize;
+            blocking(move || chat::image_chunk(&path, &image_ref, offset)).await
+        }
         "chat.unsubscribe" => {
             let tile_id = str_param(p, "tileId")?;
             subs.chats.remove(tile_id);
