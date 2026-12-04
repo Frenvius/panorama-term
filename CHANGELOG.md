@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.29]
+
+### Added
+- Usage: the status bar usage popover lists every account of a provider. Claude and Codex accounts show live usage; inactive Antigravity accounts show their last known usage.
+- Phone: images in the transcript now show in the phone chat.
+
 ## [0.4.28]
 
 ### Added
