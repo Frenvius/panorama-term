@@ -8,8 +8,18 @@ export interface UsageWindow {
   resetsAt: number | null;
 }
 
+export interface AccountUsage {
+  id: string;
+  label: string;
+  error: string | null;
+  seenAt: number | null;
+  windows: UsageWindow[];
+}
+
 export interface ProviderUsage {
   error: string | null;
+  others: AccountUsage[];
   windows: UsageWindow[];
   provider: UsageProvider;
+  accountLabel: string | null;
 }

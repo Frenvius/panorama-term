@@ -34,6 +34,12 @@
   }
 }
 
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .heading {
   display: flex;
   align-items: center;
@@ -42,26 +48,8 @@
   color: var(--text-strong);
 }
 
-.error {
-  color: var(--text-muted);
-}
-
-.row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.rowHead {
-  display: flex;
-  justify-content: space-between;
-}
-
-.value {
-  font-variant-numeric: tabular-nums;
-}
-
-.reset {
+.accountLabel {
+  padding-left: 22px;
   font-size: 11px;
   color: var(--text-muted);
 }

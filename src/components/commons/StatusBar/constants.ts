@@ -3,6 +3,7 @@ export const CLOSE_DELAY = 120;
 export const PROVIDER_NAMES = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' };
 
 export const ERROR_TEXT: Record<string, string> = {
+  'no-data': 'No data yet',
   'signed-out': 'Sign in to see usage',
   unsupported: 'Update the CLI to see usage'
 };
@@ -15,6 +16,17 @@ export const formatLeft = (ms: number) => {
   const hours = Math.floor((minutes % 1440) / 60);
   if (days > 0) return `${days}d${hours}h`;
   return hours > 0 ? `${hours}h${minutes % 60}m` : `${minutes}m`;
+};
+
+export const formatRelativeTime = (ms: number): string => {
+  const diff = Date.now() - ms;
+  const minutes = Math.floor(diff / 60000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return `${days}d ago`;
+  if (hours > 0) return `${hours}h ago`;
+  if (minutes > 0) return `${minutes}m ago`;
+  return 'just now';
 };
 
 export const formatReset = (resetsAt: number) => {

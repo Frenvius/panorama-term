@@ -1,0 +1,23 @@
+.error {
+  color: var(--text-muted);
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rowHead {
+  display: flex;
+  justify-content: space-between;
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+}
+
+.reset {
+  font-size: 11px;
+  color: var(--text-muted);
+}
