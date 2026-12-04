@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.28]
+
+### Added
+- Accounts: switch the Claude, Codex or Antigravity account of an agent tile from the phone; the desktop restarts the tile and stays in sync.
+- Accounts: give any account a nickname, including the system Claude and Codex accounts, from Settings or the phone. Clear the name to go back to the email.
+- Context bar: measured against the auto-compact point instead of the full context window.
+
 ## [0.4.27]
 
 ### Added
