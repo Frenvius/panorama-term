@@ -245,6 +245,15 @@ pub async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             )
             .await?,
         ),
+        "agent_history_search" => value(
+            crate::history::agent_history_search(
+                arg(args, "agent")?,
+                arg(args, "cwd")?,
+                arg(args, "query")?,
+                arg(args, "tileId")?,
+            )
+            .await?,
+        ),
         "pi_session_summary" => value(crate::pi::pi_session_summary(arg(args, "sessionId")?)),
         "claude_session_summary" => value(crate::claude::claude_session_summary(
             arg(args, "sessionId")?,

@@ -39,7 +39,7 @@ fn find_transcript(session_id: &str) -> Option<PathBuf> {
     None
 }
 
-fn blocks_text(content: &Value, kind: &str) -> String {
+pub(crate) fn blocks_text(content: &Value, kind: &str) -> String {
     let Some(parts) = content.as_array() else {
         return content.as_str().unwrap_or_default().to_string();
     };

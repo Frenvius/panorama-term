@@ -59,6 +59,7 @@ export const hostCommands = new Set([
   'pi_session_summary',
   'claude_session_summary',
   'agent_history',
+  'agent_history_search',
   'agent_usage',
   'run_watch_manifests',
   'run_unwatch_manifests',

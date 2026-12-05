@@ -21,3 +21,7 @@ export interface ConversationEntry {
   title: string;
   updatedAt: number;
 }
+
+export interface ConversationSearchHit extends ConversationEntry {
+  snippet: string | null;
+}

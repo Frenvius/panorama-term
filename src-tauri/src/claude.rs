@@ -193,6 +193,18 @@ pub fn user_text(row: &Value) -> Option<String> {
     }
 }
 
+pub fn assistant_text(row: &Value) -> Option<String> {
+    let parts = row.get("message")?.get("content")?.as_array()?;
+    let text: String = parts
+        .iter()
+        .filter(|p| p.get("type").and_then(|t| t.as_str()) == Some("text"))
+        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let trimmed = text.trim();
+    if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+}
+
 fn assistant_parts(row: &Value) -> (String, Vec<String>) {
     let Some(parts) = row.get("message").and_then(|m| m.get("content")).and_then(|c| c.as_array()) else {
         return (String::new(), Vec::new());
