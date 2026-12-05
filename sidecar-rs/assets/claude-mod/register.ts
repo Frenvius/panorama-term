@@ -25,6 +25,7 @@ let toolDialog = false
 let commandDialog = false
 let elicitDialog = false
 let mainTurn = false
+let postChain: Promise<void> = Promise.resolve()
 const subagentStart = new Map<string, number>()
 const subagentTool = new Map<string, string>()
 let lastSubagents = '[]'
@@ -53,7 +54,13 @@ async function sidecarUrl($: EngineInterface, path: string) {
   return `http://127.0.0.1:${port}${path}${sep}tileId=${encodeURIComponent(tileId)}`
 }
 
-async function post($: EngineInterface, state: Record<string, unknown>) {
+function post($: EngineInterface, state: Record<string, unknown>) {
+  const sent = postChain.then(() => sendStatus($, state))
+  postChain = sent.catch(() => {})
+  return sent
+}
+
+async function sendStatus($: EngineInterface, state: Record<string, unknown>) {
   const tileId = await $.env.get('PANORAMA_TILE_ID')
   if (!tileId) return
   const port = (await $.env.get('PANORAMA_SIDECAR_PORT')) ?? '9777'
@@ -375,7 +382,7 @@ export const register: Register = (on) => {
   })
 
   on('command.run', async ($, e, next) => {
-    if (e.origin.kind !== 'plugin') {
+    if (e.origin.kind !== 'plugin' && e.command !== 'compact') {
       commandDialog = true
       void $.clock.after(COMMAND_DIALOG_MS, () => {
         if (commandDialog) void post($, { dialog: true })
