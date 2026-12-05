@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.31]
+
+### Added
+- Conversations menu: search past sessions by title and content, across every session in the folder. Works for Claude, pi, Codex and opencode; Kimi and Antigravity match titles.
+
 ## [0.4.30]
 
 ### Fixed
