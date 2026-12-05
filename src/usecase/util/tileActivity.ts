@@ -67,5 +67,6 @@ export const reportShellLines = (id: string, lines: string[]): void => {
   if (!summary) return;
   const snippet = { cmd: clean(summary.cmd), text: clean(summary.out) };
   if (prev?.snippet?.cmd === snippet.cmd && prev.snippet.text === snippet.text) return;
-  commit(id, { ...prev, snippet, at: Date.now() });
+  const ranCommand = prev?.snippet !== undefined && prev.snippet.cmd !== snippet.cmd;
+  commit(id, { ...prev, snippet, ...(ranCommand ? { at: Date.now() } : {}) });
 };
