@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.30]
+
+### Fixed
+- Agent bar: no longer disappears while Claude compacts the conversation with /compact.
+- Recent tiles: reorder only when a new command runs.
+
 ## [0.4.29]
 
 ### Added
