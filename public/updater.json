@@ -1,23 +1,23 @@
 {
-  "version": "0.4.30",
-  "notes": "### Fixed\n- Agent bar: no longer disappears while Claude compacts the conversation with /compact.\n- Recent tiles: reorder only when a new command runs.",
-  "pub_date": "2026-12-05T19:14:07Z",
+  "version": "0.4.31",
+  "notes": "### Added\n- Conversations menu: search past sessions by title and content, across every session in the folder. Works for Claude, pi, Codex and opencode; Kimi and Antigravity match titles.",
+  "pub_date": "2026-12-05T19:17:24Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.30/Panorama_0.4.30_aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHR0T0tpZlJRaHlUdEEyVGp1MVJXUGNvc3hKNGZuNy9JRnJETi9uenB0djVpakhKcElXUWFDdlRsTHhkU0RSMVFGanZqTkVEckRIek8vbEo3bW9tTXdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDkxOTA3CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4zMApxWW1haUEwL1YzZ2FRWUZIeFFuc3BKZHMxTFQyTWQzU0pDb0FPTTdpK0MwYlJid2lObEpaa2RIbFRrQTVMdlJYdFhhbU1RSjVVeWZIM09uaXRHQ0tDdz09Cg=="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.31/Panorama_0.4.31_aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHNyM3cvU1pLeGlXOVA5UzRSRnBmVzBuZXYwbU8za3hSZWo1SEtJU09leUFhWVZWdDNCNWxDeUs1NFd1MUptOHVmNWNodDRRNFZRb0Q4Zm9YUjh0TlFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk3MzY1CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4zMQpWN3FMK2Q3TTIwS1FSL2VmMHMrYzlzWEVGQ1FMWHJ0ODVxODhPSWdiWkR0a3NKTWhUTmlzMTVzMVFkL3NiRDQyV1gveFYxS0NWS2JRQi93RjRqaDJCdz09Cg=="
     },
     "darwin-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.30/Panorama_0.4.30_x64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGxrdlJrOVBxMDJaNDRXU01MblVrUDBxbldkOXVnRFZuUVlYcUhMUU9wVEdrUmZpL0J5MGZCS0t3WjM1OHp4ZmNVT0UvYXBtZ0M4dFpLU0dEQlZZYkF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDkxOTk3CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4zMApna1RRS3pnZGd0emhpbzJEejNFcnduZWwrTTBpOU1lb1ZnRGlPSGUzN1FqNzkzbGEzZW9odXpiZExZTitNcEFlblRoTDg4aUJwaEY0Ykd1YXJscndEdz09Cg=="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.31/Panorama_0.4.31_x64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHB3Mzdub1BsNkRYZXVaTktzNVMzQTgrbE1qem9rWjhUam1ZUGpKZ0lmNWtRNDUzMldBV21KdWZDTkRyRFIrS1ZXQ25wYkppTy9heEJZdmdBWHA3SlF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk3NDM2CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNC4zMQo5UTM2RGtHdEROY01aYWZXREdXclNTSHhqb2lZeDdQc0NKUHQ1NUpBTUNDcm9GNmRXYnVITU9pc29NVDd3dGY2cmNoNDQ2MkF1MnUxL1lkRzNacDlCdz09Cg=="
     },
     "linux-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.30/Panorama_0.4.30_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHRvWEFabk9yUkYrdEU1ZDFId2FoUWUzQW9CUmdLazgwUGtVcG9Ob09MUzgyeUp1ZGhoS3poOTNhVUdacEZqNmkwbE5LOVJJQ2pyMTdzeUZzR29TYkFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk3OTU3CWZpbGU6UGFub3JhbWFfMC40LjMwX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC40LjMwCkovT1QzQncwVVhnaG5WdVVzV3dBYldMN2JBYjhSN2E2NHhxbUJFdzBXVUhRSHFWRVRxTnZPakpBOGV0Ui9VYVZJWXFUK3NCK2tDeDAyMFVmb2ZIRUJBPT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.31/Panorama_0.4.31_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGoxZG9NVDVMb0owWTZrOGIyZHRLT01XdXZ1NUhFRXA2dFBXbVdWcGFHa0xGdEhkTG80dlByS1RyTzUrSFkrSWZYSC9HVDFvMWYwZHJHMWxzbmViV3drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk4MDc3CWZpbGU6UGFub3JhbWFfMC40LjMxX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC40LjMxCmlPL3Z6VGhiRmJZaTNxa1I3ODFjZHFOOXUxN0dPQmEwb1UwTWpVeWhrbVcrN2kzNUk4bXdXL05xZ0RJb2p3OGFFMW5Ncm9WaXljRGZQUG9yMW5SV0J3PT0K"
     },
     "windows-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.30/Panorama_0.4.30_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGphQkxzVW9Hd2R1TkUvdXRhWUVOUzZaWmV2andqazAySVdZelhSL0JuOCt6UmYvZHg4VlF5Q3lUZ1lndGFqeG92amkzRGh0cWFLUHI2cXFVVmdUWncwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk4MDEzCWZpbGU6UGFub3JhbWFfMC40LjMwX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjQuMzAKbzBiTldmUWI4VU1YRjZKUkd0d1RUUURaTzRaamxTYlE0TDNHSXJsOTV6ZVNCT2lQMkx4RlhaVVJlNGhSc09ONVFkV3V4UE1Tbm1hcHp3bWNTenlkQWc9PQo="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.4.31/Panorama_0.4.31_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHNjRFZ4Nm9yclZ2aWxFZDFkTjNEWThCbERCcVJNU0lnTWdwUTNDOG9vTE1TWnU3a09FODAyVDZjbjRGUC9DMDdPVHJJMklVZWp1UXROT1AwS1FZSWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk4MjE4CWZpbGU6UGFub3JhbWFfMC40LjMxX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjQuMzEKYjFFZmxTQS9XZTlGMWgwOGdGOTVQWXFFZTczRTN0Z1BORU9HdjdxTXNQK2tvbU9nakxSOTNBYmZBMnF1c2NXR2tDUDlSeHlpK01JQ3orb1VDdmdDRHc9PQo="
     }
   }
 }
