@@ -27,13 +27,34 @@ let elicitDialog = false
 let mainTurn = false
 const subagentStart = new Map<string, number>()
 const subagentTool = new Map<string, string>()
+// What each running subagent did last (tool and its main argument), newest last, for the tasks tile.
+const ACTIVITY_MAX = 6
+const subagentActivity = new Map<string, string[]>()
+// Tasks that ended keep their last row and how they ended (completed, failed, killed), newest last, so the app
+// lists one that started and ended between two of its reads, and a client that connects later sees them.
+// As many as the app keeps; ended commands are clipped, so the report stays well under the sidecar's post limit.
+const ENDED_MAX = 30
+const ENDED_COMMAND_MAX = 1000
+type AgentRow = Record<string, unknown> & { id: string }
+// The last row of each running subagent.
+const agentRows = new Map<string, AgentRow>()
+const endedAgents = new Map<string, AgentRow & { status: string }>()
+const AGENT_ENDS = new Set(['completed', 'failed', 'killed'])
 let lastSubagents = '[]'
 let lastView: string | undefined
 let lastCompaction = ''
 
-type ShellRow = { id: string; command: string; description?: string; outputFile?: string; startedAt: number }
+type ShellRow = { id: string; command: string; description?: string; outputFile?: string; startedAt: number; monitor?: true }
+// Background shells and monitors by task id. A call moved to the background keeps its row and id.
 const shells = new Map<string, ShellRow>()
 let lastShells = '[]'
+// Other agent CLIs the model runs in the foreground (`codex exec ...`), by tool_use_id; listed with the shells.
+// Only a command in command position counts, so `grep codex` is not one. Same pattern as the app's `cliOf`.
+const CLI_RE =
+  /(?:^|[;&|(]|\b(?:exec|npx|env|nohup|sudo|timeout\s+\S+)\b)\s*(?:\w+=\S*\s+)*(?:["'][^"']*[/\\]|["']|[^\s"';&|()]*[/\\])?(codex|gemini|agy|antigravity|opencode|kimi|cursor-agent|aider)(?:\.exe|\.cmd|\.ps1)?["']?(?=\s|$)/i
+const calls = new Map<string, ShellRow>()
+// Ended shells, monitors and calls, by the same ids.
+const endedShells = new Map<string, ShellRow & { status: string }>()
 
 const dialogOpen = () => toolDialog || commandDialog || elicitDialog
 
@@ -146,27 +167,43 @@ async function settleTool($: EngineInterface, id: string | undefined) {
   await post($, { status: 'busy', dialog: dialogOpen() })
 }
 
-async function listAgents($: EngineInterface): Promise<AgentInfo[]> {
+// Undefined when the list failed: a failed read says nothing about which subagents ended.
+async function listAgents($: EngineInterface): Promise<AgentInfo[] | undefined> {
   try {
     return await $.agent.list()
   } catch (err) {
     $.ui.log(`panorama: agent list failed: ${String(err)}`, { to: 'debug' })
-    return []
+    return undefined
   }
 }
 
+// A subagent that handed back waits to be resumed (`waiting`) though its task already ended.
+const isActive = (a: AgentInfo) => ACTIVE_AGENT.has(a.status) && !AGENT_ENDS.has(a.taskStatus)
+
 async function agentsActive($: EngineInterface, except?: string) {
-  return (await listAgents($)).some(a => a.id !== except && ACTIVE_AGENT.has(a.status))
+  return (await listAgents($))?.some(a => a.id !== except && isActive(a)) ?? false
+}
+
+function recordEnd<T>(ended: Map<string, T>, key: string, row: T) {
+  ended.delete(key)
+  ended.set(key, row)
+  if (ended.size > ENDED_MAX) ended.delete(ended.keys().next().value!)
 }
 
 async function reportSubagents($: EngineInterface) {
   const now = Date.now()
-  const agents = (await listAgents($)).filter(a => ACTIVE_AGENT.has(a.status))
+  const all = await listAgents($)
+  if (!all) return
+  const agents = all.filter(isActive)
   for (const a of agents) if (!subagentStart.has(a.id)) subagentStart.set(a.id, now)
-  for (const id of [...subagentStart.keys()]) {
+  for (const [id, row] of [...agentRows]) {
     if (agents.some(a => a.id === id)) continue
+    const status = all.find(a => a.id === id)?.taskStatus
+    recordEnd(endedAgents, id, { ...row, status: status && AGENT_ENDS.has(status) ? status : 'completed' })
+    agentRows.delete(id)
     subagentStart.delete(id)
     subagentTool.delete(id)
+    subagentActivity.delete(id)
   }
   const rows = agents.map(a => ({
     id: a.id,
@@ -175,39 +212,105 @@ async function reportSubagents($: EngineInterface) {
     status: a.status,
     tool: subagentTool.get(a.id),
     startedAt: subagentStart.get(a.id),
+    label: a.label && a.label !== a.description ? a.label.slice(0, DESC_MAX * 4) : undefined,
+    model: a.model,
+    tokens: a.tokenCount,
+    activity: subagentActivity.get(a.id),
   }))
-  const key = JSON.stringify(rows)
+  for (const row of rows) agentRows.set(row.id, row)
+  const ended = [...endedAgents.values()]
+  const key = JSON.stringify([rows, ended])
   if (key === lastSubagents) return
   lastSubagents = key
-  await post($, { subagents: rows })
+  await post($, { subagents: rows, endedAgents: ended })
+}
+
+const SUMMARY_KEYS = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt']
+
+// One line for what a tool call does: the tool and its main argument.
+function toolSummary(input: Record<string, unknown>) {
+  const arg = SUMMARY_KEYS.map(k => input[k]).find(v => typeof v === 'string' && v)
+  const text = String(input.tool) + (typeof arg === 'string' ? `: ${arg.split('\n')[0]}` : '')
+  return text.length > DESC_MAX ? `${text.slice(0, DESC_MAX - 1)}…` : text
+}
+
+function pushActivity(agentId: string, line: string) {
+  const list = [...(subagentActivity.get(agentId) ?? []), line].slice(-ACTIVITY_MAX)
+  subagentActivity.set(agentId, list)
+}
+
+function trackCall(input: Record<string, unknown>) {
+  const id = input.tool_use_id
+  const command = input.command
+  if (input.tool !== 'Bash' || input.run_in_background || typeof id !== 'string' || typeof command !== 'string') return undefined
+  if (!CLI_RE.test(command)) return undefined
+  calls.set(id, {
+    id,
+    command,
+    description: typeof input.description === 'string' ? input.description : undefined,
+    startedAt: Date.now(),
+  })
+  return id
 }
 
 async function reportShells($: EngineInterface) {
-  const rows = [...shells.values()]
-  const key = JSON.stringify(rows)
+  for (const [id, s] of shells) if (s.monitor && !s.outputFile) s.outputFile = siblingOutput(id)
+  const rows = [...shells.values(), ...calls.values()]
+  const ended = [...endedShells.values()]
+  const key = JSON.stringify([rows, ended])
   if (key === lastShells) return
   lastShells = key
-  await post($, { shells: rows })
+  await post($, { shells: rows, endedShells: ended })
 }
 
-function trackShell(e: { tool: unknown; command?: unknown; description?: unknown }, result: { result?: unknown; text?: string }) {
-  if (e.tool !== 'Bash') return false
-  const id = (result.result as { backgroundTaskId?: unknown } | undefined)?.backgroundTaskId
+// Moves a tracked shell, monitor or call to the ended ones. A later report of how it ended updates it;
+// one without a status only ends a task still running.
+function endShell(key: string, status?: string) {
+  const ended = endedShells.get(key)
+  const row = shells.get(key) ?? calls.get(key) ?? (status ? ended : undefined)
+  const next = status ?? 'completed'
+  if (!row || ended?.status === next) return false
+  shells.delete(key)
+  calls.delete(key)
+  recordEnd(endedShells, key, { ...row, command: row.command.slice(0, ENDED_COMMAND_MAX), status: next })
+  return true
+}
+
+// A monitor's result names no file; its output sits beside the shells' in the session's tasks folder,
+// which the first shell that names its file reveals.
+function siblingOutput(id: string) {
+  const known = [...shells.values(), ...endedShells.values()].find(s => s.outputFile && !s.monitor)?.outputFile
+  const cut = known ? Math.max(known.lastIndexOf('/'), known.lastIndexOf('\\')) : -1
+  return known ? `${known.slice(0, cut + 1)}${id}.output` : undefined
+}
+
+function trackShell(
+  e: { tool: unknown; command?: unknown; description?: unknown; ws?: { url?: unknown } },
+  result: { result?: unknown; text?: string },
+  call?: string,
+) {
+  if (e.tool !== 'Bash' && e.tool !== 'Monitor') return false
+  const record = result.result as { backgroundTaskId?: unknown; taskId?: unknown } | undefined
+  const id = e.tool === 'Bash' ? record?.backgroundTaskId : record?.taskId
   if (typeof id !== 'string' || shells.has(id)) return false
+  const moved = call ? calls.get(call) : undefined
+  calls.delete(call ?? '')
   shells.set(id, {
-    id,
-    command: String(e.command ?? ''),
+    ...moved,
+    id: moved?.id ?? id,
+    command: String(e.command ?? e.ws?.url ?? ''),
     description: typeof e.description === 'string' ? e.description : undefined,
-    outputFile: result.text?.match(SHELL_OUTPUT_RE)?.[1],
-    startedAt: Date.now(),
+    outputFile: result.text?.match(SHELL_OUTPUT_RE)?.[1] ?? (e.tool === 'Monitor' ? siblingOutput(id) : undefined),
+    startedAt: moved?.startedAt ?? Date.now(),
+    monitor: e.tool === 'Monitor' || undefined,
   })
   return true
 }
 
 async function dropEndedShells($: EngineInterface, inFlight: BackgroundTaskSummary[] | undefined) {
   if (!inFlight) return
-  const live = new Set(inFlight.filter(t => t.type === 'shell').map(t => t.id))
-  for (const id of [...shells.keys()]) if (!live.has(id)) shells.delete(id)
+  const live = new Set(inFlight.filter(t => t.type === 'shell' || t.type === 'monitor').map(t => t.id))
+  for (const id of [...shells.keys()]) if (!live.has(id)) endShell(id)
   await reportShells($)
 }
 
@@ -331,6 +434,11 @@ export const register: Register = (on) => {
     lastView = ''
     lastCompaction = ''
     shells.clear()
+    endedShells.clear()
+    calls.clear()
+    subagentActivity.clear()
+    agentRows.clear()
+    endedAgents.clear()
     lastShells = '[]'
     if (await $.env.get('PANORAMA_TILE_ID')) {
       await $.command.register({
@@ -369,8 +477,8 @@ export const register: Register = (on) => {
   })
 
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
-    const id = e.props.task?.id
-    if (id && shells.delete(id)) void reportShells($)
+    const { id, status } = e.props.task ?? {}
+    if (id && endShell(id, status)) void reportShells($)
     return next(e)
   })
 
@@ -528,13 +636,27 @@ export const register: Register = (on) => {
   })
 
   on('tool.call', async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
     if (e.agentId !== undefined) {
       subagentTool.set(e.agentId, String(e.tool))
+      pushActivity(e.agentId, toolSummary(input))
       void reportSubagents($)
     }
-    const result = await next(e)
+    const call = trackCall(input)
+    if (call) await reportShells($)
+    const result = await next(e).catch(async (err: unknown) => {
+      if (call && endShell(call, 'killed')) await reportShells($)
+      throw err
+    })
     await settleTool($, e.tool_use_id)
-    if (!('deny' in result && result.deny) && trackShell(e as Parameters<typeof trackShell>[0], result)) await reportShells($)
+    const denied = 'deny' in result && result.deny
+    // A foreground call the model moved to the background goes on as a shell under the same row.
+    const tracked = !denied && trackShell(e as Parameters<typeof trackShell>[0], result, call)
+    if (call && !tracked) endShell(call, denied ? 'killed' : 'isError' in result && result.isError ? 'failed' : 'completed')
+    // A stopped task gets no task message, and the Stop hook's list does not say how it ended.
+    const stopped = e.tool === 'TaskStop' && !denied && !('isError' in result && result.isError) && (input.task_id ?? input.shell_id)
+    if (typeof stopped === 'string') endShell(stopped, 'killed')
+    if (call || tracked || stopped) await reportShells($)
     return result
   })
 
