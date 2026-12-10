@@ -335,6 +335,8 @@ pub struct Run {
     pub in_place_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_integration_sha: Option<String>,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
     pub created_at: u64,
     pub updated_at: u64,
 }

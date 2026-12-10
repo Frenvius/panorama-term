@@ -51,7 +51,7 @@ export const resetAgents = (): void => {
 };
 
 export const resetOrchestration = (): void => {
-  void orchSettingsActions.updateSettings({ showWorkerTiles: false, orchestrateHint: 'suggest' });
+  void orchSettingsActions.updateSettings({ showWorkerTiles: false, orchestrateHint: 'suggest', archiveRetentionDays: 14 });
 };
 
 export const resetAiActions = (): void => {
@@ -68,7 +68,7 @@ export const RESET_DESCRIPTIONS: Partial<Record<string, string>> = {
   terminal: 'Default shell and terminal font.',
   notifications: 'Toasts on, hidden over fullscreen apps, toast corner and display monitor.',
   agents: 'Model provider visibility list and idle compaction setting.',
-  orchestration: 'Worker tile visibility and orchestrate hint. Role chains and providers are not changed.',
+  orchestration: 'Worker tile visibility, orchestrate hint, and archive retention. Role chains and providers are not changed.',
   aiActions: 'Default provider and model, and all action overrides.',
   shortcuts: 'All keyboard shortcuts back to their defaults.'
 };

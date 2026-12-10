@@ -58,6 +58,7 @@ export interface SetSettingsOpts {
   orchestrateHint?: OrchestrateHint;
   customModels?: Record<string, string[]>;
   aiActions?: Partial<AiActionsSettings>;
+  archiveRetentionDays?: number;
 }
 
 export const setSettings = (opts: SetSettingsOpts): Promise<{ ok: boolean; settings: OrchSettings }> =>
@@ -131,6 +132,12 @@ export const setRunStatus = (runId: string, status: string): Promise<void> =>
 
 export const deleteRun = (runId: string): Promise<{ kept: { path: string; reason: string }[] }> =>
   post('run-delete', { runId });
+
+export const archiveRun = (runId: string): Promise<void> =>
+  post('run-archive', { runId }).then(() => undefined);
+
+export const unarchiveRun = (runId: string): Promise<void> =>
+  post('run-unarchive', { runId }).then(() => undefined);
 
 export const setRunCoordinator = (runId: string, tileId: string | null): Promise<void> =>
   post('run-set-coordinator', { runId, tileId }).then(() => undefined);

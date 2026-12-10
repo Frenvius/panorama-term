@@ -8,13 +8,18 @@ import TaskForm from './TaskForm';
 import GateBlock from './GateBlock';
 import BoardHeader from './BoardHeader';
 import styles from './styles.module.scss';
-import { projectBoards } from '~/usecase/util/boardProject';
+import { archivedProjectBoards, projectBoards } from '~/usecase/util/boardProject';
 import { projectRootPath } from '~/usecase/util/projectLayout';
 import { watchOrchEvents } from '~/adapter/ui/ui.client';
-import { showRun, resolveGate } from '~/adapter/orch/orch.client';
+import { OrchError, resolveGate, showRun } from '~/adapter/orch/orch.client';
 import { useOrchCoordinator } from '~/usecase/hooks/useOrchCoordinator';
-import { setProjectLastBoard, getProjectLastBoard, requestNewBoard } from '~/usecase/util/orchBoardRequest';
+import { forgetProjectBoard, getProjectLastBoard, requestNewBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { type ColumnId, COLUMN_LABEL, COLUMNS, taskColumn } from './columns';
+
+const RUN_NOT_FOUND = /run not found/i;
+
+const isRunNotFound = (err: unknown): boolean =>
+  (err instanceof OrchError && err.code === 'not_found') || (err instanceof Error && RUN_NOT_FOUND.test(err.message));
 
 interface OrchBoardProps {
   runId: string;
@@ -33,10 +38,20 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
   const { allRuns } = useOrchCoordinator(tileId);
   const repo = cwd ? projectRootPath(cwd) : '';
   const projectRuns = repo ? projectBoards(allRuns, repo) : [];
+  const archivedRuns = repo ? archivedProjectBoards(allRuns, repo) : [];
   const adoptId = runId
     ? ''
     : (projectRuns.find((s) => s.run.id === getProjectLastBoard(repo)) ??
         [...projectRuns].sort((a, b) => b.run.updatedAt - a.run.updatedAt)[0])?.run.id ?? '';
+
+  const patchTileRef = React.useRef(onPatchOrchTile);
+  patchTileRef.current = onPatchOrchTile;
+
+  const clearMissingBoard = React.useCallback(() => {
+    if (getProjectLastBoard(repo) === runId) forgetProjectBoard(runId);
+    setError(null);
+    patchTileRef.current({ runId: '' });
+  }, [repo, runId]);
 
   const fetchDetail = React.useCallback(() => {
     if (!runId) return;
@@ -45,8 +60,14 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
         setDetail(d as RunDetail);
         setError(null);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-  }, [runId]);
+      .catch((err) => {
+        if (isRunNotFound(err)) {
+          clearMissingBoard();
+          return;
+        }
+        setError(err instanceof Error ? err.message : String(err));
+      });
+  }, [runId, clearMissingBoard]);
 
   React.useEffect(() => {
     if (!runId) {
@@ -139,6 +160,7 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
         cwd={repo}
         dispatches={dispatches}
         projectRuns={projectRuns}
+        archivedRuns={archivedRuns}
         onPatchOrchTile={onPatchOrchTile}
         onNewBoard={handleNewBoard}
         onChanged={fetchDetail}

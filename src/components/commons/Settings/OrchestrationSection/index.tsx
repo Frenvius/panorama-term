@@ -36,6 +36,7 @@ const OrchestrationSection = () => {
   const { settings, presets, agents, loading, refreshingModels } = useOrchSettings();
   const [editingProvider, setEditingProvider] = React.useState<OrchProvider | null | 'new'>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<string | null>(null);
+  const [retentionDraft, setRetentionDraft] = React.useState<string | null>(null);
   const { candidates, metrics, clear: clearCandidateState } = useOrchModelStatus();
 
   const saveRoleChain = (role: Role, chain: string[]) => {
@@ -54,6 +55,23 @@ const OrchestrationSection = () => {
   const toggleShowWorkerTiles = () => {
     if (!settings) return;
     void orchSettingsActions.updateSettings({ showWorkerTiles: !settings.showWorkerTiles });
+  };
+
+  const commitRetention = () => {
+    const draft = retentionDraft;
+    setRetentionDraft(null);
+    if (!settings || draft == null || !draft.trim()) return;
+    const days = Math.round(Number(draft));
+    if (!Number.isFinite(days)) return;
+    const clamped = Math.min(365, Math.max(1, days));
+    if (clamped !== settings.archiveRetentionDays) {
+      void orchSettingsActions.updateSettings({ archiveRetentionDays: clamped });
+    }
+  };
+
+  const handleRetentionChange = (e: React.ChangeEvent<HTMLInputElement>) => setRetentionDraft(e.target.value);
+  const handleRetentionKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') commitRetention();
   };
 
   const toggleAgent = (id: string) => {
@@ -131,6 +149,22 @@ const OrchestrationSection = () => {
           description={HINT_DESCRIPTIONS[hint]}
         >
           <Segmented options={HINT_OPTIONS} value={hint} onChange={setOrchestrateHint} label="Orchestrate hint" />
+        </Row>
+        <Row
+          settingId="orchestration.archiveRetention"
+          label="Delete archived boards after"
+          description="Boards archived longer ago than this are deleted automatically."
+        >
+          <input
+            className={styles.retentionInput}
+            type="number"
+            min={1}
+            max={365}
+            value={retentionDraft ?? String(settings.archiveRetentionDays ?? 14)}
+            onChange={handleRetentionChange}
+            onBlur={commitRetention}
+            onKeyDown={handleRetentionKeyDown}
+          />
         </Row>
       </Group>
       <Group

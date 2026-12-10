@@ -11,14 +11,16 @@ import { formatClock } from '~/usecase/util/orchRouting';
 import { coordinateRun } from '~/adapter/agents/agents.client';
 import { agentForTile, coordinatorCandidates } from '~/usecase/util/agentWaits';
 import { formatDuration, totalCost, integrationBranchName } from '~/usecase/util/orch';
-import { forgetProjectBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
-import { deleteRun, setRunCoordinator, setRunStatus, setRunAutonomy, updateRun } from '~/adapter/orch/orch.client';
+import { forgetProjectBoard, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
+import { archiveRun, deleteRun, setRunCoordinator, setRunStatus, setRunAutonomy, unarchiveRun, updateRun } from '~/adapter/orch/orch.client';
+import { BOARD_STATE_LABELS, boardStateFromStatus, boardStateOf, formatRecentActivity, sortBoardsByState, taskProgress } from '~/usecase/util/boardState';
 
 interface BoardHeaderProps {
   run: Run;
   cwd: string;
   dispatches: Dispatch[];
   projectRuns: RunSummary[];
+  archivedRuns: RunSummary[];
   onPatchOrchTile: (patch: { runId?: string; boardTitle?: string }) => void;
   onNewBoard: () => void;
   onChanged: () => void;
@@ -29,8 +31,15 @@ interface BoardHeaderProps {
 
 const INTEGRATION_HINT = 'Finished tasks are merged here. Your main branch is never touched until you merge this branch yourself.';
 
-const BoardHeader = ({ run, cwd, dispatches, projectRuns, onPatchOrchTile, onNewBoard, onChanged, coordinatorCostUsd, costByRole, costByModel }: BoardHeaderProps) => {
+const boardRowMeta = (s: RunSummary): string => {
+  const { done, total } = taskProgress(s);
+  const activity = formatRecentActivity(s.latestActivity ?? s.run.updatedAt);
+  return `${BOARD_STATE_LABELS[boardStateOf(s)]} · ${done}/${total} tasks · ${activity}`;
+};
+
+const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchOrchTile, onNewBoard, onChanged, coordinatorCostUsd, costByRole, costByModel }: BoardHeaderProps) => {
   const [switcherOpen, setSwitcherOpen] = React.useState(false);
+  const [archivedOpen, setArchivedOpen] = React.useState(false);
   const [renaming, setRenaming] = React.useState(false);
   const [renameValue, setRenameValue] = React.useState('');
   const [confirming, setConfirming] = React.useState<'close' | 'delete' | null>(null);
@@ -46,6 +55,9 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, onPatchOrchTile, onNew
   const canPauseResume = run.status === 'active' || run.status === 'paused';
   const cost = totalCost(dispatches);
   const elapsed = formatDuration(run.createdAt);
+  const sortedRuns = sortBoardsByState(projectRuns);
+  const currentSummary = projectRuns.find((s) => s.run.id === run.id) ?? archivedRuns.find((s) => s.run.id === run.id);
+  const headerState = currentSummary ? boardStateOf(currentSummary) : boardStateFromStatus(run.status);
 
   const hasBreakdown =
     !!(costByRole && Object.keys(costByRole).length > 0) ||
@@ -96,6 +108,26 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, onPatchOrchTile, onNew
     setSwitcherOpen(false);
     onNewBoard();
   };
+
+  const handleArchiveBoard = () => {
+    setSwitcherOpen(false);
+    setHeaderError(null);
+    archiveRun(run.id)
+      .then(() => {
+        if (getProjectLastBoard(cwd) === run.id) forgetProjectBoard(run.id);
+        onPatchOrchTile({ runId: '' });
+      })
+      .catch((err) => setHeaderError(err instanceof Error ? err.message : String(err)));
+  };
+
+  const handleRestore = (id: string) => {
+    setHeaderError(null);
+    unarchiveRun(id)
+      .then(onChanged)
+      .catch((err) => setHeaderError(err instanceof Error ? err.message : String(err)));
+  };
+
+  const handleArchivedToggle = () => setArchivedOpen((v) => !v);
 
   const handleRenameStart = () => {
     setRenameValue(run.title);
@@ -204,15 +236,17 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, onPatchOrchTile, onNew
             </form>
           ) : (
             <button type="button" className={styles.switcherBtn} onClick={handleSwitcherToggle}>
-              <span className={styles.runStatusDot} data-status={run.status} />
+              <span className={styles.runStatusDot} data-state={headerState} />
               <span className={styles.switcherTitle}>{run.title}</span>
               <ChevronDown size={12} strokeWidth={2} className={styles.switcherCaret} />
             </button>
           )}
 
+          {run.archivedAt != null && !renaming && <span className={styles.archivedBadge}>Archived</span>}
+
           {switcherOpen && (
             <div className={styles.switcherMenu}>
-              {projectRuns.map((s) => (
+              {sortedRuns.map((s) => (
                 <button
                   key={s.run.id}
                   type="button"
@@ -220,11 +254,45 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, onPatchOrchTile, onNew
                   data-active={s.run.id === run.id ? '' : undefined}
                   onClick={() => handleSwitchTo(s.run.id)}
                 >
-                  <span className={styles.switcherItemDot} data-status={s.run.status} />
-                  <span className={styles.switcherItemTitle}>{s.run.title}</span>
+                  <span className={styles.switcherItemDot} data-state={boardStateOf(s)} />
+                  <span className={styles.switcherItemBody}>
+                    <span className={styles.switcherItemTitle}>{s.run.title}</span>
+                    <span className={styles.switcherItemMeta}>{boardRowMeta(s)}</span>
+                  </span>
                 </button>
               ))}
-              {projectRuns.length > 0 && <div className={styles.switcherDivider} />}
+              {run.archivedAt == null && (
+                <>
+                  <div className={styles.switcherDivider} />
+                  <button type="button" className={styles.archiveBtn} onClick={handleArchiveBoard}>
+                    Archive board
+                  </button>
+                </>
+              )}
+              {archivedRuns.length > 0 && (
+                <>
+                  <div className={styles.switcherDivider} />
+                  <button type="button" className={styles.archivedToggle} onClick={handleArchivedToggle}>
+                    <span>Archived ({archivedRuns.length})</span>
+                    <ChevronDown size={11} strokeWidth={2} className={`${styles.archivedCaret} ${archivedOpen ? styles.caretOpen : ''}`} />
+                  </button>
+                  {archivedOpen &&
+                    archivedRuns.map((s) => (
+                      <div key={s.run.id} className={styles.archivedItem}>
+                        <button type="button" className={styles.archivedItemMain} onClick={() => handleSwitchTo(s.run.id)}>
+                          <span className={styles.switcherItemDot} data-state={boardStateOf(s)} />
+                          <span className={styles.switcherItemBody}>
+                            <span className={styles.switcherItemTitle}>{s.run.title}</span>
+                            <span className={styles.switcherItemMeta}>{boardRowMeta(s)}</span>
+                          </span>
+                        </button>
+                        <button type="button" className={styles.restoreBtn} onClick={() => handleRestore(s.run.id)}>
+                          Restore
+                        </button>
+                      </div>
+                    ))}
+                </>
+              )}
               <button type="button" className={styles.newBoardBtn} onClick={handleNewBoardNav}>
                 <Plus size={12} strokeWidth={2} />
                 New board
@@ -318,6 +386,11 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, onPatchOrchTile, onNew
 
         {!confirming && (
           <div className={styles.headerActions}>
+            {run.archivedAt != null && (
+              <button type="button" className={styles.headerBtn} onClick={() => handleRestore(run.id)}>
+                Restore
+              </button>
+            )}
             {!renaming && (
               <button type="button" className={styles.headerBtn} title="Rename" onClick={handleRenameStart}>
                 Rename

@@ -130,6 +130,7 @@ export interface Run {
   setup?: string;
   coordinatorTile?: string;
   status: RunStatus;
+  archivedAt?: number | null;
   limits: Limits;
   autonomy?: Autonomy;
   coordinatorWait?: CoordinatorWait;
@@ -294,6 +295,7 @@ export interface OrchSettings {
   orchestrateHint: OrchestrateHint;
   customModels: Record<string, string[]>;
   aiActions: AiActionsSettings;
+  archiveRetentionDays?: number;
 }
 
 export interface OrchAgent {
@@ -313,6 +315,7 @@ export interface RunSummary {
   run: Run;
   taskCounts: Record<string, number>;
   openGates: number;
+  needsUser?: number;
   runningDispatches: number;
   latestActivity: number;
   coordinatorCostUsd?: number;

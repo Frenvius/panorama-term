@@ -141,7 +141,7 @@ mod tests {
             status: RunStatus::Active, limits: Limits::default(),
             autonomy: Autonomy::default(), detached: false, corrective_retry: true,
             worker_summary_cap: default_worker_summary_cap(), coordinator_wait: None, created_at: 0, updated_at: 0,
-            allow_in_place: false, in_place_fingerprint: None, applied_integration_sha: None,
+            allow_in_place: false, in_place_fingerprint: None, applied_integration_sha: None, archived_at: None,
         };
         let mut e = RunEntry::new(run);
         e.tasks.insert("t1".into(), Task { owner_reason: None,

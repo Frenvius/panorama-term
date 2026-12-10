@@ -601,6 +601,7 @@ pub fn init() {
             let path = entry.path().join("events.jsonl");
             load_into(&mut guard, &path, &run_id);
         }
+        archive_existing_terminal_runs(&mut guard, &base);
         let run_ids: Vec<_> = guard.runs.keys().cloned().collect();
         for run_id in run_ids { sync_idle_locked(&mut guard, &run_id, &base); }
         for entry in guard.runs.values().filter(|entry| !entry.run.status.is_terminal()) {
@@ -613,6 +614,7 @@ pub fn init() {
             loop {
                 let base_c = base.clone();
                 tokio::task::spawn_blocking(move || cleanup::check_deferred_integration_branches(&base_c)).await.ok();
+                sweep_expired_archives(&base).await;
                 tokio::time::sleep(Duration::from_secs(300)).await;
             }
         });
@@ -627,6 +629,8 @@ pub async fn handle(command: &str, body: &[u8]) -> String {
         "run-list" => handle_run_list(),
         "run-show" => handle_run_show(body),
         "run-set-status" => handle_run_set_status(body).await,
+        "run-archive" => handle_run_archive(body, true).await,
+        "run-unarchive" => handle_run_archive(body, false).await,
         "run-delete" => handle_run_delete(body).await,
         "run-set-coordinator" => handle_run_set_coordinator(body).await,
         "task-create" => handle_task_create(body).await,
@@ -1136,8 +1140,93 @@ fn coordinator_cost_usd(entry: &reducer::RunEntry) -> Option<f64> {
     Some((current - baseline).max(0.0))
 }
 
+fn latest_activity(e: &RunEntry) -> u64 {
+    e.dispatches.values().flat_map(|d| [Some(d.started_at), d.ended_at, d.last_heartbeat])
+        .flatten().chain(e.messages.iter().map(|m| m.at)).max().unwrap_or(0).max(e.run.updated_at)
+}
+
+fn needs_user_count(e: &RunEntry, now: i64) -> usize {
+    let open_gates = e.gates.values().filter(|g| g.resolution.is_none()).count();
+    let attention_tasks = e.tasks.values()
+        .filter(|t| matches!(t.status, TaskStatus::Review | TaskStatus::Failed | TaskStatus::Blocked))
+        .count();
+    open_gates + attention_tasks + coordinator_unacked(e, now).count()
+}
+
+fn expired_archive_ids<'a>(runs: impl Iterator<Item = &'a RunEntry>, now_ms: i64, retention_days: u32) -> Vec<String> {
+    let retention_ms = i64::from(retention_days) * 86_400_000;
+    runs.filter(|e| !matches!(e.run.status, RunStatus::Active | RunStatus::Paused))
+        .filter_map(|e| {
+            let clock = e.run.archived_at?.max(latest_activity(e) as i64);
+            (now_ms.saturating_sub(clock) > retention_ms).then(|| e.run.id.clone())
+        })
+        .collect()
+}
+
+fn commit_locked(guard: &mut State, base: &std::path::Path, cmd: &Cmd, run_id: &str) -> Result<(), String> {
+    let Some(entry) = guard.runs.get(run_id) else { return Err("not_found".into()) };
+    let event_seq = entry.event_seq + 1;
+    let (kind, data) = match guard.apply(cmd) {
+        ApplyResult::Ok(k, d) => (k, d),
+        _ => return Err("apply rejected".into()),
+    };
+    ensure_run_dir(base, run_id).map_err(|e| format!("io:{e}"))?;
+    let record = EventRecord { seq: event_seq, at: unix_ms(), kind: kind.clone(), data: data.clone() };
+    append_event(&run_events_path(base, run_id), &record).map_err(|e| format!("io:{e}"))?;
+    guard.replay(&kind, &data)?;
+    if let Some(entry) = guard.runs.get_mut(run_id) {
+        entry.event_seq = event_seq;
+    }
+    Ok(())
+}
+
+fn archive_existing_terminal_runs(guard: &mut State, base: &std::path::Path) {
+    let pending: Vec<(String, u64)> = guard.runs.values()
+        .filter(|e| e.run.status.is_terminal() && e.run.archived_at.is_none())
+        .map(|e| (e.run.id.clone(), e.run.updated_at))
+        .collect();
+    for (run_id, now) in pending {
+        let cmd = Cmd::RunArchive { run_id: run_id.clone(), now };
+        if let Err(e) = commit_locked(guard, base, &cmd, &run_id) {
+            eprintln!("[orch] archive migration {run_id}: {e}");
+        }
+    }
+}
+
+async fn sweep_expired_archives(base: &std::path::Path) {
+    let retention_days = settings::load(base).archive_retention_days;
+    let expired = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        expired_archive_ids(guard.runs.values(), unix_ms() as i64, retention_days)
+    };
+    for run_id in expired {
+        let body = serde_json::json!({ "runId": run_id }).to_string();
+        handle_run_delete(body.as_bytes()).await;
+    }
+}
+
+async fn handle_run_archive(body: &[u8], archive: bool) -> String {
+    let v = match parse_body(body) { Ok(v) => v, Err(e) => return e };
+    let run_id = v["runId"].as_str().unwrap_or("").to_string();
+    if run_id.is_empty() { return err_resp("bad_request", "runId required"); }
+    let now = unix_ms();
+    let run_id_c = run_id.clone();
+    let result = commit(move |_| {
+        Ok(if archive { Cmd::RunArchive { run_id: run_id_c, now } } else { Cmd::RunUnarchive { run_id: run_id_c, now } })
+    }, run_id.clone()).await;
+    match result {
+        CommitResult::Ok(_) => {
+            crate::ui::broadcast_orch_changed(&run_id);
+            ok_resp(serde_json::json!({"ok": true}))
+        }
+        CommitResult::Stale => err_resp("stale", "run archive stale"),
+        CommitResult::Err(e) => err_from_str(&e),
+    }
+}
+
 fn handle_run_list() -> String {
     let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    let now = unix_ms() as i64;
     let runs: Vec<Value> = guard.runs.values().map(|e| {
         let mut counts: HashMap<String, usize> = HashMap::new();
         for t in e.tasks.values() {
@@ -1146,10 +1235,9 @@ fn handle_run_list() -> String {
         let open_gates = e.gates.values().filter(|g| g.resolution.is_none()).count();
         let (cost_by_role, cost_by_model) = cost_aggregates(e);
         let coord_cost = coordinator_cost_usd(e);
-        let latest_activity = e.dispatches.values().flat_map(|d| [Some(d.started_at), d.ended_at, d.last_heartbeat])
-            .flatten().chain(e.messages.iter().map(|m| m.at)).max().unwrap_or(0).max(e.run.updated_at);
         let mut row = serde_json::json!({"run": e.run, "taskCounts": counts, "openGates": open_gates,
-            "runningDispatches": e.running_dispatch_count(), "latestActivity": latest_activity,
+            "runningDispatches": e.running_dispatch_count(), "latestActivity": latest_activity(e),
+            "needsUser": needs_user_count(e, now),
             "costByRole": cost_by_role, "costByModel": cost_by_model});
         if let Some(c) = coord_cost {
             row["coordinatorCostUsd"] = c.into();
@@ -1358,6 +1446,9 @@ async fn handle_run_set_status(body: &[u8]) -> String {
     match result {
         CommitResult::Ok(_) => {
             if is_terminal {
+                let run_archive = run_id.clone();
+                let archive_now = unix_ms();
+                let _ = commit(move |_| Ok(Cmd::RunArchive { run_id: run_archive, now: archive_now }), run_id.clone()).await;
                 let (tile_id, baseline) = {
                     let guard = state().lock().unwrap_or_else(|e| e.into_inner());
                     let entry = guard.runs.get(&run_id);
@@ -5655,6 +5746,7 @@ fn settings_with_keys_json(s: &settings::OrchSettings, base: Option<&std::path::
         "hiddenAgents": s.hidden_agents,
         "providers": providers,
         "showWorkerTiles": s.show_worker_tiles,
+        "archiveRetentionDays": s.archive_retention_days,
         "customModels": s.custom_models,
         "aiActions": {
             "default": {
@@ -5709,6 +5801,10 @@ fn known_profile_ids(base: &std::path::Path) -> Vec<String> {
     profiles.iter().map(|p| p.id.clone()).collect()
 }
 
+fn parse_archive_retention_days(value: &Value) -> Option<u32> {
+    value.as_u64().filter(|d| (1..=365).contains(d)).map(|d| d as u32)
+}
+
 fn handle_settings_set(body: &[u8]) -> String {
     let v = match parse_body(body) { Ok(v) => v, Err(e) => return e };
     let Some(base) = crate::panorama_dir() else {
@@ -5723,6 +5819,12 @@ fn handle_settings_set(body: &[u8]) -> String {
     }
     if let Some(show) = v["showWorkerTiles"].as_bool() {
         s.show_worker_tiles = show;
+    }
+    if let Some(days) = v.get("archiveRetentionDays").filter(|d| !d.is_null()) {
+        match parse_archive_retention_days(days) {
+            Some(d) => s.archive_retention_days = d,
+            None => return err_resp("bad_request", "archiveRetentionDays must be an integer between 1 and 365"),
+        }
     }
     if let Some(hint_str) = v["orchestrateHint"].as_str() {
         match hint_str {
@@ -6849,6 +6951,117 @@ pub(crate) mod tests {
         assert!(!needs_decision(&finished_msg, &entry, now));
     }
 
+    fn archived_entry(run_id: &str, status: RunStatus, archived_at: Option<i64>, updated_at: u64) -> RunEntry {
+        let mut entry = mk_run_entry(run_id);
+        entry.run.status = status;
+        entry.run.archived_at = archived_at;
+        entry.run.updated_at = updated_at;
+        entry
+    }
+
+    #[test]
+    fn expired_archive_ids_selects_only_archived_non_live_runs_past_retention() {
+        let day = 86_400_000i64;
+        let now = 100 * day;
+        let entries = vec![
+            archived_entry("old", RunStatus::Completed, Some(10 * day), 10 * day as u64),
+            archived_entry("recent", RunStatus::Cancelled, Some(95 * day), 95 * day as u64),
+            archived_entry("unarchived", RunStatus::Completed, None, 1),
+            archived_entry("active", RunStatus::Active, Some(1), 1),
+            archived_entry("paused", RunStatus::Paused, Some(1), 1),
+            archived_entry("touched", RunStatus::Completed, Some(10 * day), 99 * day as u64),
+        ];
+        assert_eq!(expired_archive_ids(entries.iter(), now, 14), vec!["old".to_string()]);
+        let mut late = archived_entry("late", RunStatus::Completed, Some(10 * day), 10 * day as u64);
+        late.messages.push(Message {
+            seq: 1, from: "w".into(), to: "coordinator".into(), msg_type: "progress".into(), task_id: None,
+            dispatch_id: None, reply_to: None, body: None, at: 99 * day as u64, acked: true,
+        });
+        assert!(expired_archive_ids([late].iter(), now, 14).is_empty());
+    }
+
+    #[test]
+    fn needs_user_counts_gates_attention_tasks_and_unacked_coordinator_messages() {
+        let now = 5_000_000_000i64;
+        let mut entry = mk_run_entry("r1");
+        assert_eq!(needs_user_count(&entry, now), 0);
+        for (id, status) in [("a", TaskStatus::Review), ("b", TaskStatus::Failed), ("c", TaskStatus::Blocked), ("d", TaskStatus::Completed), ("e", TaskStatus::Pending)] {
+            entry.tasks.insert(id.into(), mk_task_entry(id, status, 0));
+        }
+        for (id, resolution) in [("g1", None), ("g2", Some("yes".to_string()))] {
+            entry.gates.insert(id.into(), Gate {
+                id: id.into(), task_id: "a".into(), question: "q".into(), options: vec![],
+                resolution, created_at: 0, resolved_at: None,
+            });
+        }
+        entry.messages.push(Message {
+            seq: 1, from: "w".into(), to: "coordinator".into(), msg_type: "question".into(), task_id: None,
+            dispatch_id: None, reply_to: None, body: None, at: 0, acked: false,
+        });
+        assert_eq!(needs_user_count(&entry, now), 1 + 3 + 1);
+    }
+
+    #[test]
+    fn archive_migration_archives_old_terminal_runs_once() {
+        let base = std::env::temp_dir().join(format!("panorama-archive-mig-{}", unix_ms()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut guard = State::default();
+        for (id, status, updated) in [("done", RunStatus::Completed, 500u64), ("cancel", RunStatus::Cancelled, 700), ("live", RunStatus::Active, 900)] {
+            guard.runs.insert(id.into(), archived_entry(id, status, None, updated));
+        }
+        archive_existing_terminal_runs(&mut guard, &base);
+        assert_eq!(guard.runs["done"].run.archived_at, Some(500));
+        assert_eq!(guard.runs["cancel"].run.archived_at, Some(700));
+        assert_eq!(guard.runs["live"].run.archived_at, None);
+        let seq = guard.runs["done"].event_seq;
+        archive_existing_terminal_runs(&mut guard, &base);
+        assert_eq!(guard.runs["done"].event_seq, seq);
+        let events = std::fs::read_to_string(run_events_path(&base, "done")).unwrap();
+        assert_eq!(events.matches("run-archive").count(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn terminal_status_auto_archives_and_archive_commands_round_trip() {
+        f12_test_home();
+        let base = crate::panorama_dir().unwrap();
+        let parse = |response: String| serde_json::from_str::<Value>(&response).unwrap();
+        for status in ["completed", "cancelled"] {
+            let created = parse(handle_run_create(serde_json::json!({"repo": base}).to_string().as_bytes()).await);
+            let run_id = created["run"]["id"].as_str().unwrap().to_owned();
+            assert!(created["run"]["archivedAt"].is_null());
+            let set = parse(handle_run_set_status(serde_json::json!({"runId": run_id, "status": status}).to_string().as_bytes()).await);
+            assert_eq!(set["ok"], true, "{set}");
+            let archived_at = state().lock().unwrap_or_else(|e| e.into_inner()).runs[&run_id].run.archived_at;
+            assert!(archived_at.is_some(), "{status} must auto-archive");
+
+            let body = serde_json::json!({"runId": run_id}).to_string();
+            let reply = parse(handle("run-unarchive", body.as_bytes()).await);
+            assert_eq!(reply["ok"], true);
+            let listed = parse(handle_run_list());
+            let row = listed["runs"].as_array().unwrap().iter().find(|r| r["run"]["id"] == run_id.as_str()).unwrap();
+            assert!(row["run"]["archivedAt"].is_null());
+            assert!(row["needsUser"].is_number());
+            let reply = parse(handle("run-archive", body.as_bytes()).await);
+            assert_eq!(reply["ok"], true);
+            assert!(state().lock().unwrap_or_else(|e| e.into_inner()).runs[&run_id].run.archived_at.is_some());
+        }
+        let missing = parse(handle("run-archive", br#"{"runId":"nope"}"#).await);
+        assert_eq!(missing["ok"], false);
+        assert_eq!(missing["error"]["code"], "not_found", "{missing}");
+    }
+
+    #[test]
+    fn settings_archive_retention_days_defaults_and_validates_range() {
+        assert_eq!(settings::OrchSettings::default().archive_retention_days, 14);
+        assert_eq!(settings_with_keys_json(&settings::OrchSettings::default(), None)["archiveRetentionDays"], 14);
+        for ok in [1u32, 30, 365] {
+            assert_eq!(parse_archive_retention_days(&serde_json::json!(ok)), Some(ok));
+        }
+        for bad in [serde_json::json!(0), serde_json::json!(366), serde_json::json!(-1), serde_json::json!(1.5), serde_json::json!("7")] {
+            assert_eq!(parse_archive_retention_days(&bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn coordinator_recheck_counts_only_unacked_decisions_when_detached() {
         let now = 5_000_000_000i64;
@@ -7351,7 +7564,7 @@ pub(crate) mod tests {
             coordinator_wait: None,
             created_at: 1_000_000,
             updated_at: 1_000_000,
-            allow_in_place: false, in_place_fingerprint: None, applied_integration_sha: None,
+            allow_in_place: false, in_place_fingerprint: None, applied_integration_sha: None, archived_at: None,
         };
         RunEntry::new(run)
     }
@@ -8127,7 +8340,7 @@ pub(crate) mod tests {
             limits: Limits::default(), autonomy: Autonomy::default(), detached: false, corrective_retry: true,
             worker_summary_cap: default_worker_summary_cap(), coordinator_wait: None,
             created_at: 0, updated_at: 0,
-            allow_in_place: false, in_place_fingerprint: None, applied_integration_sha: None,
+            allow_in_place: false, in_place_fingerprint: None, applied_integration_sha: None, archived_at: None,
         };
         let mut entry = RunEntry::new(run);
         let t1 = Task {

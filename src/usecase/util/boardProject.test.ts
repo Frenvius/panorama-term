@@ -3,10 +3,17 @@ import { expect, test } from 'bun:test';
 import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 
-import { frameBoards, liveBoards, orphanBoards } from '~/usecase/util/boardProject';
+import { archivedProjectBoards, frameBoards, liveBoards, orphanBoards, projectBoards } from '~/usecase/util/boardProject';
 
 const run = (id: string, repo: string, coordinatorTile?: string, status = 'active'): RunSummary =>
   ({ run: { id, repo, coordinatorTile, status } } as RunSummary);
+
+test('project boards keep every status of the repo and hide archived ones', () => {
+  const archived = { ...run('archived', 'd:/one'), run: { ...run('archived', 'd:/one').run, archivedAt: 5 } };
+  const runs = [run('active', 'd:/ONE/'), run('done', 'd:/one', undefined, 'completed'), run('killed', 'd:\\one', undefined, 'cancelled'), archived, run('other', 'd:/two')];
+  expect(projectBoards(runs, 'd:/one').map((s) => s.run.id)).toEqual(['active', 'done', 'killed']);
+  expect(archivedProjectBoards(runs, 'd:/one').map((s) => s.run.id)).toEqual(['archived']);
+});
 
 test('frame boards match normalized repos or coordinators once, excluding finished runs', () => {
   const runs = [run('repo', 'D:/ONE/'), run('coordinator', 'D:/two', 'tile'), run('both', 'd:\\one', 'tile'), run('finished', 'd:/one', 'tile', 'completed'), run('other', 'd:/other')];

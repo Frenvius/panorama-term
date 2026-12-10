@@ -253,6 +253,14 @@ pub enum Cmd {
         status: RunStatus,
         now: u64,
     },
+    RunArchive {
+        run_id: String,
+        now: u64,
+    },
+    RunUnarchive {
+        run_id: String,
+        now: u64,
+    },
     TaskCreate {
         run_id: String,
         id: String,
@@ -812,6 +820,20 @@ impl State {
                 }))
             }
 
+            Cmd::RunArchive { run_id, now } => {
+                if !self.runs.contains_key(run_id.as_str()) {
+                    return ApplyResult::Err(OrchError::NotFound("run not found".into()));
+                }
+                ApplyResult::Ok("run-archive".into(), serde_json::json!({ "runId": run_id, "now": now }))
+            }
+
+            Cmd::RunUnarchive { run_id, now } => {
+                if !self.runs.contains_key(run_id.as_str()) {
+                    return ApplyResult::Err(OrchError::NotFound("run not found".into()));
+                }
+                ApplyResult::Ok("run-unarchive".into(), serde_json::json!({ "runId": run_id, "now": now }))
+            }
+
             Cmd::TaskCreate { run_id, id, title, spec, acceptance, deps, profile, escalation, verify, role, review, owner, exclusive, now } => {
                 let Some(entry) = self.runs.get(run_id.as_str()) else {
                     return ApplyResult::Err(OrchError::NotFound("run not found".into()));
@@ -1336,6 +1358,8 @@ impl State {
             "run-update" => self.replay_run_update(data),
             "run-set-coordinator" => self.replay_run_set_coordinator(data),
             "run-set-status" => self.replay_run_set_status(data),
+            "run-archive" => self.replay_run_archive(data, true),
+            "run-unarchive" => self.replay_run_archive(data, false),
             "task-create" => self.replay_task_create(data),
             "task-update" => self.replay_task_update(data),
             "dispatch" => self.replay_dispatch(data),
@@ -1454,6 +1478,7 @@ impl State {
             allow_in_place: data["allowInPlace"].as_bool().unwrap_or(false),
             in_place_fingerprint: None,
             applied_integration_sha: None,
+            archived_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -1500,6 +1525,15 @@ impl State {
         }
         entry.run.status = status;
         entry.run.updated_at = now;
+        Ok(())
+    }
+
+    fn replay_run_archive(&mut self, data: &Value, archive: bool) -> Result<(), String> {
+        let run_id = str_field(data, "runId");
+        if run_id.is_empty() { return Err("run-archive: empty runId".into()); }
+        let now = u64_field(data, "now");
+        let Some(entry) = self.runs.get_mut(&run_id) else { return Ok(()) };
+        entry.run.archived_at = archive.then_some(now as i64);
         Ok(())
     }
 
@@ -3018,6 +3052,33 @@ mod tests {
             acceptance: None, verify: None, profile: None, escalation: None, exclusive: None, review: None, owner: None, by: "user".into(), reason: None, now: ts(),
         };
         assert!(matches!(s.apply(&cmd), ApplyResult::Err(OrchError::Conflict(_))));
+    }
+
+    fn apply_commit(s: &mut State, cmd: Cmd) {
+        match s.apply(&cmd) {
+            ApplyResult::Ok(k, d) => s.replay(&k, &d).expect("replay"),
+            _ => panic!("apply failed"),
+        }
+    }
+
+    #[test]
+    fn archive_and_unarchive_replay_without_touching_status() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        apply_commit(&mut s, Cmd::RunSetStatus { run_id: "r1".into(), status: RunStatus::Completed, now: 10 });
+        apply_commit(&mut s, Cmd::RunArchive { run_id: "r1".into(), now: 20 });
+        assert_eq!(s.runs["r1"].run.archived_at, Some(20));
+        assert_eq!(s.runs["r1"].run.status, RunStatus::Completed);
+        apply_commit(&mut s, Cmd::RunUnarchive { run_id: "r1".into(), now: 30 });
+        assert_eq!(s.runs["r1"].run.archived_at, None);
+        assert_eq!(s.runs["r1"].run.status, RunStatus::Completed);
+    }
+
+    #[test]
+    fn archive_unknown_run_is_not_found() {
+        let s = State::default();
+        assert!(matches!(s.apply(&Cmd::RunArchive { run_id: "x".into(), now: 1 }), ApplyResult::Err(OrchError::NotFound(_))));
+        assert!(matches!(s.apply(&Cmd::RunUnarchive { run_id: "x".into(), now: 1 }), ApplyResult::Err(OrchError::NotFound(_))));
     }
 
     #[test]

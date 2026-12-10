@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use crate::orch::model::{Effort, Role};
 
 fn default_coordinator() -> String { "claude:opus".into() }
+pub const DEFAULT_ARCHIVE_RETENTION_DAYS: u32 = 14;
+fn default_archive_retention_days() -> u32 { DEFAULT_ARCHIVE_RETENTION_DAYS }
 fn default_workers() -> Vec<String> { vec!["claude:haiku".into(), "claude:sonnet".into()] }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,6 +78,8 @@ pub struct OrchSettings {
     pub ai_actions: AiActions,
     #[serde(default)]
     pub keep_failed_runs: bool,
+    #[serde(default = "default_archive_retention_days")]
+    pub archive_retention_days: u32,
 }
 
 impl Default for OrchSettings {
@@ -92,6 +96,7 @@ impl Default for OrchSettings {
             custom_models: BTreeMap::new(),
             ai_actions: AiActions::default(),
             keep_failed_runs: false,
+            archive_retention_days: DEFAULT_ARCHIVE_RETENTION_DAYS,
         }
     }
 }
@@ -410,6 +415,7 @@ mod tests {
             }],
             ai_actions: AiActions::default(),
             keep_failed_runs: false,
+            archive_retention_days: DEFAULT_ARCHIVE_RETENTION_DAYS,
         };
         save(&dir, &settings).unwrap();
         let loaded = load(&dir);

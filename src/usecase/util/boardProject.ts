@@ -20,9 +20,12 @@ export const tileBoardProject = (frames: Frame[], tiles: Tile[], tileId: string)
 
 export const projectBoards = (runs: RunSummary[], repo: string): RunSummary[] => {
   const norm = normalizeRepo(repo);
-  return runs.filter(
-    (s) => normalizeRepo(s.run.repo) === norm && s.run.status !== 'completed' && s.run.status !== 'cancelled'
-  );
+  return runs.filter((s) => normalizeRepo(s.run.repo) === norm && s.run.archivedAt == null);
+};
+
+export const archivedProjectBoards = (runs: RunSummary[], repo: string): RunSummary[] => {
+  const norm = normalizeRepo(repo);
+  return runs.filter((s) => normalizeRepo(s.run.repo) === norm && s.run.archivedAt != null);
 };
 
 export const frameBoards = (runs: RunSummary[], repo: string | undefined, tileIds: string[]): RunSummary[] => {
