@@ -5,6 +5,7 @@ import { getTabScope, setTabScope, subscribeTabScope } from '~/usecase/util/tabS
 import { isReorderMode, type ReorderMode } from '~/usecase/util/reorderLayout';
 import { getMinimapCorner, getMinimapPinned, setMinimapCorner, setMinimapPinned, type MinimapCorner } from '~/usecase/util/minimap';
 import { getCanvasSidebarMode, setCanvasSidebarMode, CANVAS_SIDEBAR_MODE_EVENT, type CanvasSidebarMode } from '~/usecase/util/canvasSidebars';
+import { PREVIEW_TABS_KEY } from '~/usecase/util/constants';
 import { ZOOM_MAX, MAX_ZOOM_KEY, FRAME_PAD_KEY, MAX_ZOOM_FLOOR, REORDER_MODE_KEY, FRAME_PAD_MAX, FRAME_PAD_DEFAULT } from '~/usecase/util/constants';
 import Group from '~/components/commons/Settings/Group';
 import Row from '~/components/commons/Settings/Row';
@@ -35,6 +36,7 @@ const SIDEBAR_DESC: Record<CanvasSidebarMode, string> = {
 
 const CanvasSection = () => {
   const tabScope = React.useSyncExternalStore(subscribeTabScope, getTabScope);
+  const [previewTabs, setPreviewTabs] = React.useState(() => getSetting(PREVIEW_TABS_KEY, true));
   const [maxZoom, setMaxZoom] = React.useState(() => getSetting(MAX_ZOOM_KEY, 1));
   const [framePad, setFramePad] = React.useState(() => getSetting(FRAME_PAD_KEY, FRAME_PAD_DEFAULT));
   const [reorderMode, setReorderMode] = React.useState<ReorderMode>(() => {
@@ -78,6 +80,12 @@ const CanvasSection = () => {
     setMinimapCorner(corner);
   };
 
+  const togglePreviewTabs = () => {
+    const next = !previewTabs;
+    setPreviewTabs(next);
+    void setSetting(PREVIEW_TABS_KEY, next);
+  };
+
   const selectSidebarMode = (mode: string) => {
     const m = mode as CanvasSidebarMode;
     setSidebarMode(m);
@@ -89,6 +97,13 @@ const CanvasSection = () => {
       <Group label="Tabs">
         <Row settingId="canvas.tabScope" label="Tab scope" description="Show tabs for the current project or all projects.">
           <Segmented options={[{ value: 'project', label: 'Per project' }, { value: 'global', label: 'Global' }]} value={tabScope} onChange={(value) => setTabScope(value === 'global' ? 'global' : 'project')} label="Tab scope" />
+        </Row>
+        <Row
+          settingId="canvas.previewTabs"
+          label="Preview tabs"
+          description="A single click opens a temporary tab in italics. Double-click or typing keeps it; switching away closes it."
+        >
+          <Switch checked={previewTabs} onChange={togglePreviewTabs} label="Preview tabs" />
         </Row>
       </Group>
       <Group label="Zoom">

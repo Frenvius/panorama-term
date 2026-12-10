@@ -15,6 +15,7 @@ export interface ProjectsPanelSignals {
 
 export interface ProjectsPanelActions {
   onActivateTile: (tile: Tile) => void;
+  onPinTile: (id: string) => void;
   onCloseTile: (id: string) => void;
   onSleepTile: (id: string) => void;
   onRenameTile: (id: string, title: string) => void;

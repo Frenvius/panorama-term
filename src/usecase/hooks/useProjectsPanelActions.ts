@@ -43,6 +43,8 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
 
   const onActivateTile = React.useCallback((tile: Tile) => ref.current.activateTileOp(tile), []);
 
+  const onPinTile = React.useCallback((id: string) => ref.current.patchTileOp(id, { preview: undefined }), []);
+
   const onCloseTile = React.useCallback((id: string) => ref.current.closeTileOp(id), []);
 
   const onSleepTile = React.useCallback((id: string) => ref.current.sleepTileOp(id), []);
@@ -135,6 +137,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onStopTerminals,
       onTerminateTerminals,
       onActivateTile,
+      onPinTile,
       onCloseTile,
       onSleepTile,
       onRenameTile,
@@ -158,6 +161,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
     [
       hasRemoveProject,
       onActivateTile,
+      onPinTile,
       onAddProject,
       onCloseTile,
       onDeleteFrame,

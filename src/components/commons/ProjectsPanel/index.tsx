@@ -135,7 +135,10 @@ const TileRow = ({
 
   const handleActivate = () => actions.onActivateTile(tile);
 
-  const handleStartRename = () => onRenameChange(tile.id);
+  const handleStartRename = () => {
+    if (tile.preview) actions.onPinTile(tile.id);
+    else onRenameChange(tile.id);
+  };
 
   const commitRename = () => {
     if (isRenaming) actions.onRenameTile(tile.id, draft.trim());

@@ -17,6 +17,7 @@ import { placeTileInFrame } from '~/usecase/util/frameLayout';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { moveProject, moveFrameOrder } from '~/usecase/util/projectOrder';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
+import { getSetting } from '~/adapter/settings/settings.client';
 import { isHeadlessTile } from '~/usecase/util/agents';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
 import { toStored, toRuntime } from '~/usecase/util/tabCanvas';
@@ -25,7 +26,7 @@ import { tabsService } from '~/usecase/service/tabs.service';
 import { registerPendingSave } from '~/usecase/util/pendingSaves';
 import { unlinkNote, deleteNote, unlinkTerm } from '~/adapter/notes/notes.client';
 import { withFrameCreated, withFramePatched } from '~/usecase/util/frame';
-import { CELL, TILE_WIDTH, NOTE_WIDTH, NOTE_HEIGHT, TILE_HEIGHT } from '~/usecase/util/constants';
+import { CELL, TILE_WIDTH, NOTE_WIDTH, NOTE_HEIGHT, TILE_HEIGHT, PREVIEW_TABS_KEY } from '~/usecase/util/constants';
 import {
   GLOBAL_PANEL,
   closePanelGroup,
@@ -883,7 +884,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
   const placeFileTile = React.useCallback(
     (root: string, filePath: string, type: 'editor' | 'code', opts?: { preview?: boolean; sideSplit?: boolean }) => {
       const sideSplit = opts?.sideSplit;
-      const preview = Boolean(opts?.preview) && !sideSplit;
+      const preview = Boolean(opts?.preview) && !sideSplit && getSetting(PREVIEW_TABS_KEY, true);
       const { projects, activeProject } = projectViewRef.current;
       const normRoot = resolveKnownProject(projects, root, filePath, activeProject);
       if (!normRoot) return;

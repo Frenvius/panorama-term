@@ -197,6 +197,12 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     else startRename(tile);
   };
 
+  const pinOnTyping = (e: React.KeyboardEvent) => {
+    if (!activeTile?.preview || e.ctrlKey || e.metaKey || e.altKey) return;
+    const edits = e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace';
+    if (edits) handlers.onPatchTile(activeTile.id, { preview: undefined });
+  };
+
   const commitRename = () => {
     if (!renamingTileId) return;
     const targetId = renamingTileId;
@@ -508,7 +514,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
         />
       )}
 
-      <div ref={bodyRef} className={styles.body} data-panel-body-group={group.id}>
+      <div ref={bodyRef} className={styles.body} data-panel-body-group={group.id} onKeyDownCapture={pinOnTyping}>
         <ErrorBoundary fallback={panelCrash}>
           {bodySize && termTiles.map((termTile) => {
             const isTermActive = termTile.id === activeTile?.id;

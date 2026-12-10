@@ -50,6 +50,8 @@ import { setAgentStatus, getAgentStatuses, subscribeAgentStatuses } from '~/usec
 import { isDirty, requestFind, requestSave, dispatchSave, requestPreview } from '~/usecase/util/dirtyFiles';
 import { requestTileRestartOnMount } from '~/usecase/util/tileRestart';
 import { canSleep } from '~/usecase/util/dormant';
+import { PREVIEW_TABS_KEY } from '~/usecase/util/constants';
+import { getSetting } from '~/adapter/settings/settings.client';
 import { isTerminalBusy } from '~/adapter/pty/sidecar.client';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
@@ -302,6 +304,38 @@ const ProjectView = () => {
     [tileMap, detachTile, sleepTile, requestCloseTile]
   );
   closeTileRef.current = requestCloseTab;
+
+  const lastActiveByGroup = React.useRef<Record<string, string | null>>({});
+
+  React.useEffect(() => {
+    if (!panelState) return;
+    const closesPreview = getSetting(PREVIEW_TABS_KEY, true);
+    const previous = lastActiveByGroup.current;
+    const next: Record<string, string | null> = {};
+    for (const group of Object.values(panelState.groups)) {
+      next[group.id] = group.activeTileId;
+      const left = previous[group.id];
+      if (!left || left === group.activeTileId || !group.tileIds.includes(left)) continue;
+      if (closesPreview && tileMap.get(left)?.preview) requestCloseTab(left);
+    }
+    lastActiveByGroup.current = next;
+  }, [panelState]);
+
+  const previewTileFromSidebar = React.useCallback(
+    (tile: Tile) => {
+      const groups = panelState ? Object.values(panelState.groups) : [];
+      if (!getSetting(PREVIEW_TABS_KEY, true) || groups.some((g) => g.tileIds.includes(tile.id))) {
+        activateTile(tile.id);
+        return;
+      }
+      const activeGroupTileIds = panelState?.groups[panelState.activeGroupId]?.tileIds ?? [];
+      const current = tiles.find((t) => t.preview && activeGroupTileIds.includes(t.id));
+      if (current) requestCloseTab(current.id);
+      activateTile(tile.id);
+      patchTile(tile.id, { preview: true });
+    },
+    [panelState, tiles, activateTile, requestCloseTab, patchTile]
+  );
 
   const discardTile = () => {
     if (tileToClose) closeTile(tileToClose.id);
@@ -722,7 +756,7 @@ const ProjectView = () => {
     ops: pvGroupOps,
     removeFrameOp: removeFrame,
     renameFrameOp: pvRenameFrame,
-    activateTileOp: (tile) => activateTile(tile.id),
+    activateTileOp: previewTileFromSidebar,
     closeTileOp: requestCloseTile,
     renameTileOp: handleRenameTile,
     spawnTerminal: pvSpawnTerminal,
