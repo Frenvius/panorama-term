@@ -2752,9 +2752,27 @@ fn restart_verifications(entry: &RunEntry) -> impl Iterator<Item = tokio::task::
     })
 }
 
-async fn run_verification(run_id: String, task_id: String, flight: VerificationFlight, head_sha: Option<String>) {
+async fn run_verify_command(worktree: &str, cmd: &str, dispatch_id: &str, timeout: std::time::Duration) -> crate::orch::exec::RunOutcome {
     use crate::orch::exec::{RunToExitInput, run_to_exit};
 
+    let input = RunToExitInput {
+        cwd: worktree.to_string(),
+        cmd: cmd.to_string(),
+        timeout,
+        dispatch_id: dispatch_id.to_string(),
+        purpose: "verify".into(),
+    };
+    match run_to_exit(input).await {
+        Ok(o) => o,
+        Err(e) => crate::orch::exec::RunOutcome { exit_code: None, timed_out: false, tail: vec![e] },
+    }
+}
+
+fn verification_reason_code(outcome: &crate::orch::exec::RunOutcome) -> &'static str {
+    if outcome.exit_lost() { "verification_exit_lost" } else { "verification_failed" }
+}
+
+async fn run_verification(run_id: String, task_id: String, flight: VerificationFlight, head_sha: Option<String>) {
     let dispatch_id = flight.0.clone();
     let (verify_cmds, worktree, verify_timeout_min) = {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -2779,20 +2797,12 @@ async fn run_verification(run_id: String, task_id: String, flight: VerificationF
         (task.verify.clone(), cwd, entry.run.limits.verify_timeout_min)
     };
 
+    let timeout = std::time::Duration::from_secs(verify_timeout_min as u64 * 60);
     for cmd in &verify_cmds {
-        let input = RunToExitInput {
-            cwd: worktree.clone(),
-            cmd: cmd.clone(),
-            timeout: std::time::Duration::from_secs(verify_timeout_min as u64 * 60),
-            dispatch_id: dispatch_id.clone(),
-            purpose: "verify".into(),
-        };
-        let outcome = match run_to_exit(input).await {
-            Ok(o) => o,
-            Err(e) => crate::orch::exec::RunOutcome {
-                exit_code: None, timed_out: false, tail: vec![e],
-            },
-        };
+        let mut outcome = run_verify_command(&worktree, cmd, &dispatch_id, timeout).await;
+        if outcome.exit_lost() {
+            outcome = run_verify_command(&worktree, cmd, &dispatch_id, timeout).await;
+        }
 
         let tail: Vec<String> = outcome.tail.iter().rev().take(40).rev().cloned().collect();
         let now = unix_ms();
@@ -2819,7 +2829,7 @@ async fn run_verification(run_id: String, task_id: String, flight: VerificationF
             let dispatch_id_c = dispatch_id.clone();
             let cmd_c = cmd.clone();
             let now2 = unix_ms();
-            let failure = classify_dispatch(&run_id, &dispatch_id, "verification_failed", &[]);
+            let failure = classify_dispatch(&run_id, &dispatch_id, verification_reason_code(&outcome), &[]);
             let failure_c = failure.clone();
             let routed_failure = failure.as_ref().is_some_and(|f| f.routing == 1);
             let make_fail = move |g: &State| {
@@ -8925,6 +8935,17 @@ pub(crate) mod tests {
         assert_eq!(entry.tasks["t1"].status, TaskStatus::Failed);
         assert_eq!(entry.auto_action_failures["t1"].error, "worker tile closed");
         assert!(entry.messages.iter().any(|msg| msg.msg_type == "run_idle"));
+    }
+
+    #[test]
+    fn lost_exit_verify_outcome_is_operational_not_quality_failed() {
+        use crate::orch::exec::{LOST_EXIT_NOTE, RunOutcome};
+        let lost = RunOutcome { exit_code: None, timed_out: false, tail: vec!["ok".into(), LOST_EXIT_NOTE.into()] };
+        let failed = RunOutcome { exit_code: Some(1), timed_out: false, tail: vec!["boom".into()] };
+        let class_of = |o: &RunOutcome| wiring::classify_failure(None, verification_reason_code(o), &[], 0).class;
+        assert_eq!(class_of(&lost), FailureClass::ExecutionFailed);
+        assert_eq!(class_of(&lost).counter(), FailureCounter::Operational);
+        assert_eq!(class_of(&failed), FailureClass::QualityFailed);
     }
 
     #[test]

@@ -389,7 +389,9 @@ fn classify_reason_code(reason_code: &str) -> Classification {
         "spawn_failed" | "worktree_failed" | "brief_failed" => {
             (FailureClass::LaunchFailed, Partial)
         }
-        "session_gone" | "agent_exited" => (FailureClass::ExecutionFailed, Partial),
+        "session_gone" | "agent_exited" | "verification_exit_lost" => {
+            (FailureClass::ExecutionFailed, Partial)
+        }
         "setup_failed" => (FailureClass::SetupFailed, Partial),
         "worker_failed_report" | "verification_failed" => (FailureClass::QualityFailed, Partial),
         _ => (FailureClass::Unknown, Partial),
@@ -1294,6 +1296,7 @@ mod tests {
             ("brief_failed", FailureClass::LaunchFailed),
             ("session_gone", FailureClass::ExecutionFailed),
             ("agent_exited", FailureClass::ExecutionFailed),
+            ("verification_exit_lost", FailureClass::ExecutionFailed),
             ("setup_failed", FailureClass::SetupFailed),
             ("worker_failed_report", FailureClass::QualityFailed),
             ("verification_failed", FailureClass::QualityFailed),

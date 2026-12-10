@@ -300,6 +300,33 @@ pub(crate) fn host_handle() -> &'static HostHandle {
     H.get().unwrap()
 }
 
+const RECLAIM_MIN_INTERVAL: Duration = Duration::from_secs(10);
+
+struct EventReclaim {
+    last_at: Option<Instant>,
+    stream: Option<std::net::TcpStream>,
+}
+
+pub(crate) fn reclaim_host_events() {
+    static RECLAIM: Mutex<EventReclaim> = Mutex::new(EventReclaim { last_at: None, stream: None });
+    let handle = host_handle();
+    let mut state = RECLAIM.lock().unwrap_or_else(|e| e.into_inner());
+    if state.last_at.is_some_and(|at| at.elapsed() < RECLAIM_MIN_INTERVAL) {
+        return;
+    }
+    state.last_at = Some(Instant::now());
+    let mut stream = connect_to_host();
+    let frame = host::encode(host::KIND_RPC, serde_json::json!({ "id": 0, "op": "list" }).to_string().as_bytes());
+    if stream.write_all(&frame).is_err() {
+        return;
+    }
+    let Ok(reader) = stream.try_clone() else { return };
+    std::thread::spawn(move || brain_dispatcher(handle, reader));
+    if let Some(old) = state.stream.replace(stream) {
+        let _ = old.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 fn reconnect_sessions() {
     let reply = match host_handle().rpc_raw(serde_json::json!({"op": "list"})) {
         Ok(r) => r,

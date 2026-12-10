@@ -21,10 +21,19 @@ pub(crate) trait ExecBackend: Send + Sync {
     fn tail_lines(&self, tile: &str, n: usize) -> Vec<String>;
     fn host_alive(&self, tile: &str) -> Option<bool>;
     fn release(&self, _tile: &str) {}
+    fn reclaim_events(&self) {}
+}
+
+impl RunOutcome {
+    pub(crate) fn exit_lost(&self) -> bool {
+        self.exit_code.is_none()
+            && !self.timed_out
+            && self.tail.last().map(String::as_str) == Some(LOST_EXIT_NOTE)
+    }
 }
 
 const HOST_CHECK_EVERY: u32 = 8;
-pub(crate) const LOST_EXIT_NOTE: &str = "[panorama] the process ended but its exit code never reached the brain; restart the brain and verify again";
+pub(crate) const LOST_EXIT_NOTE: &str = "[panorama] the process ended but its exit code never reached the brain";
 
 pub(crate) async fn run_to_exit(input: RunToExitInput) -> Result<RunOutcome, String> {
     run_to_exit_with(input, &LiveRunner).await
@@ -51,6 +60,7 @@ pub(crate) async fn run_to_exit_with(input: RunToExitInput, backend: &dyn ExecBa
                 let mut tail = backend.tail_lines(&tile, 50);
                 tail.push(LOST_EXIT_NOTE.to_string());
                 backend.release(&tile);
+                backend.reclaim_events();
                 return Ok(RunOutcome { exit_code: None, timed_out: false, tail });
             }
             host_dead_seen = dead;
@@ -115,6 +125,10 @@ impl ExecBackend for LiveRunner {
     fn release(&self, tile: &str) {
         crate::run_release_tile("build", tile);
     }
+
+    fn reclaim_events(&self) {
+        tokio::task::block_in_place(crate::reclaim_host_events);
+    }
 }
 
 #[cfg(test)]
@@ -128,15 +142,16 @@ mod tests {
         poll_count: AtomicUsize,
         host_alive: Option<bool>,
         released: std::sync::atomic::AtomicBool,
+        reclaims: AtomicUsize,
     }
 
     impl FakeRunner {
         fn exits_after(code: i64, polls: usize) -> Self {
-            Self { exit_code: Some(code), exit_after_polls: polls, poll_count: AtomicUsize::new(0), host_alive: Some(true), released: std::sync::atomic::AtomicBool::new(false) }
+            Self { exit_code: Some(code), exit_after_polls: polls, poll_count: AtomicUsize::new(0), host_alive: Some(true), released: std::sync::atomic::AtomicBool::new(false), reclaims: AtomicUsize::new(0) }
         }
 
         fn never_exits() -> Self {
-            Self { exit_code: None, exit_after_polls: usize::MAX, poll_count: AtomicUsize::new(0), host_alive: Some(true), released: std::sync::atomic::AtomicBool::new(false) }
+            Self { exit_code: None, exit_after_polls: usize::MAX, poll_count: AtomicUsize::new(0), host_alive: Some(true), released: std::sync::atomic::AtomicBool::new(false), reclaims: AtomicUsize::new(0) }
         }
 
         fn exit_event_lost() -> Self {
@@ -156,6 +171,7 @@ mod tests {
         fn tail_lines(&self, _tile: &str, _n: usize) -> Vec<String> { vec![] }
         fn host_alive(&self, _tile: &str) -> Option<bool> { self.host_alive }
         fn release(&self, _tile: &str) { self.released.store(true, Ordering::Relaxed); }
+        fn reclaim_events(&self) { self.reclaims.fetch_add(1, Ordering::Relaxed); }
     }
 
     fn input(purpose: &str, timeout: Duration) -> RunToExitInput {
@@ -205,6 +221,28 @@ mod tests {
         assert_eq!(out.exit_code, None);
         assert_eq!(out.tail.last().map(String::as_str), Some(LOST_EXIT_NOTE));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn lost_exit_reclaims_host_events_and_reports_exit_lost() {
+        tokio::time::pause();
+        let runner = FakeRunner::exit_event_lost();
+        let out = run_to_exit_with(input("verify", Duration::from_secs(900)), &runner).await.unwrap();
+        assert_eq!(runner.reclaims.load(Ordering::Relaxed), 1);
+        assert!(out.exit_lost());
+    }
+
+    #[tokio::test]
+    async fn clean_exit_and_timeout_do_not_reclaim_or_report_exit_lost() {
+        tokio::time::pause();
+        let exited = FakeRunner::exits_after(1, 1);
+        let out = run_to_exit_with(input("verify", Duration::from_secs(10)), &exited).await.unwrap();
+        assert!(!out.exit_lost());
+        assert_eq!(exited.reclaims.load(Ordering::Relaxed), 0);
+        let hung = FakeRunner::never_exits();
+        let out = run_to_exit_with(input("verify", Duration::from_millis(300)), &hung).await.unwrap();
+        assert!(!out.exit_lost());
+        assert_eq!(hung.reclaims.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

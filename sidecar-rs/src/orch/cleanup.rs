@@ -555,6 +555,11 @@ mod tests {
         d
     }
 
+    fn sibling(repo: &Path, name: &str) -> PathBuf {
+        let repo_name = repo.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        repo.parent().unwrap().join(format!("{repo_name}-{name}"))
+    }
+
     fn git_cmd(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
             .args(["-C", dir.to_str().unwrap()])
@@ -885,7 +890,7 @@ mod tests {
         write_commit(&repo, "a.txt", "base");
         let repo_s = repo.to_str().unwrap();
 
-        let wt = repo.parent().unwrap().join("gc-force-wt");
+        let wt = sibling(&repo, "gc-force-wt");
         crate::orch::git::worktree_add(repo_s, wt.to_str().unwrap(), "orch/r1/t1-1", "HEAD").unwrap();
         std::fs::write(wt.join("dirty.txt"), "uncommitted").unwrap();
 
@@ -927,7 +932,7 @@ mod tests {
         git_cmd(&repo, &["checkout", "master"]);
         git_cmd(&repo, &["merge", "--no-ff", "orch/r1/t1-1"]);
 
-        let wt = repo.parent().unwrap().join("gc-dryrun-wt");
+        let wt = sibling(&repo, "gc-dryrun-wt");
         crate::orch::git::worktree_add(repo_s, wt.to_str().unwrap(), "orch/r1/t2-1", "HEAD").unwrap();
 
         let candidates = GcCandidates {
@@ -965,7 +970,7 @@ mod tests {
         let repo_s = repo.to_str().unwrap();
 
         let run_dir = tmp_dir("rend-merged-rundir");
-        let int_path = repo.parent().unwrap().join("rend-merged-int");
+        let int_path = sibling(&repo, "rend-merged-int");
         crate::orch::git::worktree_add(repo_s, int_path.to_str().unwrap(), "orch/r1/integration", "HEAD").unwrap();
         write_commit(&int_path, "work.txt", "work");
 
@@ -999,7 +1004,7 @@ mod tests {
         let repo_s = repo.to_str().unwrap();
 
         let run_dir = tmp_dir("rend-notmerged-rundir");
-        let int_path = repo.parent().unwrap().join("rend-notmerged-int");
+        let int_path = sibling(&repo, "rend-notmerged-int");
         crate::orch::git::worktree_add(repo_s, int_path.to_str().unwrap(), "orch/r1/integration", "HEAD").unwrap();
         write_commit(&int_path, "work.txt", "uncommitted work");
 
@@ -1031,7 +1036,7 @@ mod tests {
         let repo_s = repo.to_str().unwrap();
 
         let run_dir = tmp_dir("rend-cancel-keep-rundir");
-        let wt = repo.parent().unwrap().join("rend-cancel-keep-wt");
+        let wt = sibling(&repo, "rend-cancel-keep-wt");
         crate::orch::git::worktree_add(repo_s, wt.to_str().unwrap(), "orch/r1/t1-1", "HEAD").unwrap();
 
         let input = RunCleanupInput {
