@@ -1,4 +1,4 @@
-import type { Tile, Frame } from '~/domain/interfaces/workspace.interface';
+import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import { expect, test, describe } from 'bun:test';
 

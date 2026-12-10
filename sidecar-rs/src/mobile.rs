@@ -649,11 +649,9 @@ struct CanvasTileInfo {
     title: Option<String>,
     user_title: Option<String>,
     branch: Option<String>,
-    workspace_id: String,
-    workspace_name: String,
-    workspace_tab: String,
+    tab_id: String,
+    tab_name: String,
     group_info: Option<groups::TileGroupInfo>,
-    ws_order: usize,
     tab_order: usize,
 }
 
@@ -672,13 +670,45 @@ struct SessionView {
 }
 
 async fn canvas_all_tiles() -> Vec<CanvasTileInfo> {
+    match crate::service_bridge::call("store_read", json!({"name": "tabs.json"})).await {
+        Ok(v) if v.is_object() => {
+            let order: Vec<String> = v["order"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let mut result = Vec::new();
+            for (tab_order, tab_id) in order.iter().enumerate() {
+                let tab_data = match crate::service_bridge::call(
+                    "store_read",
+                    json!({"name": format!("tabs/{tab_id}.json")}),
+                ).await {
+                    Ok(v) if v.is_object() => v,
+                    _ => continue,
+                };
+                let tab_name = tab_data["name"].as_str().unwrap_or("").to_string();
+                result.extend(canvas_tiles_for_tab(tab_id, &tab_name, &tab_data["state"], tab_order));
+            }
+            result
+        }
+        Ok(_) => canvas_tiles_from_workspaces().await,
+        Err(e) => {
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, Ordering::Relaxed) {
+                eprintln!("[mobile] canvas read failed: {e}");
+            }
+            vec![]
+        }
+    }
+}
+
+async fn canvas_tiles_from_workspaces() -> Vec<CanvasTileInfo> {
     let index = match crate::service_bridge::call("store_read", json!({"name": "workspaces.json"})).await {
         Ok(v) if v.is_object() => v,
         Ok(_) => return vec![],
         Err(e) => {
             static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !LOGGED.swap(true, Ordering::Relaxed) {
-                eprintln!("[mobile] canvas read failed: {e}");
+                eprintln!("[mobile] workspace fallback read failed: {e}");
             }
             return vec![];
         }
@@ -688,7 +718,8 @@ async fn canvas_all_tiles() -> Vec<CanvasTileInfo> {
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
     let mut result = Vec::new();
-    for (ws_order, ws_id) in order.iter().enumerate() {
+    let mut tab_order = 0usize;
+    for ws_id in &order {
         let ws_data = match crate::service_bridge::call(
             "store_read",
             json!({"name": format!("workspaces/{ws_id}.json")}),
@@ -698,70 +729,81 @@ async fn canvas_all_tiles() -> Vec<CanvasTileInfo> {
         };
         let ws_name = ws_data["meta"]["name"].as_str().unwrap_or("").to_string();
         let Some(tabs) = ws_data["tabs"].as_array() else { continue };
-        for (tab_order, tab) in tabs.iter().enumerate() {
-            let tab_name = tab["name"].as_str().unwrap_or("").to_string();
-            let Some(raw_tiles) = tab["state"]["tiles"].as_array() else { continue };
-            let all_tiles: Vec<Value> = raw_tiles.iter().cloned().collect();
-            let frames: Vec<Value> = tab["state"]["frames"]
-                .as_array()
-                .map_or_else(Vec::new, |a| a.iter().cloned().collect());
-            let view_projects: Vec<String> = tab["state"]["projectView"]["projects"]
-                .as_array()
-                .map_or_else(Vec::new, |a| {
-                    a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
-                });
-            let sync_projs = groups::sync_project_view_with_tiles(&view_projects, &all_tiles);
-            let used_projs = groups::projects_in_use(&frames, &all_tiles, &sync_projs);
-            let project_groups = groups::build_project_groups(&groups::GroupInputs {
-                frames: &frames,
-                tiles: &all_tiles,
-                projects: &used_projs,
-            });
-            let group_map = groups::assign_group_info(&project_groups);
-            for tile in &all_tiles {
-                if tile["orchWorker"].as_bool().unwrap_or(false) { continue }
-                if tile["runId"].is_string() { continue }
-                if tile["runCwd"].is_string() { continue }
-                let Some(id) = tile["id"].as_str() else { continue };
-                let tile_type = tile["type"].as_str().unwrap_or("").to_string();
-                let user_title = tile["userTitle"].as_str().map(str::to_string);
-                let title = user_title.clone()
-                    .or_else(|| tile["boardTitle"].as_str().map(str::to_string))
-                    .or_else(|| tile["oscTitle"].as_str().map(str::to_string))
-                    .or_else(|| tile["autoTitle"].as_str().map(str::to_string))
-                    .or_else(|| {
-                        tile["filePath"].as_str().and_then(|fp| {
-                            std::path::Path::new(fp)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .map(str::to_string)
-                        })
-                    });
-                let cwd = if tile_type == "term" {
-                    tile["cwd"].as_str().map(str::to_string)
-                } else {
-                    tile["cwd"].as_str()
-                        .or_else(|| tile["folderPath"].as_str())
-                        .or_else(|| tile["workspacePath"].as_str())
-                        .map(str::to_string)
-                };
-                result.push(CanvasTileInfo {
-                    id: id.to_string(),
-                    tile_type,
-                    cwd,
-                    file_path: tile["filePath"].as_str().map(str::to_string),
-                    title,
-                    user_title,
-                    branch: tile["branch"].as_str().map(str::to_string),
-                    workspace_id: ws_id.clone(),
-                    workspace_name: ws_name.clone(),
-                    workspace_tab: tab_name.clone(),
-                    group_info: group_map.get(id).cloned(),
-                    ws_order,
-                    tab_order,
-                });
-            }
+        for tab in tabs {
+            let tab_id = tab["id"].as_str().unwrap_or("").to_string();
+            let name = tab["name"].as_str().unwrap_or("");
+            let tab_name = match (order.len() > 1, tabs.len() > 1) {
+                (false, _) => name.to_string(),
+                (true, true) => format!("{ws_name} / {name}"),
+                (true, false) => ws_name.clone(),
+            };
+            result.extend(canvas_tiles_for_tab(&tab_id, &tab_name, &tab["state"], tab_order));
+            tab_order += 1;
         }
+    }
+    result
+}
+
+fn canvas_tiles_for_tab(tab_id: &str, tab_name: &str, state: &Value, tab_order: usize) -> Vec<CanvasTileInfo> {
+    let Some(raw_tiles) = state["tiles"].as_array() else { return vec![] };
+    let all_tiles: Vec<Value> = raw_tiles.iter().cloned().collect();
+    let frames: Vec<Value> = state["frames"]
+        .as_array()
+        .map_or_else(Vec::new, |a| a.iter().cloned().collect());
+    let view_projects: Vec<String> = state["projectView"]["projects"]
+        .as_array()
+        .map_or_else(Vec::new, |a| {
+            a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        });
+    let sync_projs = groups::sync_project_view_with_tiles(&view_projects, &all_tiles);
+    let used_projs = groups::projects_in_use(&frames, &all_tiles, &sync_projs);
+    let project_groups = groups::build_project_groups(&groups::GroupInputs {
+        frames: &frames,
+        tiles: &all_tiles,
+        projects: &used_projs,
+    });
+    let group_map = groups::assign_group_info(&project_groups);
+    let mut result = Vec::new();
+    for tile in &all_tiles {
+        if tile["orchWorker"].as_bool().unwrap_or(false) { continue }
+        if tile["runId"].is_string() { continue }
+        if tile["runCwd"].is_string() { continue }
+        let Some(id) = tile["id"].as_str() else { continue };
+        let tile_type = tile["type"].as_str().unwrap_or("").to_string();
+        let user_title = tile["userTitle"].as_str().map(str::to_string);
+        let title = user_title.clone()
+            .or_else(|| tile["boardTitle"].as_str().map(str::to_string))
+            .or_else(|| tile["oscTitle"].as_str().map(str::to_string))
+            .or_else(|| tile["autoTitle"].as_str().map(str::to_string))
+            .or_else(|| {
+                tile["filePath"].as_str().and_then(|fp| {
+                    std::path::Path::new(fp)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_string)
+                })
+            });
+        let cwd = if tile_type == "term" {
+            tile["cwd"].as_str().map(str::to_string)
+        } else {
+            tile["cwd"].as_str()
+                .or_else(|| tile["folderPath"].as_str())
+                .or_else(|| tile["workspacePath"].as_str())
+                .map(str::to_string)
+        };
+        result.push(CanvasTileInfo {
+            id: id.to_string(),
+            tile_type,
+            cwd,
+            file_path: tile["filePath"].as_str().map(str::to_string),
+            title,
+            user_title,
+            branch: tile["branch"].as_str().map(str::to_string),
+            tab_id: tab_id.to_string(),
+            tab_name: tab_name.to_string(),
+            group_info: group_map.get(id).cloned(),
+            tab_order,
+        });
     }
     result
 }
@@ -809,7 +851,7 @@ fn merge_tiles(
             .group_info
             .as_ref()
             .map_or((usize::MAX, usize::MAX), |g| (g.index, g.order));
-        (c.ws_order, c.tab_order, gi, ti)
+        (c.tab_order, gi, ti)
     });
 
     let mut result: Vec<Value> = Vec::new();
@@ -821,10 +863,9 @@ fn merge_tiles(
             "taskTitle": w.task_title,
             "status": w.status,
         }));
-        let workspace = json!({
-            "id": c.workspace_id,
-            "name": c.workspace_name,
-            "tab": c.workspace_tab,
+        let tab = json!({
+            "id": c.tab_id,
+            "name": c.tab_name,
         });
         let group = c.group_info.as_ref().map(|g| json!({
             "key": g.key,
@@ -863,7 +904,7 @@ fn merge_tiles(
                     "filePath": c.file_path,
                     "group": group,
                     "order": order,
-                    "workspace": workspace,
+                    "tab": tab,
                     "worker": worker,
                     "account": account,
                 }));
@@ -895,7 +936,7 @@ fn merge_tiles(
                     "filePath": c.file_path,
                     "group": group,
                     "order": order,
-                    "workspace": workspace,
+                    "tab": tab,
                     "worker": Value::Null,
                     "account": account,
                 }));
@@ -918,7 +959,7 @@ fn merge_tiles(
                 "filePath": c.file_path,
                 "group": group,
                 "order": order,
-                "workspace": workspace,
+                "tab": tab,
                 "worker": Value::Null,
             }));
         }
@@ -959,7 +1000,7 @@ fn merge_tiles(
             "filePath": Value::Null,
             "group": Value::Null,
             "order": Value::Null,
-            "workspace": Value::Null,
+            "tab": Value::Null,
             "worker": worker,
             "account": account,
         }));
@@ -2208,11 +2249,9 @@ mod tests {
             title: Some("My Canvas Tile".into()),
             user_title: None,
             branch: None,
-            workspace_id: "ws1".into(),
-            workspace_name: "Workspace 1".into(),
-            workspace_tab: "Main".into(),
+            tab_id: "tab1".into(),
+            tab_name: "Main".into(),
             group_info: None,
-            ws_order: 0,
             tab_order: 0,
         }];
         let result = merge_tiles(&[], &canvas, &HashMap::new());
@@ -2223,7 +2262,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_workspace_attached() {
+    fn merge_tab_attached() {
         let canvas = vec![CanvasTileInfo {
             id: "tile2".into(),
             tile_type: "term".into(),
@@ -2232,11 +2271,9 @@ mod tests {
             title: None,
             user_title: None,
             branch: None,
-            workspace_id: "ws2".into(),
-            workspace_name: "Dev".into(),
-            workspace_tab: "Frontend".into(),
+            tab_id: "tab2".into(),
+            tab_name: "Frontend".into(),
             group_info: None,
-            ws_order: 0,
             tab_order: 0,
         }];
         let sessions = vec![SessionView {
@@ -2253,9 +2290,8 @@ mod tests {
             last_activity: None,
         }];
         let result = merge_tiles(&sessions, &canvas, &HashMap::new());
-        assert_eq!(result[0]["workspace"]["id"], "ws2");
-        assert_eq!(result[0]["workspace"]["name"], "Dev");
-        assert_eq!(result[0]["workspace"]["tab"], "Frontend");
+        assert_eq!(result[0]["tab"]["id"], "tab2");
+        assert_eq!(result[0]["tab"]["name"], "Frontend");
     }
 
     #[test]

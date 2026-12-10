@@ -1,4 +1,4 @@
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 import { showToast } from '~/usecase/util/toasts';
 import { isHeadlessTile } from '~/usecase/util/agents';

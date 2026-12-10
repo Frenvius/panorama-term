@@ -1,4 +1,4 @@
-import type { Tile, Frame } from '~/domain/interfaces/workspace.interface';
+import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 
 import { frameOf } from '~/usecase/util/frame';

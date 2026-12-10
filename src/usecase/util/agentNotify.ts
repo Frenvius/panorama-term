@@ -1,6 +1,6 @@
 import type { AgentEvent } from '~/domain/interfaces/pty.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 import { isHeadlessTile } from '~/usecase/util/agents';
 

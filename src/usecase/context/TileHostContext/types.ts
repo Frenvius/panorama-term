@@ -5,7 +5,7 @@ import React from 'react';
 import type { FsBox } from '~/domain/interfaces/canvas.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
-import type { TabMeta } from '~/domain/interfaces/workspace.interface';
+import type { TabMeta } from '~/domain/interfaces/tab.interface';
 import type { BoardProject } from '~/usecase/util/boardProject';
 
 export interface TileStatus {
@@ -73,7 +73,6 @@ export interface TileHostValue {
   fsBox: FsBox;
   tabs: TabMeta[];
   exiting: boolean;
-  wsId: string | null;
   actions: TileActions;
   boards: BoardActions;
   activeTabId: string | null;

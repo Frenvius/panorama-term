@@ -1,5 +1,5 @@
-import type { View } from '~/domain/interfaces/canvas.interface';
-import type { Tile, Frame, Viewport, CanvasState, ProjectViewState } from '~/domain/interfaces/workspace.interface';
+import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
+import type { Tile, Frame, View, Viewport, CanvasState } from '~/domain/interfaces/canvas.interface';
 
 import { isLegacyHtml, htmlToMarkdown } from '~/usecase/util/tiptapMigrate';
 

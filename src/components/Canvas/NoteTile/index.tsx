@@ -16,7 +16,6 @@ import styles from './styles.module.scss';
 interface NoteTileProps {
   tile: Tile;
   tab: number;
-  wsId: string | null;
   active: boolean;
   onChange: (id: string, content: string) => void;
   onActivate: (id: string) => void;
@@ -40,7 +39,7 @@ const theme = EditorView.theme({
   '.cm-scroller::-webkit-scrollbar-button': { display: 'none' }
 });
 
-const NoteTile = ({ tile, tab, wsId, active, onChange, onActivate, onEditor }: NoteTileProps) => {
+const NoteTile = ({ tile, tab, active, onChange, onActivate, onEditor }: NoteTileProps) => {
   const host = React.useRef<HTMLDivElement | null>(null);
   const view = React.useRef<EditorView | null>(null);
   const preview = React.useRef(new Compartment());
@@ -88,7 +87,7 @@ const NoteTile = ({ tile, tab, wsId, active, onChange, onActivate, onEditor }: N
           const full = withBody(raw, withTabText(stripFrontmatter(raw), at, body));
           if (at === tabRef.current) lastEmit.current = body;
           rawRef.current = full;
-          if (wsId) void writeNote(wsId, tile.id, full).catch(() => {});
+          void writeNote(tile.id, full).catch(() => {});
           emit.current(tile.id, full);
         };
         save.current = setTimeout(() => flush.current?.(), 300);
@@ -102,8 +101,7 @@ const NoteTile = ({ tile, tab, wsId, active, onChange, onActivate, onEditor }: N
 
     let alive = true;
     const load = async () => {
-      if (!wsId) return;
-      const fromFile = await readNote(wsId, tile.id).catch(() => null);
+      const fromFile = await readNote(tile.id).catch(() => null);
       if (!alive) return;
       let full = fromFile && fromFile.length ? fromFile : seed.current;
       if (!parseFrontTitle(full) && userTitle.current.trim()) full = applyFrontTitle(full, userTitle.current.trim());
@@ -111,7 +109,7 @@ const NoteTile = ({ tile, tab, wsId, active, onChange, onActivate, onEditor }: N
       lastEmit.current = body;
       if (body) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: body } });
       emit.current(tile.id, full);
-      if (full !== fromFile) void writeNote(wsId, tile.id, full).catch(() => {});
+      if (full !== fromFile) void writeNote(tile.id, full).catch(() => {});
     };
     void load();
 
@@ -122,7 +120,7 @@ const NoteTile = ({ tile, tab, wsId, active, onChange, onActivate, onEditor }: N
       editor.destroy();
       view.current = null;
     };
-  }, [tile.id, wsId, onEditor]);
+  }, [tile.id, onEditor]);
 
   React.useEffect(() => {
     view.current?.dispatch({ effects: preview.current.reconfigure(livePreview(tile.renderOnly ? 'render' : 'edit')) });

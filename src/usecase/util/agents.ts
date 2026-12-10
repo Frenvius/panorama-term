@@ -1,4 +1,4 @@
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { AgentStatus, PersistentAgent } from '~/domain/interfaces/agents.interface';
 
 export type DotKind = 'idle' | 'busy' | 'alert' | 'detached';

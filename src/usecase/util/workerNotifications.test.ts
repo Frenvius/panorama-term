@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { muteWorkerNotifications } from '~/usecase/util/agentNotify';
 
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
 
 test('worker notifications are muted for every kind', () => {

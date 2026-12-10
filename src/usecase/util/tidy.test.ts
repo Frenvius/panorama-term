@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 
 import { pinPathlessNotes, settleTidyLayout, buildTidySnapshot, sanitizeTidyPlan, computeTidyLayout } from './tidy';
-import type { Tile, Frame } from '~/domain/interfaces/workspace.interface';
+import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 import type { TidyPlan } from '~/domain/interfaces/orch.interface';
 
 const makeTile = (id: string, overrides: Partial<Tile> = {}): Tile => ({

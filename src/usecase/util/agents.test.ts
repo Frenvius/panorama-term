@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 
 import { sortAgents, statusToDotKind, isValidAgentName, utf8ByteLength, isHeadlessTile, isNotResumable, needsForceStop } from '~/usecase/util/agents';

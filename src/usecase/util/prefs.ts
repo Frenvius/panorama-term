@@ -48,6 +48,8 @@ export const initPrefs = async (): Promise<void> => {
 
 export const getPref = (key: string): string | null => cache[key] ?? null;
 
+export const prefEntries = (): [string, string][] => Object.entries(cache);
+
 export const setPref = (key: string, value: string): void => {
   if (cache[key] === value) return;
   cache[key] = value;

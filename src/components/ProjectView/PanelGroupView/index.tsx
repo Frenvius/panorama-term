@@ -1,5 +1,5 @@
 import type { PanelToolbarHandlers } from './PanelToolbar';
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import type { TerminalRestart } from '~/domain/interfaces/pty.interface';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
@@ -89,7 +89,7 @@ const toFullPath = (root: string, filePath: string): string => {
 
 const PanelGroupView = (props: PanelGroupViewProps) => {
   const { state, handlers } = props;
-  const { group, tileMap, isFocused, isMaximized, canCloseGroup, alerts, agents, draggingTab, wsId } = state;
+  const { group, tileMap, isFocused, isMaximized, canCloseGroup, alerts, agents, draggingTab } = state;
   const cellW = useTermCellWidth();
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
@@ -501,7 +501,6 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
       {activeTile && activeTile.type !== 'orch' && (
         <PanelToolbar
           tile={activeTile}
-          wsId={wsId}
           noteTab={activeNoteTab}
           agentType={agentTypes[activeTile.id] ?? null}
           diff={diffs[activeTile.id] ?? null}
@@ -569,7 +568,6 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
               <NoteTile
                 tile={activeTile}
                 tab={activeNoteTab}
-                wsId={wsId}
                 active={isFocused}
                 onChange={onNoteChange}
                 onActivate={onNoteActivate}

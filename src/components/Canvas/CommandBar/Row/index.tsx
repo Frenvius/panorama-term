@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import type { TileType } from '~/domain/interfaces/workspace.interface';
+import type { TileType } from '~/domain/interfaces/canvas.interface';
 import type { CommandBarRow, CommandBarKind } from '~/domain/interfaces/commandBar.interface';
 
 import React from 'react';
@@ -12,7 +12,6 @@ import {
   PanelTop,
   FileCode,
   Settings,
-  LayoutGrid,
   StickyNote,
   SquareDashed,
   SquareKanban,
@@ -36,8 +35,7 @@ const KIND_ICON: Record<Exclude<CommandBarKind, 'tile'>, LucideIcon> = {
   tab: PanelTop,
   command: Zap,
   setting: Settings,
-  frame: SquareDashed,
-  workspace: LayoutGrid
+  frame: SquareDashed
 };
 
 const iconOf = (row: CommandBarRow): { Icon: LucideIcon; color?: string } => {

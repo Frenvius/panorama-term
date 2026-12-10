@@ -17,7 +17,7 @@ describe('transport', () => {
     for (const command of ['plugins_scan', 'log_ui_error', 'open_url', 'has_clipboard_image', 'updater']) await call(command);
     await call('store_read', { name: 'config.json' });
     await call('store_read', { name: 'ui-state.json' });
-    await call('store_read', { name: 'workspaces.json' });
+    await call('store_read', { name: 'tabs.json' });
     expect(calls[0]).toEqual(['git_status', { path: '/repo' }]);
     expect(calls[1]).toEqual(['remote_invoke', { command: 'git_status', args: { path: '/repo' } }]);
     expect(calls.slice(2, 9).map((c) => c[0])).toEqual([
@@ -29,7 +29,7 @@ describe('transport', () => {
       'store_read',
       'store_read'
     ]);
-    expect(calls[9]).toEqual(['remote_invoke', { command: 'store_read', args: { name: 'workspaces.json' } }]);
+    expect(calls[9]).toEqual(['remote_invoke', { command: 'store_read', args: { name: 'tabs.json' } }]);
   });
   test('returns raw remote bytes and splits mixed store writes', async () => {
     const calls: unknown[][] = [];
@@ -43,13 +43,13 @@ describe('transport', () => {
     await call('store_write_many', {
       entries: [
         { name: 'config.json', value: 1 },
-        { name: 'workspaces/a', value: 2 }
+        { name: 'tabs/a', value: 2 }
       ]
     });
     expect(calls[1]).toEqual(['store_write_many', { entries: [{ name: 'config.json', value: 1 }] }]);
     expect(calls[2]).toEqual([
       'remote_invoke',
-      { command: 'store_write_many', args: { entries: [{ name: 'workspaces/a', value: 2 }] } }
+      { command: 'store_write_many', args: { entries: [{ name: 'tabs/a', value: 2 }] } }
     ]);
   });
 });

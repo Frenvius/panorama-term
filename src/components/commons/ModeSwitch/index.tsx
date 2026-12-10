@@ -1,13 +1,13 @@
-import type { TabMode } from '~/domain/interfaces/projectView.interface';
+import type { TabMode } from '~/domain/interfaces/tab.interface';
 
 import { Columns3, LayoutGrid } from 'lucide-react';
 
 import styles from './styles.module.scss';
 import { formatCombo, getBinding } from '~/usecase/util/keybindings';
-import { useWorkspace } from '~/usecase/context/WorkspaceContext';
+import { useTabsContext } from '~/usecase/context/TabsContext';
 
 const ModeSwitch = () => {
-  const { activeTabId, activeTabMode, setTabMode } = useWorkspace();
+  const { activeTabId, activeTabMode, setTabMode } = useTabsContext();
 
   if (!activeTabId) return null;
 

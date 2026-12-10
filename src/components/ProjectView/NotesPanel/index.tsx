@@ -1,4 +1,4 @@
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 import React from 'react';
 import { X, Plus } from 'lucide-react';

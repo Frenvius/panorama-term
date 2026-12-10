@@ -21,7 +21,6 @@ interface NotifyDetail {
 
 interface BridgeArgs {
   tiles: Tile[];
-  wsId: string | null;
   tabId: string | null;
   activeTile: string | null;
   onOpen: (target: NotifyTarget) => void;
@@ -53,12 +52,12 @@ const tileTitle = (tile: Tile | undefined): string => {
   return 'Terminal';
 };
 
-export const useNotifyBridge = ({ tiles, wsId, tabId, activeTile, onOpen, onAlert, onClear }: BridgeArgs): void => {
+export const useNotifyBridge = ({ tiles, tabId, activeTile, onOpen, onAlert, onClear }: BridgeArgs): void => {
   const tilesRef = React.useRef(tiles);
   tilesRef.current = tiles;
 
-  const scopeRef = React.useRef({ wsId, tabId });
-  scopeRef.current = { wsId, tabId };
+  const scopeRef = React.useRef({ tabId });
+  scopeRef.current = { tabId };
 
   const onOpenRef = React.useRef(onOpen);
   onOpenRef.current = onOpen;
@@ -78,7 +77,6 @@ export const useNotifyBridge = ({ tiles, wsId, tabId, activeTile, onOpen, onAler
       const payload: NotifyPayload = {
         id: ++seq,
         tileId: detail.tileId,
-        wsId: target.wsId,
         tabId: target.tabId,
         runId: target.runId,
         kind: detail.kind,

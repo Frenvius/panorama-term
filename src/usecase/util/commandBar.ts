@@ -9,15 +9,14 @@ export const COMMAND_PREFIX = '>';
 
 const SECTION_CAP = 12;
 
-const SECTION_ORDER: CommandBarKind[] = ['tile', 'frame', 'tab', 'workspace', 'command', 'setting'];
+const SECTION_ORDER: CommandBarKind[] = ['tile', 'frame', 'tab', 'command', 'setting'];
 
 const SECTION_TITLES: Record<CommandBarKind, string> = {
   tab: 'Tabs',
   tile: 'Tiles',
   frame: 'Frames',
   setting: 'Settings',
-  command: 'Commands',
-  workspace: 'Workspaces'
+  command: 'Commands'
 };
 
 const ACTION_KINDS = new Set<CommandBarKind>(['command', 'setting']);

@@ -1,7 +1,8 @@
 import type { EditorView } from '@codemirror/view';
 
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
-import type { Tile, TabMeta } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
+import type { TabMeta } from '~/domain/interfaces/tab.interface';
 import type {
   DropZone,
   PanelGroup,
@@ -62,7 +63,6 @@ export interface InspectorSidebarHandlers {
 }
 
 export interface PanelGroupViewState {
-  wsId: string | null;
   group: PanelGroup;
   isFocused: boolean;
   isMaximized: boolean;

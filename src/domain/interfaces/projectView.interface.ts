@@ -1,5 +1,3 @@
-export type TabMode = 'canvas' | 'project';
-
 export type SplitDirection = 'horizontal' | 'vertical';
 
 export type InspectorTab = 'files' | 'git' | 'docker' | 'notes';

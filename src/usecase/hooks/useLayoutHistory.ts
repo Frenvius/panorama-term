@@ -1,5 +1,5 @@
 import type { Layout, LayoutSnapshot } from '~/usecase/util/layoutHistory';
-import type { Tile, Frame } from '~/domain/interfaces/workspace.interface';
+import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import React from 'react';
 

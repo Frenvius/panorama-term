@@ -74,7 +74,7 @@ const commitCount = (n: number): string => (n > 99 ? '99+' : String(n));
 const tileCrash = (retry: () => void) => <CrashNotice title="This tile hit an error" action="Reload tile" onAction={retry} />;
 
 const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
-  const { actions, wsId, tabs, activeTabId, fsBox, exiting, boards } = useTileHost();
+  const { actions, tabs, activeTabId, fsBox, exiting, boards } = useTileHost();
   const { live, active, hidden, visible, selected, fullscreen, alert } = status;
   const { active: linkActive, target: linkTarget, linkedTerms } = link;
   const unlink = tile.type === 'term' ? actions.unlinkTerm : actions.unlinkNote;
@@ -405,7 +405,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     const current = named.length > 1 ? named[active].name : '';
     const full = setFrontField(withBody(tile.content || '', joinTabs(named)), 'tab', current);
     onNoteChange(tile.id, full);
-    if (wsId) void writeNote(wsId, tile.id, full).catch(() => {});
+    void writeNote(tile.id, full).catch(() => {});
   };
 
   const tabActions: NoteTabActions = {
@@ -958,7 +958,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
         <div className={styles.body} onContextMenu={note ? (e) => openMenu(e, true) : undefined}>
           <ErrorBoundary fallback={tileCrash}>
             {note && (
-              <NoteTile tile={tile} tab={tab} wsId={wsId} active={active} onChange={onNoteChange} onActivate={onActivate} onEditor={onNoteEditor} />
+              <NoteTile tile={tile} tab={tab} active={active} onChange={onNoteChange} onActivate={onActivate} onEditor={onNoteEditor} />
             )}
             {code && tile.cwd && tile.filePath && <DiffViewer root={tile.cwd} file={tile.filePath} mode={EMBED} />}
             {editor && tile.filePath && <EditorTile tile={tile} active={active} onActivate={onActivate} />}

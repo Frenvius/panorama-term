@@ -1,4 +1,4 @@
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type {
   DropZone,
   PanelGroup,
@@ -34,7 +34,7 @@ export const projectRootPath = (raw: string): string => {
 
 export const projectName = (projectPath: string): string => {
   const norm = normalizeProjectPath(projectPath);
-  if (norm === DEFAULT_PROJECT) return 'Workspace';
+  if (norm === DEFAULT_PROJECT) return 'Tab';
   if (!norm || norm === '/') return norm;
   const parts = norm.split('/');
   return parts[parts.length - 1] || norm;

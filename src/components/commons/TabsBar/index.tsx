@@ -1,4 +1,4 @@
-import type { TabMeta } from '~/domain/interfaces/workspace.interface';
+import type { TabMeta } from '~/domain/interfaces/tab.interface';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
 import React from 'react';
@@ -6,7 +6,7 @@ import { X, Plus, Columns3, LayoutGrid } from 'lucide-react';
 
 import styles from './styles.module.scss';
 import ContextMenu from '~/components/commons/ContextMenu';
-import { useWorkspace } from '~/usecase/context/WorkspaceContext';
+import { useTabsContext } from '~/usecase/context/TabsContext';
 import { getAlerts, subscribeAlerts } from '~/usecase/util/alerts';
 
 interface TabContextState {
@@ -16,7 +16,7 @@ interface TabContextState {
 }
 
 const TabsBar = () => {
-  const { tabs, activeTabId, switchTab, createTab, deleteTab, renameTab, setTabMode } = useWorkspace();
+  const { tabs, activeTabId, switchTab, createTab, deleteTab, renameTab, setTabMode } = useTabsContext();
   const alerts = React.useSyncExternalStore(subscribeAlerts, getAlerts);
   const [addMenuOpen, setAddMenuOpen] = React.useState(false);
   const [ctxMenu, setCtxMenu] = React.useState<TabContextState | null>(null);

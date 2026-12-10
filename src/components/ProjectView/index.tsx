@@ -3,7 +3,7 @@ import type { EditorView } from '@codemirror/view';
 import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 import type { PanelId } from '~/domain/interfaces/dock.interface';
 import type { CommandId } from '~/usecase/util/keybindings';
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { DropZone } from '~/domain/interfaces/projectView.interface';
 import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
@@ -36,9 +36,8 @@ import { useProjectView } from '~/usecase/hooks/useProjectView';
 import { useRemoteTiles } from '~/usecase/hooks/useRemoteTiles';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { visiblePanels } from '~/usecase/util/dockLayout';
-import { useWorkspace } from '~/usecase/context/WorkspaceContext';
+import { useTabsContext } from '~/usecase/context/TabsContext';
 import { dockerAvailable } from '~/adapter/docker/docker.client';
-import { workspaceService } from '~/usecase/service/workspace.service';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
 import { setAlert, getAlerts, clearAlert, subscribeAlerts } from '~/usecase/util/alerts';
@@ -63,14 +62,8 @@ import NewBoardDialog from '~/components/commons/NewBoardDialog';
 
 let pendingFocusTileId: string | null = null;
 
-const jumpToWorkspaceTab = async (wsId: string, tabId: string, switchWorkspace: (id: string) => Promise<void>): Promise<void> => {
-  await workspaceService.setActiveTab(wsId, tabId);
-  await switchWorkspace(wsId);
-};
-
 const ProjectView = () => {
-  const { tabs, activeId, switchTab, setTabMode, workspaces, activeState, activeTabId, switchWorkspace, saveActiveState } =
-    useWorkspace();
+  const { tabs, switchTab, setTabMode, activeState, activeTabId, saveActiveState } = useTabsContext();
 
   const {
     tiles,
@@ -121,7 +114,7 @@ const ProjectView = () => {
     toggleLeftSidebar,
     toggleRightSidebar,
     addOrchBoard
-  } = useProjectView({ seed: activeState, wsId: activeId, onPersist: saveActiveState });
+  } = useProjectView({ seed: activeState, onPersist: saveActiveState });
 
   const { layout, reset } = useDockLayout('project');
 
@@ -348,12 +341,12 @@ const ProjectView = () => {
       if (tile.type === 'note') {
         const nextContent = applyFrontTitle(tile.content || '', title);
         patchTile(tileId, { content: nextContent, userTitle: title || undefined });
-        if (activeId) void writeNote(activeId, tileId, nextContent).catch(() => {});
+        void writeNote(tileId, nextContent).catch(() => {});
         return;
       }
       patchTile(tileId, { userTitle: title || undefined });
     },
-    [tileMap, patchTile, activeId]
+    [tileMap, patchTile]
   );
 
   const handleDuplicateTile = React.useCallback(
@@ -393,7 +386,7 @@ const ProjectView = () => {
   }, []);
 
   const openNotified = React.useCallback(
-    ({ tileId, wsId, tabId, runId }: NotifyTarget) => {
+    ({ tileId, tabId, runId }: NotifyTarget) => {
       if (runId && tileId === `orch:${runId}`) {
         clearAlert(tileId);
         addOrchBoard(runId);
@@ -404,22 +397,15 @@ const ProjectView = () => {
         activateTile(tileId);
         return;
       }
-      if (!tabId) return;
-      if (wsId && wsId !== activeId) {
-        pendingFocusTileId = tileId;
-        void jumpToWorkspaceTab(wsId, tabId, switchWorkspace);
-        return;
-      }
-      if (!tabs.some((t) => t.id === tabId)) return;
+      if (!tabId || !tabs.some((t) => t.id === tabId)) return;
       pendingFocusTileId = tileId;
       void switchTab(tabId);
     },
-    [tiles, tabs, activeId, activateTile, switchTab, switchWorkspace, addOrchBoard]
+    [tiles, tabs, activateTile, switchTab, addOrchBoard]
   );
 
   useNotifyBridge({
     tiles,
-    wsId: activeId,
     tabId: activeTabId,
     activeTile: activeTileId,
     onOpen: openNotified,
@@ -428,7 +414,7 @@ const ProjectView = () => {
   });
 
   useOrchNotifications({
-    tiles, workspaces, wsId: activeId, tabId: activeTabId,
+    tiles, tabId: activeTabId,
     suppressed: (tile) => !!panelState && document.hasFocus() && tile.id === activeTileId &&
       (!panelState.maximizedGroupId || panelState.maximizedGroupId === panelState.activeGroupId)
   });
@@ -567,28 +553,20 @@ const ProjectView = () => {
     };
   }, []);
 
-  const commandBarTab = (wsId: string, tabId: string) => {
-    if (wsId === activeId) void switchTab(tabId);
-    else void jumpToWorkspaceTab(wsId, tabId, switchWorkspace);
-  };
-
   const commandBarSources: CommandBarSources = {
     tiles,
     frames,
-    activeId,
-    workspaces,
     activeTabId,
     alerts: alertKinds,
     actions: {
-      openTab: commandBarTab,
+      openTab: (tabId) => void switchTab(tabId),
       openTile: openNotified,
       focusFrame: () => {},
       focusTile: (id) => {
         clearAlert(id);
         activateTile(id);
       },
-      runCommand: (id) => void runCommandRef.current(id),
-      openWorkspace: (wsId) => void switchWorkspace(wsId)
+      runCommand: (id) => void runCommandRef.current(id)
     }
   };
 
@@ -651,10 +629,9 @@ const ProjectView = () => {
     onGridSlack: setGridSlack
   };
 
-  const workspaceStyle = { '--dock-slack': `${gridSlack}px` } as React.CSSProperties;
+  const bodyStyle = { '--dock-slack': `${gridSlack}px` } as React.CSSProperties;
 
   const sharedGroupState: PanelSplitTreeProps['sharedState'] = {
-    wsId: activeId,
     tabs,
     activeTabId,
     tileMap,
@@ -864,7 +841,7 @@ const ProjectView = () => {
   return (
     <div className={styles.root}>
       <div className={styles.bg}>
-        <div className={styles.workspace} style={workspaceStyle}>
+        <div className={styles.body} style={bodyStyle}>
           {leftHasVisible && leftOpen && (
             <DockSidebar
               side="left"

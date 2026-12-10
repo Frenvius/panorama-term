@@ -1,4 +1,4 @@
-import type { ProjectViewState } from '~/domain/interfaces/workspace.interface';
+import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
 
 import { describe, expect, test } from 'bun:test';
 

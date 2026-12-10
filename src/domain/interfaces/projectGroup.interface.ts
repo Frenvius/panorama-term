@@ -1,4 +1,4 @@
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 export type ProjectGroupKind = 'frame' | 'path' | 'loose';
 

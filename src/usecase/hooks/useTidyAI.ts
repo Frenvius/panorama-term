@@ -1,4 +1,4 @@
-import type { Tile, Frame } from '~/domain/interfaces/workspace.interface';
+import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 import type { TidyPlan } from '~/domain/interfaces/orch.interface';
 import type { ClusterPlanner } from '~/usecase/util/tidy';
 

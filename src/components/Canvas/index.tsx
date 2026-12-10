@@ -29,9 +29,8 @@ import { writeNote } from '~/adapter/notes/notes.client';
 import { fileKey, splitKey } from '~/usecase/util/fileTree';
 import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import { adjacentTerm, termName, flowPath } from '~/usecase/util/noteLink';
-import { useWorkspace } from '~/usecase/context/WorkspaceContext';
+import { useTabsContext } from '~/usecase/context/TabsContext';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
-import { workspaceService } from '~/usecase/service/workspace.service';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
 import { TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, TOOLBAR_HEIGHT } from '~/usecase/util/constants';
@@ -87,11 +86,6 @@ const DBLCLICK_MS = 400;
 
 let pendingFocusTileId: string | null = null;
 
-const jumpToWorkspaceTab = async (wsId: string, tabId: string, switchWorkspace: (id: string) => Promise<void>): Promise<void> => {
-  await workspaceService.setActiveTab(wsId, tabId);
-  await switchWorkspace(wsId);
-};
-
 interface Menu {
   sx: number;
   sy: number;
@@ -100,18 +94,7 @@ interface Menu {
 }
 
 const Canvas = () => {
-  const {
-    tabs,
-    activeId,
-    switchTab,
-    setTabMode,
-    workspaces,
-    activeState,
-    activeTabId,
-    moveTileToTab,
-    switchWorkspace,
-    saveActiveState
-  } = useWorkspace();
+  const { tabs, switchTab, setTabMode, activeState, activeTabId, moveTileToTab, saveActiveState } = useTabsContext();
   const {
     view,
     tiles,
@@ -182,7 +165,7 @@ const Canvas = () => {
     onBgPointerMove,
     onBgPointerDown,
     addOrchBoard
-  } = useCanvas({ seed: activeState, wsId: activeId, tabId: activeTabId, onPersist: saveActiveState });
+  } = useCanvas({ seed: activeState, tabId: activeTabId, onPersist: saveActiveState });
 
   const handleShowWorkerRef = React.useRef<(req: ShowWorkerRequest) => void>(() => {});
   const handleShowAgentRef = React.useRef<(req: ShowAgentRequest) => void>(() => {});
@@ -661,7 +644,7 @@ const Canvas = () => {
     if (!t) return;
     const next = applyFrontTitle(t.content || '', title);
     patchTile(id, { content: next });
-    if (activeId) void writeNote(activeId, id, next).catch(() => {});
+    void writeNote(id, next).catch(() => {});
   };
   const setTileTitle = (id: string, title: string) => patchTile(id, { userTitle: title || undefined });
   useRemoteTileChanges(
@@ -755,7 +738,7 @@ const Canvas = () => {
   );
 
   const openNotified = React.useCallback(
-    ({ tileId, wsId, tabId, runId }: NotifyTarget) => {
+    ({ tileId, tabId, runId }: NotifyTarget) => {
       if (runId && tileId === `orch:${runId}`) {
         const id = addOrchBoard(runId);
         clearAlert(tileId);
@@ -767,17 +750,11 @@ const Canvas = () => {
         focusTile(tileId, true);
         return;
       }
-      if (!tabId) return;
-      if (wsId && wsId !== activeId) {
-        pendingFocusTileId = tileId;
-        void jumpToWorkspaceTab(wsId, tabId, switchWorkspace);
-        return;
-      }
-      if (!tabs.some((t) => t.id === tabId)) return;
+      if (!tabId || !tabs.some((t) => t.id === tabId)) return;
       pendingFocusTileId = tileId;
       void switchTab(tabId);
     },
-    [tiles, tabs, activeId, activateAndClear, focusTile, switchTab, switchWorkspace, addOrchBoard]
+    [tiles, tabs, activateAndClear, focusTile, switchTab, addOrchBoard]
   );
 
   const navFocus = React.useCallback(
@@ -808,25 +785,17 @@ const Canvas = () => {
     focusFrame(id);
   };
 
-  const commandBarTab = (wsId: string, tabId: string) => {
-    if (wsId === activeId) void switchTab(tabId);
-    else void jumpToWorkspaceTab(wsId, tabId, switchWorkspace);
-  };
-
   const commandBarSources: CommandBarSources = {
     tiles,
     frames,
-    activeId,
-    workspaces,
     activeTabId,
     alerts: alertKinds,
     actions: {
-      openTab: commandBarTab,
+      openTab: (tabId) => void switchTab(tabId),
       openTile: openNotified,
       focusFrame: commandBarFrame,
       focusTile: (id) => focusLeavingFs(id, true),
-      runCommand: (id) => void runCommandRef.current(id),
-      openWorkspace: (wsId) => void switchWorkspace(wsId)
+      runCommand: (id) => void runCommandRef.current(id)
     }
   };
 
@@ -1218,7 +1187,6 @@ const Canvas = () => {
 
   useNotifyBridge({
     tiles,
-    wsId: activeId,
     tabId: activeTabId,
     activeTile,
     onOpen: openNotified,
@@ -1227,7 +1195,7 @@ const Canvas = () => {
   });
 
   useOrchNotifications({
-    tiles, workspaces, wsId: activeId, tabId: activeTabId,
+    tiles, tabId: activeTabId,
     suppressed: (tile) => document.hasFocus() && tile.id === activeTile &&
       (fsId === tile.id || (!fsId && (tile.x + inset) * view.k + view.x < size.w &&
         (tile.x + tile.width - inset) * view.k + view.x > 0 &&
@@ -1280,8 +1248,8 @@ const Canvas = () => {
   );
 
   const tileHostValue = React.useMemo(
-    () => ({ fsBox, tabs, exiting: fsExit, wsId: activeId, actions, activeTabId, boards }),
-    [fsBox, tabs, fsExit, activeId, actions, activeTabId, boards]
+    () => ({ fsBox, tabs, exiting: fsExit, actions, activeTabId, boards }),
+    [fsBox, tabs, fsExit, actions, activeTabId, boards]
   );
 
   return (

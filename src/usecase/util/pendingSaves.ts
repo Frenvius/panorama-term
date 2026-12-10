@@ -1,4 +1,4 @@
-import { workspaceService } from '~/usecase/service/workspace.service';
+import { tabsService } from '~/usecase/service/tabs.service';
 
 const flushes = new Set<() => void>();
 
@@ -9,5 +9,5 @@ export const registerPendingSave = (flush: () => void): (() => void) => {
 
 export const flushPendingSaves = async (): Promise<void> => {
   for (const flush of flushes) flush();
-  await workspaceService.idle();
+  await tabsService.idle();
 };

@@ -1,4 +1,4 @@
-import type { Frame } from '~/domain/interfaces/workspace.interface';
+import type { Frame } from '~/domain/interfaces/canvas.interface';
 
 export type DropPlace = 'before' | 'after';
 

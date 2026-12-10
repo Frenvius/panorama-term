@@ -1,5 +1,5 @@
 import { isRemote } from '~/adapter/transport';
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';

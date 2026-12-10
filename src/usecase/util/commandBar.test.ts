@@ -13,8 +13,7 @@ const ITEMS: CommandBarItem[] = [
   item({ id: 't1', kind: 'tile', label: 'api server' }),
   item({ id: 't2', kind: 'tile', label: 'web', scope: 'Tab 2' }),
   item({ id: 'c1', kind: 'command', label: 'New terminal' }),
-  item({ id: 's1', kind: 'setting', label: 'Terminal' }),
-  item({ id: 'w1', kind: 'workspace', label: 'Personal' })
+  item({ id: 's1', kind: 'setting', label: 'Terminal' })
 ];
 
 const ids = (query: string): string[][] => buildSections(ITEMS, query).map((s) => s.rows.map((r) => r.item.id));

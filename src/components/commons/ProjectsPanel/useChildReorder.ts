@@ -1,5 +1,5 @@
 import type { ListReorder } from './useListReorder';
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 import React from 'react';
 

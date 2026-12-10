@@ -72,7 +72,13 @@ export const hostCommands = new Set([
 ]);
 const hostStore = (name: unknown): boolean =>
   typeof name === 'string' &&
-  (name === 'workspaces.json' || name === 'workspaces' || name.startsWith('workspaces/') || name === 'run-defaults');
+  (name === 'tabs.json' ||
+    name === 'tabs' ||
+    name.startsWith('tabs/') ||
+    name === 'workspaces.json' ||
+    name === 'workspaces' ||
+    name.startsWith('workspaces/') ||
+    name === 'run-defaults');
 const bytesCommands = new Set(['read_file_bytes', 'git_blob', 'read_temp_image']);
 
 type Invoke = typeof tauriInvoke;

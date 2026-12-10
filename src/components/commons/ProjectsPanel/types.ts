@@ -1,4 +1,4 @@
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';

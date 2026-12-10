@@ -2,8 +2,7 @@ import { isRemote } from '~/adapter/transport';
 import React from 'react';
 import { listen } from '@tauri-apps/api/event';
 
-import type { Tile, View, Frame, FrameMember } from '~/domain/interfaces/canvas.interface';
-import type { CanvasState } from '~/domain/interfaces/workspace.interface';
+import type { Tile, View, Frame, FrameMember, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import type { ReorderPlan, FrameArrangement } from '~/usecase/util/reorderLayout';
 import type { Layout } from '~/usecase/util/layoutHistory';
@@ -28,7 +27,7 @@ import { linkNote, unlinkNote, deleteNote, linkTerm, unlinkTerm } from '~/adapte
 import { settleRect, settleOffset, computeDragSnap, computeResizeSnap } from '~/usecase/util/magneticSnap';
 import { termName, noteLinkTitle } from '~/usecase/util/noteLink';
 import { NOTE_DEFAULT_COLOR } from '~/usecase/util/note';
-import { toStored, toRuntime, type RuntimeCanvas } from '~/usecase/util/workspaceCanvas';
+import { toStored, toRuntime, type RuntimeCanvas } from '~/usecase/util/tabCanvas';
 import { shouldPersist, listenPointerInteraction } from '~/usecase/util/storeSync';
 import { planFrameReorder, planCanvasCluster, planCanvasReorder } from '~/usecase/util/reorderLayout';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
@@ -69,19 +68,17 @@ const createId = (): string => Math.random().toString(36).slice(2, 10);
 const CLOSED_KEY = 'panorama:closedTiles';
 const CLOSED_MAX = 20;
 
-const loadClosed = (ws: string | null): Tile[] => {
-  if (!ws) return [];
+const loadClosed = (): Tile[] => {
   try {
-    return JSON.parse(getPref(`${CLOSED_KEY}:${ws}`) || '[]');
+    return JSON.parse(getPref(CLOSED_KEY) || '[]');
   } catch {
     return [];
   }
 };
 
-const saveClosed = (ws: string | null, stack: Tile[]): void => {
-  if (!ws) return;
+const saveClosed = (stack: Tile[]): void => {
   try {
-    setPref(`${CLOSED_KEY}:${ws}`, JSON.stringify(stack.slice(-CLOSED_MAX)));
+    setPref(CLOSED_KEY, JSON.stringify(stack.slice(-CLOSED_MAX)));
   } catch {}
 };
 
@@ -113,15 +110,12 @@ const EMPTY: RuntimeCanvas = { tiles: [], frames: [], view: { x: 0, y: 0, k: 1 }
 
 interface UseCanvasArgs {
   seed: CanvasState | null;
-  wsId: string | null;
   tabId: string | null;
   onPersist: (state: CanvasState) => void;
 }
 
-export const useCanvas = ({ seed, wsId, tabId, onPersist }: UseCanvasArgs) => {
-  const wsIdRef = React.useRef(wsId);
-  wsIdRef.current = wsId;
-  const viewKey = `panorama:view:${wsId}/${tabId}`;
+export const useCanvas = ({ seed, tabId, onPersist }: UseCanvasArgs) => {
+  const viewKey = `panorama:view:${tabId}`;
   const initial = React.useRef(seed ? toRuntime(seed) : EMPTY);
   const savedView = React.useRef(false);
   if (isRemote() && !savedView.current) {
@@ -191,9 +185,9 @@ export const useCanvas = ({ seed, wsId, tabId, onPersist }: UseCanvasArgs) => {
     [animateLayout]
   );
 
-  const history = useLayoutHistory({ tiles, frames, interacting, scope: `${wsId}/${tabId}`, apply: restoreLayout });
+  const history = useLayoutHistory({ tiles, frames, interacting, scope: tabId ?? '', apply: restoreLayout });
 
-  useFrameLinks({ scope: `${wsId}/${tabId}`, wsId, tiles, frames, paused: interacting });
+  useFrameLinks({ scope: tabId ?? '', tiles, frames, paused: interacting });
 
   const applied = React.useRef({ tiles, frames });
   React.useEffect(() => {
@@ -601,11 +595,11 @@ export const useCanvas = ({ seed, wsId, tabId, onPersist }: UseCanvasArgs) => {
 
   const linkNoteTo = React.useCallback((noteId: string, termId: string) => {
     const note = tilesRef.current.find((t) => t.id === noteId);
-    if (!note || !wsIdRef.current) return;
+    if (!note) return;
     setTiles((prev) =>
       prev.map((t) => (t.id === noteId ? { ...t, linkedTo: [...new Set([...(t.linkedTo ?? []), termId])] } : t))
     );
-    void linkNote(wsIdRef.current, noteId, bindKey(termId), noteLinkTitle(note)).catch(() => {});
+    void linkNote(noteId, bindKey(termId), noteLinkTitle(note)).catch(() => {});
   }, [bindKey]);
 
   const unlinkNoteFrom = React.useCallback((noteId: string, termId: string) => {
@@ -645,12 +639,11 @@ export const useCanvas = ({ seed, wsId, tabId, onPersist }: UseCanvasArgs) => {
     const closing = tilesRef.current.find((t) => t.id === id);
     const isWorker = closing?.type === 'term' && (isHeadlessTile(closing) || Boolean(closing.runId));
     if (closing && !closing.runCwd && !isWorker) {
-      const ws = wsIdRef.current;
-      saveClosed(ws, [...loadClosed(ws), closing]);
+      saveClosed([...loadClosed(), closing]);
     }
     if (closing?.type === 'note') {
       for (const termId of closing.linkedTo ?? []) void unlinkNote(id, bindKey(termId)).catch(() => {});
-      if (wsIdRef.current) void deleteNote(wsIdRef.current, id).catch(() => {});
+      void deleteNote(id).catch(() => {});
     }
     if (closing?.type === 'term') {
       for (const peerId of closing.linkedTo ?? []) void unlinkTerm(bindKey(id), bindKey(peerId)).catch(() => {});
@@ -679,10 +672,9 @@ export const useCanvas = ({ seed, wsId, tabId, onPersist }: UseCanvasArgs) => {
   }, []);
 
   const reopenTile = React.useCallback(() => {
-    const ws = wsIdRef.current;
-    const stack = loadClosed(ws);
+    const stack = loadClosed();
     const tile = stack.pop();
-    saveClosed(ws, stack);
+    saveClosed(stack);
     if (!tile) return;
     setTiles((prev) => {
       if (prev.some((t) => t.id === tile.id)) return prev;

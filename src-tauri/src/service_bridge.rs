@@ -197,21 +197,13 @@ pub async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             )
             .await?,
         ),
-        "read_note" => value(crate::notes::read_note(
-            arg(args, "wsId")?,
-            arg(args, "noteId")?,
-        )),
+        "read_note" => value(crate::notes::read_note(arg(args, "noteId")?)),
         "write_note" => value(crate::notes::write_note(
-            arg(args, "wsId")?,
             arg(args, "noteId")?,
             arg(args, "content")?,
         )?),
-        "delete_note" => value(crate::notes::delete_note(
-            arg(args, "wsId")?,
-            arg(args, "noteId")?,
-        )?),
+        "delete_note" => value(crate::notes::delete_note(arg(args, "noteId")?)?),
         "link_note" => value(crate::notes::link_note(
-            arg(args, "wsId")?,
             arg(args, "noteId")?,
             arg(args, "termTileId")?,
             arg(args, "title")?,

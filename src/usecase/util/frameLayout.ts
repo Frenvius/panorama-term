@@ -1,5 +1,5 @@
 import type { Spacing } from '~/usecase/util/reorderLayout';
-import type { Tile, Frame } from '~/domain/interfaces/workspace.interface';
+import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import { frameOf } from '~/usecase/util/frame';
 

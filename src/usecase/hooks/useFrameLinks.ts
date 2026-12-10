@@ -17,13 +17,12 @@ const entryKey = (entry: SyncedEntry): string => `${linkKey(entry.link)}:${entry
 
 interface UseFrameLinksArgs {
   scope: string;
-  wsId: string | null;
   tiles: Tile[];
   frames: Frame[];
   paused: boolean;
 }
 
-export const useFrameLinks = ({ scope, wsId, tiles, frames, paused }: UseFrameLinksArgs): void => {
+export const useFrameLinks = ({ scope, tiles, frames, paused }: UseFrameLinksArgs): void => {
   const syncedRef = React.useRef<Map<string, SyncedEntry>>(new Map());
   const prevScopeRef = React.useRef<string>(scope);
 
@@ -35,7 +34,7 @@ export const useFrameLinks = ({ scope, wsId, tiles, frames, paused }: UseFrameLi
   }, [scope]);
 
   React.useEffect(() => {
-    if (paused || !wsId) return;
+    if (paused) return;
     const id = setTimeout(() => {
       const desired = frameLinks(tiles, frames);
       const desiredEntries: SyncedEntry[] = [];
@@ -65,7 +64,7 @@ export const useFrameLinks = ({ scope, wsId, tiles, frames, paused }: UseFrameLi
           next.set(key, entry);
           if (entry.link.kind === 'note') {
             const note = tiles.find((t) => t.id === entry.link.a)!;
-            void linkNote(wsId, entry.link.a, entry.bKey, noteLinkTitle(note)).catch(() => {});
+            void linkNote(entry.link.a, entry.bKey, noteLinkTitle(note)).catch(() => {});
           } else {
             const ta = tiles.find((t) => t.id === entry.link.a)!;
             const tb = tiles.find((t) => t.id === entry.link.b)!;
@@ -88,5 +87,5 @@ export const useFrameLinks = ({ scope, wsId, tiles, frames, paused }: UseFrameLi
     }, 400);
 
     return () => clearTimeout(id);
-  }, [scope, wsId, tiles, frames, paused]);
+  }, [scope, tiles, frames, paused]);
 };

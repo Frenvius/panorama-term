@@ -1,8 +1,7 @@
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import type { MoveTileOpts } from '~/usecase/util/projectLayout';
-import type { RuntimeCanvas } from '~/usecase/util/workspaceCanvas';
-import type { CanvasState } from '~/domain/interfaces/workspace.interface';
-import type { Tile, View, Frame } from '~/domain/interfaces/canvas.interface';
+import type { RuntimeCanvas } from '~/usecase/util/tabCanvas';
+import type { Tile, View, Frame, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { SplitDirection, ProjectViewState, ProjectPanelState } from '~/domain/interfaces/projectView.interface';
 
 import React from 'react';
@@ -20,9 +19,9 @@ import { moveProject, moveFrameOrder } from '~/usecase/util/projectOrder';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { isHeadlessTile } from '~/usecase/util/agents';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
-import { toStored, toRuntime } from '~/usecase/util/workspaceCanvas';
+import { toStored, toRuntime } from '~/usecase/util/tabCanvas';
 import { keepLocalSelection } from '~/usecase/util/projectSelection';
-import { workspaceService } from '~/usecase/service/workspace.service';
+import { tabsService } from '~/usecase/service/tabs.service';
 import { registerPendingSave } from '~/usecase/util/pendingSaves';
 import { unlinkNote, deleteNote, unlinkTerm } from '~/adapter/notes/notes.client';
 import { withFrameCreated, withFramePatched } from '~/usecase/util/frame';
@@ -72,19 +71,17 @@ const MAX_RIGHT_WIDTH = 560;
 
 const EMPTY: RuntimeCanvas = { tiles: [], frames: [], view: { x: 0, y: 0, k: 1 } };
 
-const loadClosed = (ws: string | null): Tile[] => {
-  if (!ws) return [];
+const loadClosed = (): Tile[] => {
   try {
-    return JSON.parse(getPref(`${CLOSED_KEY}:${ws}`) || '[]');
+    return JSON.parse(getPref(CLOSED_KEY) || '[]');
   } catch {
     return [];
   }
 };
 
-const saveClosed = (ws: string | null, stack: Tile[]): void => {
-  if (!ws) return;
+const saveClosed = (stack: Tile[]): void => {
   try {
-    setPref(`${CLOSED_KEY}:${ws}`, JSON.stringify(stack.slice(-CLOSED_MAX)));
+    setPref(CLOSED_KEY, JSON.stringify(stack.slice(-CLOSED_MAX)));
   } catch {}
 };
 
@@ -139,14 +136,10 @@ const nextTileSlot = (existing: Tile[], width: number, height: number): { x: num
 
 export interface UseProjectViewArgs {
   seed: CanvasState | null;
-  wsId: string | null;
   onPersist: (state: CanvasState) => void;
 }
 
-export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) => {
-  const wsIdRef = React.useRef(wsId);
-  wsIdRef.current = wsId;
-
+export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
   const initial = React.useRef(seed ? toRuntime(seed) : EMPTY);
   const [frames, setFrames] = React.useState<Frame[]>(initial.current.frames);
   const [view] = React.useState<View>(initial.current.view);
@@ -193,7 +186,7 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
     [projectFrameSlot]
   );
 
-  useFrameLinks({ scope: wsId ?? '', wsId, tiles, frames, paused: false });
+  useFrameLinks({ scope: '', tiles, frames, paused: false });
 
   const syncedFrames = React.useRef(frames);
   React.useEffect(() => {
@@ -225,16 +218,13 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
     let cancelled = false;
     const discover = async () => {
       try {
-        const res = await workspaceService.list();
+        const tabs = await tabsService.allTabs();
         const found: string[] = [];
-        for (const ws of res.workspaces) {
-          const tabs = await workspaceService.peekTabs(ws.id);
-          for (const tab of tabs) {
-            for (const p of tab.state.projectView?.projects ?? []) found.push(p);
-            for (const t of tab.state.tiles ?? []) {
-              const candidate = t.workspacePath ?? t.folderPath ?? t.cwd;
-              if (candidate) found.push(candidate);
-            }
+        for (const tab of tabs) {
+          for (const p of tab.state.projectView?.projects ?? []) found.push(p);
+          for (const t of tab.state.tiles ?? []) {
+            const candidate = t.workspacePath ?? t.folderPath ?? t.cwd;
+            if (candidate) found.push(candidate);
           }
         }
         if (cancelled || found.length === 0) return;
@@ -1138,12 +1128,11 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
       const closing = tilesRef.current.find((t) => t.id === id);
       const isWorker = closing?.type === 'term' && (isHeadlessTile(closing) || Boolean(closing.runId));
       if (closing && !closing.runCwd && !isWorker) {
-        const ws = wsIdRef.current;
-        saveClosed(ws, [...loadClosed(ws), closing]);
+        saveClosed([...loadClosed(), closing]);
       }
       if (closing?.type === 'note') {
         for (const termId of closing.linkedTo ?? []) void unlinkNote(id, bindKey(termId)).catch(() => {});
-        if (wsIdRef.current) void deleteNote(wsIdRef.current, id).catch(() => {});
+        void deleteNote(id).catch(() => {});
       }
       if (closing?.type === 'term') {
         for (const peerId of closing.linkedTo ?? []) void unlinkTerm(bindKey(id), bindKey(peerId)).catch(() => {});
@@ -1165,10 +1154,9 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
   );
 
   const reopenTile = React.useCallback(() => {
-    const ws = wsIdRef.current;
-    const stack = loadClosed(ws);
+    const stack = loadClosed();
     const tile = stack.pop();
-    saveClosed(ws, stack);
+    saveClosed(stack);
     if (!tile) return;
     if (tilesRef.current.some((t) => t.id === tile.id)) return;
     const zIndex = tilesRef.current.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;

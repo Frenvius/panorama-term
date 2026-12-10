@@ -18,12 +18,53 @@ fn sanitize(key: &str) -> String {
         .collect()
 }
 
-fn workspaces_root() -> Option<PathBuf> {
-    crate::store::base_dir().ok().map(|d| d.join("workspaces"))
+fn notes_root() -> Option<PathBuf> {
+    crate::store::base_dir().ok().map(|d| d.join("notes"))
 }
 
-fn note_path(ws_id: &str, note_id: &str) -> Option<PathBuf> {
-    let dir = workspaces_root()?.join(sanitize(ws_id)).join("notes");
+fn migrate_notes() -> Result<(), String> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let base = crate::store::base_dir().map_err(|e| e)?;
+    let root = base.join("notes");
+    if root.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let Ok(entries) = fs::read_dir(base.join("workspaces")) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let Ok(files) = fs::read_dir(entry.path().join("notes")) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
+                continue;
+            };
+            let mut dest = root.join(format!("{stem}.md"));
+            let mut suffix = 0;
+            while dest.exists() {
+                suffix += 1;
+                dest = root.join(format!("{stem}-{suffix}.md"));
+            }
+            if let Err(e) = fs::copy(&path, &dest) {
+                eprintln!("[notes] copy {} failed: {e}", path.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn note_path(note_id: &str) -> Option<PathBuf> {
+    if let Err(e) = migrate_notes() {
+        eprintln!("[notes] migration failed: {e}");
+    }
+    let dir = notes_root()?;
     fs::create_dir_all(&dir).ok()?;
     Some(dir.join(format!("{}.md", sanitize(note_id))))
 }
@@ -58,9 +99,12 @@ fn notes_watcher() -> &'static Mutex<Option<RecommendedWatcher>> {
 }
 
 pub fn start_notes_watch(app: tauri::AppHandle) {
-    let Some(root) = workspaces_root() else {
+    let Some(root) = notes_root() else {
         return;
     };
+    if let Err(e) = migrate_notes() {
+        eprintln!("[notes] migration failed: {e}");
+    }
     let _ = fs::create_dir_all(&root);
     let mut watcher = match notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
         let Ok(event) = res else { return };
@@ -92,19 +136,19 @@ pub fn start_notes_watch(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-pub fn read_note(ws_id: String, note_id: String) -> Option<String> {
-    note_path(&ws_id, &note_id).and_then(|p| fs::read_to_string(p).ok())
+pub fn read_note(note_id: String) -> Option<String> {
+    note_path(&note_id).and_then(|p| fs::read_to_string(p).ok())
 }
 
 #[tauri::command]
-pub fn write_note(ws_id: String, note_id: String, content: String) -> Result<(), String> {
-    let p = note_path(&ws_id, &note_id).ok_or("no note path")?;
+pub fn write_note(note_id: String, content: String) -> Result<(), String> {
+    let p = note_path(&note_id).ok_or("no note path")?;
     crate::store::write_atomic(&p, content.as_bytes())
 }
 
 #[tauri::command]
-pub fn delete_note(ws_id: String, note_id: String) -> Result<(), String> {
-    if let Some(p) = note_path(&ws_id, &note_id) {
+pub fn delete_note(note_id: String) -> Result<(), String> {
+    if let Some(p) = note_path(&note_id) {
         let _ = fs::remove_file(p);
     }
     Ok(())
@@ -112,12 +156,11 @@ pub fn delete_note(ws_id: String, note_id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn link_note(
-    ws_id: String,
     note_id: String,
     term_tile_id: String,
     title: String,
 ) -> Result<String, String> {
-    let p = note_path(&ws_id, &note_id).ok_or("no note path")?;
+    let p = note_path(&note_id).ok_or("no note path")?;
     if !p.exists() {
         let _ = fs::write(&p, "");
     }

@@ -1,7 +1,7 @@
 import type { NoteTab } from '~/usecase/util/noteTabs';
 import type { RunPhase } from '~/domain/interfaces/run.interface';
 import type { NoteTabActions } from '~/components/Canvas/NoteTabs';
-import type { Tile } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
@@ -61,7 +61,6 @@ export interface PanelToolbarHandlers {
 
 export interface PanelToolbarProps {
   tile: Tile;
-  wsId: string | null;
   noteTab: number;
   agentType: AgentType | null;
   diff: { a: number; r: number } | null;
@@ -100,7 +99,7 @@ const toFullPath = (root: string, filePath: string): string => {
 };
 
 const PanelToolbar = (props: PanelToolbarProps) => {
-  const { tile, wsId, noteTab, agentType, diff, handlers } = props;
+  const { tile, noteTab, agentType, diff, handlers } = props;
   const isTerm = tile.type === 'term';
   const isNote = tile.type === 'note';
   const isCode = tile.type === 'code';
@@ -342,7 +341,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     const current = named.length > 1 ? named[activeIdx].name : '';
     const full = setFrontField(withBody(tile.content || '', joinTabs(named)), 'tab', current);
     handlers.onPatchTile(tile.id, { content: full });
-    if (wsId) void writeNote(wsId, tile.id, full).catch(() => {});
+    void writeNote(tile.id, full).catch(() => {});
   };
 
   const noteTabActions: NoteTabActions = {

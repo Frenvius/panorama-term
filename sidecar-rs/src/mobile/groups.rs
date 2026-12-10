@@ -31,7 +31,7 @@ pub fn project_root_path(raw: &str) -> String {
 pub fn project_name(path: &str) -> String {
     let norm = normalize_project_path(path);
     if norm == DEFAULT_PROJECT {
-        return "Workspace".to_string();
+        return "Tab".to_string();
     }
     if norm.is_empty() || norm == "/" {
         return norm;

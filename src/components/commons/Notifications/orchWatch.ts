@@ -1,17 +1,15 @@
 import React from 'react';
 
 import { watchOrchNotifications } from '~/adapter/ui/ui.client';
-import { workspaceService } from '~/usecase/service/workspace.service';
+import { tabsService } from '~/usecase/service/tabs.service';
 import { orchNotificationText } from '~/usecase/util/orchNotify';
 import { getNotifToasts } from '~/usecase/util/notifPlacement';
 import { notifyBackground } from '~/components/commons/Notifications/bridge';
 
-import type { Tile, WorkspaceMeta } from '~/domain/interfaces/workspace.interface';
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 interface WatchArgs {
   tiles: Tile[];
-  workspaces: WorkspaceMeta[];
-  wsId: string | null;
   tabId: string | null;
   suppressed: (tile: Tile) => boolean;
 }
@@ -30,22 +28,17 @@ export const useOrchNotifications = (args: WatchArgs): void => {
     void (async () => {
       const state = current.current;
       let tile = state.tiles.find((item) => item.type === 'orch' && item.runId === event.runId);
-      let wsId = state.wsId;
       let tabId = state.tabId;
       if (tile && state.suppressed(tile)) return;
       if (!tile) {
-        for (const ws of state.workspaces) {
-          const { tabs } = await workspaceService.getTabs(ws.id);
-          for (const tab of tabs) {
-            if (ws.id === state.wsId && tab.id === state.tabId) continue;
-            const saved = await workspaceService.loadTabState(ws.id, tab.id);
-            tile = saved?.tiles.find((item) => item.type === 'orch' && item.runId === event.runId);
-            if (tile) { wsId = ws.id; tabId = tab.id; break; }
-          }
-          if (tile) break;
+        const all = await tabsService.allTabs();
+        for (const tab of all) {
+          if (tab.id === state.tabId) continue;
+          tile = tab.state.tiles.find((item) => item.type === 'orch' && item.runId === event.runId);
+          if (tile) { tabId = tab.id; break; }
         }
       }
-      notifyBackground({ tileId: tile?.id ?? `orch:${event.runId}`, wsId, tabId, runId: event.runId }, 'attention', orchNotificationText(event), event.runTitle);
+      notifyBackground({ tileId: tile?.id ?? `orch:${event.runId}`, tabId, runId: event.runId }, 'attention', orchNotificationText(event), event.runTitle);
     })().catch(() => {});
   }), []);
 };
