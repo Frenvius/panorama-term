@@ -124,12 +124,11 @@ const Titlebar = () => {
     <>
       <div className={barClass} onMouseDown={onDragStart}>
         {!IS_MAC && settingsButton}
-        {!IS_MAC && fullscreenButton}
         <TabsBar />
         <div className={IS_MAC ? `${styles.controls} ${styles.macControls}` : styles.controls}>
           <UpdateIndicator />
           <ModeSwitch />
-          {IS_MAC && fullscreenButton}
+          {fullscreenButton}
           {IS_MAC && settingsButton}
           {!IS_MAC && (
             <>
