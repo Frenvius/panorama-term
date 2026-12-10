@@ -7,6 +7,7 @@ import TabsBar from '~/components/commons/TabsBar';
 import Settings from '~/components/commons/Settings';
 import ModeSwitch from '~/components/commons/ModeSwitch';
 import WorkspaceBar from '~/components/commons/WorkspaceBar';
+import { flushPendingSaves } from '~/usecase/util/pendingSaves';
 import UpdateIndicator from '~/components/commons/UpdateIndicator';
 import { onSettingsRequest, type SettingsSection } from '~/usecase/util/settingsNav';
 
@@ -68,7 +69,20 @@ const Titlebar = () => {
 
   React.useEffect(() => onSettingsRequest(setSettingsSection), []);
 
-  const close = () => void win.close();
+  React.useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void win
+      .onCloseRequested(async () => {
+        await flushPendingSaves();
+      })
+      .then((fn) => (unlisten = fn));
+    return () => unlisten?.();
+  }, []);
+
+  const close = async () => {
+    await flushPendingSaves();
+    await win.close();
+  };
   const openSettings = () => setSettingsSection('canvas');
   const closeSettings = () => setSettingsSection(null);
 

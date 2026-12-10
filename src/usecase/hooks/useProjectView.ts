@@ -22,12 +22,14 @@ import { isHeadlessTile } from '~/usecase/util/agents';
 import { toStored, toRuntime } from '~/usecase/util/workspaceCanvas';
 import { keepLocalSelection } from '~/usecase/util/projectSelection';
 import { workspaceService } from '~/usecase/service/workspace.service';
+import { registerPendingSave } from '~/usecase/util/pendingSaves';
 import { unlinkNote, deleteNote, unlinkTerm } from '~/adapter/notes/notes.client';
 import { withFrameCreated, withFramePatched } from '~/usecase/util/frame';
 import { CELL, TILE_WIDTH, NOTE_WIDTH, NOTE_HEIGHT, TILE_HEIGHT } from '~/usecase/util/constants';
 import {
   GLOBAL_PANEL,
   closePanelGroup,
+  orphanedTileIds,
   DEFAULT_PROJECT,
   splitPanelGroup,
   projectRootPath,
@@ -271,6 +273,8 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
     ownStatesRef.current.add(stored);
     onPersistRef.current(stored);
   };
+  const persistNowRef = React.useRef(persistNow);
+  persistNowRef.current = persistNow;
 
   React.useEffect(() => {
     if (!seed || ownStatesRef.current.has(seed)) return;
@@ -312,6 +316,10 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
     },
     []
   );
+
+  React.useEffect(() => registerPendingSave(() => {
+    if (pendingSaveRef.current) persistNowRef.current();
+  }), []);
 
   React.useEffect(() => {
     const off = listen<{ noteId: string; content: string }>('note:changed', (e) => {
@@ -727,15 +735,26 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
       if (!proj) return prev;
       const panel = prev.byProject[panelKey(proj)];
       if (!panel) return prev;
+      const closedTileIds = panel.groups[groupId]?.tileIds ?? [];
       const nextPanel = closePanelGroup(panel, groupId);
+      const nextByProject: Record<string, ProjectPanelState> = {
+        ...prev.byProject,
+        [panelKey(proj)]: nextPanel
+      };
       const next: ProjectViewState = {
         ...prev,
-        byProject: {
-          ...prev.byProject,
-          [panelKey(proj)]: nextPanel
-        }
+        byProject: nextByProject
       };
       projectViewRef.current = next;
+      const orphaned = orphanedTileIds({ [panelKey(proj)]: nextPanel }, closedTileIds);
+      if (orphaned.length > 0) {
+        const orphanedSet = new Set(orphaned);
+        setTiles((tilesPrev) => {
+          const tilesNext = tilesPrev.map((t) => (orphanedSet.has(t.id) ? { ...t, tabClosed: true } : t));
+          tilesRef.current = tilesNext;
+          return tilesNext;
+        });
+      }
       return next;
     });
   }, []);

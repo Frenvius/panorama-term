@@ -7,6 +7,7 @@ import {
   tileProject,
   pathStartsWith,
   closePanelGroup,
+  orphanedTileIds,
   splitPanelGroup,
   collectGroupIds,
   projectRootPath,
@@ -320,5 +321,35 @@ describe('binary split panel tree operations', () => {
     const alphaIds = Object.values(result.byProject['/projects/alpha']!.groups).flatMap((g) => g.tileIds);
     expect(alphaIds).toContain('t1');
     expect(alphaIds).not.toContain('t2');
+  });
+});
+
+describe('orphanedTileIds', () => {
+  test('tiles still grouped in another panel are not orphaned', () => {
+    const byProject = {
+      p1: emptyProjectPanelState(['t1', 't2']),
+      p2: emptyProjectPanelState(['t3'])
+    };
+    expect(orphanedTileIds(byProject, ['t1', 't2', 't3', 't4'])).toEqual(['t4']);
+  });
+
+  test('closed group tiles become tabClosed and sync does not re-add them', () => {
+    const tiles = [
+      makeTile('t1', { workspacePath: '/projects/alpha' }),
+      makeTile('t2', { workspacePath: '/projects/alpha' })
+    ];
+    const panel = splitPanelGroup(emptyProjectPanelState(['t1', 't2']), { tileId: 't1', direction: 'horizontal' });
+    const closedTileIds = panel.groups[panel.activeGroupId].tileIds;
+    const nextPanel = closePanelGroup(panel, panel.activeGroupId);
+    const nextByProject = { '/projects/alpha': nextPanel };
+    expect(orphanedTileIds(nextByProject, closedTileIds)).toEqual(['t1']);
+
+    const view = { projects: ['/projects/alpha'], activeProject: '/projects/alpha', byProject: nextByProject };
+    const nextTiles = tiles.map((t) => (t.id === 't1' ? { ...t, tabClosed: true } : t));
+    const result = syncProjectViewWithTiles(view, nextTiles);
+    const allIds = Object.values(result.byProject).flatMap((p) => Object.values(p.groups).flatMap((g) => g.tileIds));
+    expect(allIds).not.toContain('t1');
+    const alphaIds = Object.values(result.byProject['/projects/alpha']!.groups).flatMap((g) => g.tileIds);
+    expect(alphaIds).toEqual(['t2']);
   });
 });

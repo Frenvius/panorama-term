@@ -8,6 +8,7 @@ import { remoteStatus } from '~/adapter/remote/remote.client';
 import { createDeferredReload, listenPointerInteraction, shouldReload, type StoreChange } from '~/usecase/util/storeSync';
 
 import { clearTabAlerts } from '~/usecase/util/alerts';
+import { stripTileFromProjectView } from '~/usecase/util/tabMove';
 import { workspaceService } from '~/usecase/service/workspace.service';
 import { toStored, type RuntimeCanvas } from '~/usecase/util/workspaceCanvas';
 
@@ -193,7 +194,10 @@ export const useWorkspaces = () => {
       if (!activeId || !activeTabId || targetTabId === activeTabId) return;
       const tile = current.tiles.find((t) => t.id === tileId);
       if (!tile) return;
-      const source = toStored({ ...current, tiles: current.tiles.filter((t) => t.id !== tileId) });
+      const stored = await workspaceService.loadTabState(activeId, activeTabId);
+      const projectView = stripTileFromProjectView(current.projectView ?? stored?.projectView, tileId);
+      const source = toStored({ ...current, tiles: current.tiles.filter((t) => t.id !== tileId), projectView });
+      if (stored?.rev !== undefined) source.rev = stored.rev;
       await workspaceService.saveTabState(activeId, activeTabId, source);
       const target = await workspaceService.loadTabState(activeId, targetTabId);
       if (!target) return;

@@ -215,6 +215,13 @@ export const closePanelGroup = (state: ProjectPanelState, groupId: string): Proj
   };
 };
 
+export const orphanedTileIds = (byProject: Record<string, ProjectPanelState>, closed: string[]): string[] => {
+  const grouped = new Set(
+    Object.values(byProject).flatMap((panel) => Object.values(panel.groups).flatMap((group) => group.tileIds))
+  );
+  return closed.filter((id) => !grouped.has(id));
+};
+
 export interface SplitGroupOpts {
   tileId?: string;
   groupId?: string;

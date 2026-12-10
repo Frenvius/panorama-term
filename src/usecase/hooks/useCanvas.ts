@@ -18,6 +18,7 @@ import { inSameFrame } from '~/usecase/util/frameLinks';
 import { useFrameLinks } from '~/usecase/hooks/useFrameLinks';
 import { tileInFrame, withFramePatched } from '~/usecase/util/frame';
 import { findFreeRect, placeBeside, placeTileInFrame } from '~/usecase/util/frameLayout';
+import { registerPendingSave } from '~/usecase/util/pendingSaves';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { restTarget } from '~/usecase/util/zoomUtils';
@@ -258,6 +259,10 @@ export const useCanvas = ({ seed, wsId, tabId, onPersist }: UseCanvasArgs) => {
     },
     []
   );
+
+  React.useEffect(() => registerPendingSave(() => {
+    if (pendingSaveRef.current) persistNowRef.current();
+  }), []);
 
   React.useEffect(() => {
     if (gridRef.current) drawGrid(gridRef.current, view);

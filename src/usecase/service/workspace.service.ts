@@ -92,6 +92,10 @@ class Service {
     return run;
   }
 
+  idle(): Promise<void> {
+    return this.queue.then(() => undefined);
+  }
+
   private tabOf(file: WorkspaceFile, tabId: string): TabState | undefined {
     return file.tabs.find((t) => t.id === tabId);
   }
