@@ -26,6 +26,7 @@ export interface Tile {
   color?: string;
   content?: string;
   pinned?: boolean;
+  preview?: boolean;
   runId?: string;
   dormant?: boolean;
   runCwd?: string;

@@ -193,7 +193,8 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
 
   const onTabDoubleClick = (tile: Tile) => (e: React.MouseEvent) => {
     e.stopPropagation();
-    startRename(tile);
+    if (tile.preview) handlers.onPatchTile(tile.id, { preview: undefined });
+    else startRename(tile);
   };
 
   const commitRename = () => {
@@ -392,6 +393,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
                 className={[
                   styles.tab,
                   isActive && styles.tabActive,
+                  tile.preview && styles.tabPreview,
                   isDragTarget && styles.tabDragOver,
                   isDragEndTarget && styles.tabDragOverAfter
                 ]

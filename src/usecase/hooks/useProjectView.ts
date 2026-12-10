@@ -19,6 +19,7 @@ import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { moveProject, moveFrameOrder } from '~/usecase/util/projectOrder';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { isHeadlessTile } from '~/usecase/util/agents';
+import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
 import { toStored, toRuntime } from '~/usecase/util/workspaceCanvas';
 import { keepLocalSelection } from '~/usecase/util/projectSelection';
 import { workspaceService } from '~/usecase/service/workspace.service';
@@ -890,7 +891,9 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
   }, [projectSlot, activateTile]);
 
   const placeFileTile = React.useCallback(
-    (root: string, filePath: string, type: 'editor' | 'code', sideSplit?: boolean) => {
+    (root: string, filePath: string, type: 'editor' | 'code', opts?: { preview?: boolean; sideSplit?: boolean }) => {
+      const sideSplit = opts?.sideSplit;
+      const preview = Boolean(opts?.preview) && !sideSplit;
       const { projects, activeProject } = projectViewRef.current;
       const normRoot = resolveKnownProject(projects, root, filePath, activeProject);
       if (!normRoot) return;
@@ -902,7 +905,14 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
         return true;
       });
 
+      const replaceTile = (tileId: string, patch: Partial<Tile>) => {
+        const nextTiles = tilesRef.current.map((t) => (t.id === tileId ? { ...t, ...patch } : t));
+        tilesRef.current = nextTiles;
+        setTiles(nextTiles);
+      };
+
       if (existingTile) {
+        if (existingTile.preview && !preview) replaceTile(existingTile.id, { preview: undefined });
         activateTile(existingTile.id);
         if (sideSplit) {
           setProjectView((prev) => {
@@ -929,6 +939,18 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
         return;
       }
 
+      if (preview) {
+        const panel = projectViewRef.current.byProject[panelKey(normRoot)];
+        const groupTileIds = panel?.groups[panel.activeGroupId]?.tileIds ?? [];
+        const previewTile = tilesRef.current.find((t) => t.preview && groupTileIds.includes(t.id));
+        if (previewTile) {
+          const autoTitle = filePath.split(/[\\/]/).pop();
+          replaceTile(previewTile.id, { type, filePath, autoTitle, cwd: root, userTitle: undefined });
+          activateTile(previewTile.id);
+          return;
+        }
+      }
+
       const id = createId();
       const prevTiles = tilesRef.current;
       const slot = projectSlot(normRoot, TILE_WIDTH, TILE_HEIGHT);
@@ -940,6 +962,7 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
         filePath,
         workspacePath: normRoot || undefined,
         autoTitle: filePath.split(/[\\/]/).pop(),
+        preview: preview || undefined,
         x: slot.x,
         y: slot.y,
         width: TILE_WIDTH,
@@ -978,17 +1001,25 @@ export const useProjectView = ({ seed, wsId, onPersist }: UseProjectViewArgs) =>
 
   const openFile = React.useCallback(
     (root: string, filePath: string, opts?: { preview?: boolean; sideSplit?: boolean }) => {
-      placeFileTile(root, filePath, 'editor', opts?.sideSplit);
+      placeFileTile(root, filePath, 'editor', opts);
     },
     [placeFileTile]
   );
 
   const openDiff = React.useCallback(
     (root: string, filePath: string, opts?: { sideSplit?: boolean }) => {
-      placeFileTile(root, filePath, 'code', opts?.sideSplit);
+      placeFileTile(root, filePath, 'code', opts);
     },
     [placeFileTile]
   );
+
+  React.useEffect(() => {
+    const isEditedPreview = (t: Tile) => Boolean(t.preview && t.filePath && isDirty(t.filePath));
+    return subscribeDirty(() => {
+      if (!tilesRef.current.some(isEditedPreview)) return;
+      setTiles((prev) => prev.map((t) => (isEditedPreview(t) ? { ...t, preview: undefined } : t)));
+    });
+  }, []);
 
   const openRunOutput = React.useCallback(
     (srcId: string, cwd: string, sessionId: string, cmd: string) => {
