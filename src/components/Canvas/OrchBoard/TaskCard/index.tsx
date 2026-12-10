@@ -1,7 +1,7 @@
 import type { Task, Limits, Dispatch, RunStatus } from '~/domain/interfaces/orch.interface';
 
 import React from 'react';
-import { X, Play, Check, Undo2, Square, Pencil, RotateCcw, GitCompare, GitMerge, ExternalLink, FileText, ArrowLeftRight, History } from 'lucide-react';
+import { X, File, Play, Check, Clock, Undo2, Square, Pencil, RotateCcw, GitCompare, GitMerge, ExternalLink, FileText, ArrowLeftRight, History } from 'lucide-react';
 
 import MarkdownView from '~/components/MarkdownView';
 import EditForm from './EditForm';
@@ -252,7 +252,8 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
 
   const isClickable = live && !!dispatch?.tileId;
   const hasDiff = fileCount > 0;
-  const hasMeta = !!(flag || task.role || profile || elapsed || task.attempts > 1 || hasDiff || taskCost != null);
+  const hasChips = !!(flag || task.role || profile || task.attempts > 1);
+  const hasStats = !!(starting || live || elapsed || hasDiff || taskCost != null);
 
   const showBtn = isClickable && <CardButton label="Show worker" icon={ExternalLink} onClick={handleShowBtnClick} />;
   const diffBtn = hasDiff && <CardButton label="Diff" icon={GitCompare} onClick={handleDiffBtnClick} />;
@@ -425,24 +426,39 @@ const TaskCard = ({ task, limits, dispatches, runId, runRepo, runTitle, runStatu
         </div>
       )}
 
-      {(hasMeta || inlineView === null) && (
+      {hasChips && (
+        <div className={styles.cardChips}>
+          {flag && (
+            <span className={styles.flagChip} data-status={task.status} title={hasConflict ? conflicted.join('\n') : undefined}>
+              {flagLabel}
+            </span>
+          )}
+          {task.role && <span className={styles.roleChip}>{task.role}</span>}
+          {profile && <span className={styles.modelChip} title={decision ?? profile}>{profile}</span>}
+          {task.attempts > 1 && <span className={styles.metaChip}>#{task.attempts}</span>}
+        </div>
+      )}
+
+      {(hasStats || inlineView === null) && (
         <div className={styles.cardFoot}>
           <div className={styles.cardMeta}>
-            {flag && (
-              <span className={styles.flagChip} data-status={task.status} title={hasConflict ? conflicted.join('\n') : undefined}>
-                {flagLabel}
-              </span>
-            )}
-            {task.role && <span className={styles.roleChip}>{task.role}</span>}
-            {profile && <span className={styles.modelChip} title={decision ?? profile}>{profile}</span>}
-            {task.attempts > 1 && <span className={styles.metaChip}>#{task.attempts}</span>}
             {starting ? (
               <span className={styles.startingChip}>starting</span>
             ) : (
               live && <span className={styles.liveDot} />
             )}
-            {elapsed && <span className={styles.metaDim}>{elapsed}</span>}
-            {hasDiff && <span className={styles.metaDim}>{fileCount} {fileCount === 1 ? 'file' : 'files'}</span>}
+            {elapsed && (
+              <span className={styles.metaDim}>
+                <Clock size={11} strokeWidth={2} />
+                {elapsed}
+              </span>
+            )}
+            {hasDiff && (
+              <span className={styles.metaDim}>
+                <File size={11} strokeWidth={2} />
+                {fileCount} {fileCount === 1 ? 'file' : 'files'}
+              </span>
+            )}
             {taskCost != null && <span className={styles.metaDim}>${taskCost.toFixed(4)}</span>}
           </div>
           {inlineView === null && <div className={styles.cardActions}>{actions}</div>}

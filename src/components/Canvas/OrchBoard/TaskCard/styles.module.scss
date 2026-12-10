@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  padding: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--border-2);
   border-radius: 6px;
   cursor: default;
@@ -83,20 +83,31 @@
   word-break: break-word;
 }
 
-.cardFoot {
+.cardChips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  min-height: 24px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cardFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+  margin-bottom: -4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-2);
 }
 
 .cardMeta {
   display: flex;
-  flex: 1 1 120px;
+  flex: 1 1 auto;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -136,8 +147,12 @@
 }
 
 .metaDim {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--text-dim);
   font-size: 11px;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -146,7 +161,7 @@
   flex: none;
   margin-left: auto;
   align-items: center;
-  gap: 4px;
+  gap: 0;
 
   &:empty {
     display: none;

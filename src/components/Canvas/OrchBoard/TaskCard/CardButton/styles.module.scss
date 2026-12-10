@@ -5,8 +5,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 18px;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -49,10 +49,6 @@
     --tone: var(--danger);
 
     color: var(--danger);
-
-    svg {
-      fill: currentColor;
-    }
   }
 
   &[data-tone='cancel'] {
