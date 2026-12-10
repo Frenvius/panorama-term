@@ -3,18 +3,21 @@ import type { SelectOption } from '~/components/commons/Settings/Select';
 
 import { X, ChevronUp, ChevronDown } from 'lucide-react';
 
+import { EFFORT_LABELS, EFFORT_VALUES } from '~/usecase/util/orch';
 import ModelCombobox from '~/components/commons/ModelCombobox';
 import Select from '~/components/commons/Settings/Select';
 import styles from '../styles.module.scss';
 
-const EFFORT_OPTIONS: SelectOption[] = [
-  { value: '', label: 'Default' },
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'xhigh', label: 'XHigh' },
-  { value: 'max', label: 'Max' }
-];
+const buildEffortOptions = (allowed: Effort[] | undefined, current: Effort | undefined): SelectOption[] => {
+  const options: SelectOption[] = [{ value: '', label: 'Default' }];
+  for (const value of EFFORT_VALUES) {
+    if (!allowed || allowed.includes(value)) options.push({ value, label: EFFORT_LABELS[value] });
+  }
+  if (current && allowed && !allowed.includes(current)) {
+    options.push({ value: current, label: EFFORT_LABELS[current], muted: true });
+  }
+  return options;
+};
 
 interface RoleChainEditorProps {
   role: Role;
@@ -57,7 +60,10 @@ const RoleChainEditor = ({ role, chain, efforts, agents, onChange, onEffortChang
         <div className={styles.workersList}>
           {chain.map((entry, i) => {
             const agentId = entry.split(':')[0];
-            const supportsEffort = agents.find((a) => a.id === agentId)?.supportsEffort ?? false;
+            const agent = agents.find((a) => a.id === agentId);
+            const supportsEffort = agent?.supportsEffort ?? false;
+            const currentEffort = efforts[entry];
+            const effortOptions = buildEffortOptions(agent?.efforts, currentEffort);
             const handleEffort = (val: string) => onEffortChange(entry, val ? (val as Effort) : null);
             const handleMoveUp = () => moveUp(i);
             const handleMoveDown = () => moveDown(i);
@@ -69,8 +75,8 @@ const RoleChainEditor = ({ role, chain, efforts, agents, onChange, onEffortChang
                   <div className={styles.effortSelect}>
                     <Select
                       size="sm"
-                      options={EFFORT_OPTIONS}
-                      value={efforts[entry] ?? ''}
+                      options={effortOptions}
+                      value={currentEffort ?? ''}
                       onChange={handleEffort}
                     />
                   </div>

@@ -4168,7 +4168,10 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
         return err_resp("io", "no panorama dir");
     };
 
-    let effort = explicit_effort.or_else(|| settings::load(&base).effort_for(task_role, &profile_id, model.as_deref()));
+    let orch_settings = settings::load(&base);
+    let effort = explicit_effort
+        .or_else(|| orch_settings.effort_for(task_role, &profile_id, model.as_deref()))
+        .map(|wanted| clamp_effort(orch_settings.allowed_efforts(&profile_id), wanted));
 
     let profiles = load_profiles(&base);
     let Some(profile) = find_profile(&profiles, &profile_id) else {
@@ -5611,7 +5614,7 @@ async fn handle_worker_release(body: &[u8]) -> String {
 fn settings_with_keys_json(s: &settings::OrchSettings, base: Option<&std::path::Path>) -> Value {
     let providers: Vec<Value> = s.providers.iter().map(|p| {
         let has_key = secrets::get(&p.id, base).is_some();
-        serde_json::json!({
+        let mut entry = serde_json::json!({
             "id": p.id,
             "preset": p.preset,
             "label": p.label,
@@ -5619,7 +5622,14 @@ fn settings_with_keys_json(s: &settings::OrchSettings, base: Option<&std::path::
             "mainModel": p.main_model,
             "fastModel": p.fast_model,
             "hasKey": has_key,
-        })
+        });
+        if let Some(efforts) = p.efforts.as_deref().filter(|e| !e.is_empty()) {
+            entry["efforts"] = serde_json::json!(efforts);
+        }
+        if let Some(window) = p.context_window {
+            entry["contextWindow"] = serde_json::json!(window);
+        }
+        entry
     }).collect();
     serde_json::json!({
         "coordinator": s.coordinator,
@@ -5828,6 +5838,31 @@ fn handle_provider_save(body: &[u8]) -> String {
     let fast_model = v["fastModel"].as_str().unwrap_or("").to_string();
     let api_key: Option<String> = v["apiKey"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
 
+    let context_window: Option<u64> = match v.get("contextWindow") {
+        Some(val) if !val.is_null() => match val.as_u64().filter(|n| *n > 0) {
+            Some(n) => Some(n),
+            _ => return err_resp("bad_provider", "contextWindow must be a positive integer"),
+        },
+        _ => None,
+    };
+    let efforts: Option<Vec<Effort>> = match v.get("efforts") {
+        Some(val) if !val.is_null() => {
+            let Some(arr) = val.as_array() else {
+                return err_resp("bad_provider", "efforts must be an array of effort names");
+            };
+            let mut list = Vec::new();
+            for entry in arr {
+                let name = entry.as_str().unwrap_or("");
+                match Effort::from_str_opt(name) {
+                    Some(e) => list.push(e),
+                    None => return err_resp("bad_provider", &format!("invalid effort: {name}")),
+                }
+            }
+            if list.is_empty() { None } else { Some(list) }
+        }
+        _ => None,
+    };
+
     if preset.is_empty() || label.is_empty() {
         return err_resp("bad_request", "preset and label required");
     }
@@ -5854,7 +5889,7 @@ fn handle_provider_save(body: &[u8]) -> String {
         }
     }
 
-    let provider = settings::OrchProvider { id: id.clone(), preset, label, base_url, main_model, fast_model };
+    let provider = settings::OrchProvider { id: id.clone(), preset, label, base_url, main_model, fast_model, context_window, efforts };
 
     if let Some(existing) = s.providers.iter_mut().find(|p| p.id == id) {
         *existing = provider.clone();
@@ -5867,17 +5902,22 @@ fn handle_provider_save(body: &[u8]) -> String {
     }
 
     let has_key = secrets::get(&id, Some(&base)).is_some();
-    ok_resp(serde_json::json!({
-        "provider": {
-            "id": provider.id,
-            "preset": provider.preset,
-            "label": provider.label,
-            "baseUrl": provider.base_url,
-            "mainModel": provider.main_model,
-            "fastModel": provider.fast_model,
-            "hasKey": has_key,
-        }
-    }))
+    let mut provider_json = serde_json::json!({
+        "id": provider.id,
+        "preset": provider.preset,
+        "label": provider.label,
+        "baseUrl": provider.base_url,
+        "mainModel": provider.main_model,
+        "fastModel": provider.fast_model,
+        "hasKey": has_key,
+    });
+    if let Some(efforts) = provider.efforts.as_deref().filter(|e| !e.is_empty()) {
+        provider_json["efforts"] = serde_json::json!(efforts);
+    }
+    if let Some(window) = provider.context_window {
+        provider_json["contextWindow"] = serde_json::json!(window);
+    }
+    ok_resp(serde_json::json!({ "provider": provider_json }))
 }
 
 fn handle_provider_delete(body: &[u8]) -> String {
@@ -5976,12 +6016,19 @@ async fn handle_agent_list(body: &[u8]) -> String {
             models.dedup();
             models.retain(|m| !m.is_empty());
             let custom_models: Vec<String> = s.custom_models.get(&profile.id).cloned().unwrap_or_default();
-            serde_json::json!({
+            let mut agent = serde_json::json!({
                 "id": profile.id, "kind": "provider", "label": label,
                 "available": available, "hidden": hidden, "models": models,
                 "customModels": custom_models,
                 "supportsEffort": profile.effort_arg.is_some(),
-            })
+            });
+            if let Some(efforts) = provider.and_then(|p| p.efforts.as_deref()).filter(|e| !e.is_empty()) {
+                agent["efforts"] = serde_json::json!(efforts);
+            }
+            if let Some(window) = provider.and_then(|p| p.context_window) {
+                agent["contextWindow"] = serde_json::json!(window);
+            }
+            agent
         } else {
             let available = crate::command_exists(&profile.exe);
             let hidden = s.hidden_agents.contains(&profile.id);
@@ -9160,6 +9207,28 @@ pub(crate) mod tests {
         let prune_resp: Value = serde_json::from_str(&handle_settings_set(prune_body.to_string().as_bytes())).unwrap();
         assert_eq!(prune_resp["ok"], true, "{prune_resp}");
         assert!(prune_resp["settings"]["roleEfforts"].get("implement").is_none());
+    }
+
+    #[test]
+    fn provider_save_rejects_invalid_limits() {
+        f12_test_home();
+        let bad_window = serde_json::json!({
+            "preset": "custom", "label": "Bad Window",
+            "baseUrl": "http://localhost:9", "mainModel": "m", "fastModel": "m",
+            "contextWindow": 0
+        });
+        let resp: Value = serde_json::from_str(&handle_provider_save(bad_window.to_string().as_bytes())).unwrap();
+        assert_eq!(resp["ok"], false);
+        assert_eq!(resp["error"]["code"], "bad_provider");
+
+        let bad_effort = serde_json::json!({
+            "preset": "custom", "label": "Bad Effort",
+            "baseUrl": "http://localhost:9", "mainModel": "m", "fastModel": "m",
+            "efforts": ["turbo"]
+        });
+        let resp: Value = serde_json::from_str(&handle_provider_save(bad_effort.to_string().as_bytes())).unwrap();
+        assert_eq!(resp["ok"], false);
+        assert_eq!(resp["error"]["code"], "bad_provider");
     }
 }
 

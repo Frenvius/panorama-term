@@ -1,4 +1,4 @@
-import type { Role, Task, Dispatch } from '~/domain/interfaces/orch.interface';
+import type { Effort, Role, Task, Dispatch } from '~/domain/interfaces/orch.interface';
 
 export const ACTIVE_DISPATCH_STATUSES = new Set(['starting', 'running', 'reported']);
 
@@ -10,6 +10,16 @@ export const ROLE_META: Record<Role, { label: string; description: string }> = {
   test: { label: 'Test', description: 'Write and run tests for finished work.' },
   review: { label: 'Review', description: 'Read a diff and report problems; no edits.' },
   mechanical: { label: 'Mechanical', description: 'Renames, formatting, boilerplate, moves.' }
+};
+
+export const EFFORT_VALUES: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export const EFFORT_LABELS: Record<Effort, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max'
 };
 
 export const normalizeRepo = (p: string): string => p.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();

@@ -66,6 +66,59 @@ impl Effort {
     }
 }
 
+fn effort_rank(e: Effort) -> i32 {
+    match e {
+        Effort::Low => 0,
+        Effort::Medium => 1,
+        Effort::High => 2,
+        Effort::Xhigh => 3,
+        Effort::Max => 4,
+    }
+}
+
+pub fn clamp_effort(allowed: Option<&[Effort]>, wanted: Effort) -> Effort {
+    let Some(list) = allowed.filter(|l| !l.is_empty()) else {
+        return wanted;
+    };
+    let target = effort_rank(wanted);
+    *list.iter()
+        .min_by_key(|a| ((effort_rank(**a) - target).abs(), effort_rank(**a)))
+        .expect("allowed efforts list is non-empty")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_effort_no_limit_returns_wanted() {
+        assert_eq!(clamp_effort(None, Effort::Max), Effort::Max);
+        assert_eq!(clamp_effort(Some(&[]), Effort::Medium), Effort::Medium);
+    }
+
+    #[test]
+    fn clamp_effort_exact_match_kept() {
+        let allowed = [Effort::Low, Effort::High, Effort::Xhigh];
+        assert_eq!(clamp_effort(Some(&allowed), Effort::High), Effort::High);
+        assert_eq!(clamp_effort(Some(&allowed), Effort::Xhigh), Effort::Xhigh);
+    }
+
+    #[test]
+    fn clamp_effort_nearest_level() {
+        let allowed = [Effort::Low, Effort::High, Effort::Xhigh];
+        assert_eq!(clamp_effort(Some(&allowed), Effort::Max), Effort::Xhigh);
+        assert_eq!(clamp_effort(Some(&[Effort::Medium, Effort::Xhigh]), Effort::Low), Effort::Medium);
+    }
+
+    #[test]
+    fn clamp_effort_tie_goes_lower() {
+        let allowed = [Effort::Low, Effort::High];
+        assert_eq!(clamp_effort(Some(&allowed), Effort::Medium), Effort::Low);
+        let allowed = [Effort::Low, Effort::Max];
+        assert_eq!(clamp_effort(Some(&allowed), Effort::High), Effort::Low);
+    }
+}
+
 fn default_verify_timeout_min() -> u32 { 15 }
 fn default_stall_quiet_min() -> u32 { 5 }
 fn default_max_operational_attempts() -> u32 { 6 }

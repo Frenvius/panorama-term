@@ -227,6 +227,8 @@ export interface OrchProvider {
   baseUrl: string;
   mainModel: string;
   fastModel: string;
+  contextWindow?: number;
+  efforts?: Effort[];
   hasKey: boolean;
 }
 
@@ -303,6 +305,8 @@ export interface OrchAgent {
   models: string[];
   customModels: string[];
   supportsEffort?: boolean;
+  efforts?: Effort[];
+  contextWindow?: number;
 }
 
 export interface RunSummary {

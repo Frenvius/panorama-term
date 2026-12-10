@@ -93,6 +93,38 @@
   font-size: 12px;
 }
 
+.effortToggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.effortToggle {
+  padding: 4px 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  background: var(--surface-1);
+  color: var(--text-1);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+
+  &:hover {
+    border-color: var(--border-3);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  &.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--hover-2);
+  }
+}
+
 .testResult {
   font-size: 12px;
   color: var(--text-muted);

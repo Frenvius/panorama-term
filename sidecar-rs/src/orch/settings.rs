@@ -106,6 +106,13 @@ impl OrchSettings {
         };
         role_map.get(&entry).copied()
     }
+
+    pub fn allowed_efforts(&self, profile_id: &str) -> Option<&[Effort]> {
+        self.providers.iter()
+            .find(|p| p.id == profile_id)
+            .and_then(|p| p.efforts.as_deref())
+            .filter(|list| !list.is_empty())
+    }
 }
 
 fn default_ai_provider() -> String { "claude".into() }
@@ -159,6 +166,10 @@ pub struct OrchProvider {
     pub base_url: String,
     pub main_model: String,
     pub fast_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<Effort>>,
 }
 
 pub struct ProviderPreset {
@@ -267,11 +278,17 @@ pub fn load(base: &Path) -> OrchSettings {
 }
 
 pub fn save(base: &Path, settings: &OrchSettings) -> Result<(), String> {
+    let mut normalized = settings.clone();
+    for p in &mut normalized.providers {
+        if p.efforts.as_deref().is_some_and(|e| e.is_empty()) {
+            p.efforts = None;
+        }
+    }
     let path = settings_path(base);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(settings).map_err(|e| format!("serialize: {e}"))?;
+    let json = serde_json::to_string_pretty(&normalized).map_err(|e| format!("serialize: {e}"))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, &json).map_err(|e| format!("write tmp: {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))
@@ -388,6 +405,8 @@ mod tests {
                 base_url: "https://example.com".into(),
                 main_model: "ds-fast".into(),
                 fast_model: "ds-fast".into(),
+                context_window: None,
+                efforts: None,
             }],
             ai_actions: AiActions::default(),
             keep_failed_runs: false,
@@ -510,6 +529,84 @@ mod tests {
         assert_eq!(loaded.effort_for(Some(Role::Review), "claude", Some("opus")), Some(Effort::Max));
         assert_eq!(loaded.effort_for(Some(Role::Explore), "claude", Some("sonnet")), None);
         assert_eq!(loaded.effort_for(Some(Role::Implement), "claude", Some("haiku")), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn provider_limits_roundtrip() {
+        let dir = tmp_dir("provider-limits");
+        let mut s = OrchSettings::default();
+        s.providers.push(OrchProvider {
+            id: "local300k".into(),
+            preset: "custom".into(),
+            label: "Local 300k".into(),
+            base_url: "http://localhost:11434".into(),
+            main_model: "qwen3-coder".into(),
+            fast_model: "qwen3-coder".into(),
+            context_window: Some(300_000),
+            efforts: Some(vec![Effort::Low, Effort::High, Effort::Xhigh]),
+        });
+        save(&dir, &s).unwrap();
+        let raw = std::fs::read_to_string(settings_path(&dir)).unwrap();
+        assert!(raw.contains("\"contextWindow\": 300000"), "{raw}");
+        assert!(raw.contains("\"efforts\": ["), "{raw}");
+
+        let loaded = load(&dir);
+        assert_eq!(loaded.providers[0].context_window, Some(300_000));
+        assert_eq!(loaded.providers[0].efforts, Some(vec![Effort::Low, Effort::High, Effort::Xhigh]));
+        assert_eq!(loaded.allowed_efforts("local300k"), Some(&[Effort::Low, Effort::High, Effort::Xhigh][..]));
+        assert!(loaded.allowed_efforts("unknown").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn provider_without_limits_fields_loads_as_none() {
+        let dir = tmp_dir("provider-no-limits");
+        let json = serde_json::json!({
+            "providers": [{
+                "id": "old",
+                "preset": "custom",
+                "label": "Old",
+                "baseUrl": "http://localhost:1",
+                "mainModel": "m",
+                "fastModel": "m"
+            }]
+        });
+        let path = settings_path(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json.to_string()).unwrap();
+        let loaded = load(&dir);
+        assert_eq!(loaded.providers[0].context_window, None);
+        assert_eq!(loaded.providers[0].efforts, None);
+        assert!(loaded.allowed_efforts("old").is_none());
+
+        save(&dir, &loaded).unwrap();
+        let raw = std::fs::read_to_string(settings_path(&dir)).unwrap();
+        assert!(!raw.contains("contextWindow"), "{raw}");
+        assert!(!raw.contains("efforts"), "{raw}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn empty_efforts_normalized_to_none_on_save() {
+        let dir = tmp_dir("provider-empty-efforts");
+        let mut s = OrchSettings::default();
+        s.providers.push(OrchProvider {
+            id: "empty".into(),
+            preset: "custom".into(),
+            label: "Empty".into(),
+            base_url: "http://localhost:1".into(),
+            main_model: "m".into(),
+            fast_model: "m".into(),
+            context_window: None,
+            efforts: Some(vec![]),
+        });
+        save(&dir, &s).unwrap();
+        let raw = std::fs::read_to_string(settings_path(&dir)).unwrap();
+        assert!(!raw.contains("efforts"), "{raw}");
+        let loaded = load(&dir);
+        assert_eq!(loaded.providers[0].efforts, None);
+        assert!(loaded.allowed_efforts("empty").is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

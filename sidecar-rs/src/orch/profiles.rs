@@ -252,6 +252,9 @@ fn provider_to_profile(provider: &crate::orch::settings::OrchProvider, base: Opt
     env.insert("ANTHROPIC_DEFAULT_HAIKU_MODEL".into(), format!("literal:{}", provider.fast_model));
     env.insert("CLAUDE_CODE_SUBAGENT_MODEL".into(), format!("literal:{}", provider.fast_model));
     env.insert("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), "literal:1".into());
+    if let Some(window) = provider.context_window {
+        env.insert("CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(), format!("literal:{window}"));
+    }
 
     for preset in crate::orch::settings::presets() {
         if preset.id == provider.preset {
@@ -491,6 +494,8 @@ mod tests {
             base_url: "https://example.com".into(),
             main_model: "fast-model".into(),
             fast_model: "fast-model".into(),
+            context_window: None,
+            efforts: None,
         };
         let profile = super::provider_to_profile(&provider, None);
         let token_val = profile.env.get("ANTHROPIC_AUTH_TOKEN").expect("ANTHROPIC_AUTH_TOKEN must be set");
@@ -509,6 +514,8 @@ mod tests {
             base_url: "http://localhost:11434".into(),
             main_model: "qwen3-coder".into(),
             fast_model: "qwen3-coder".into(),
+            context_window: None,
+            efforts: None,
         };
         let profile = super::provider_to_profile(&provider, Some(&dir));
         assert_eq!(profile.env.get("ANTHROPIC_AUTH_TOKEN").map(String::as_str), Some("literal:local"));
@@ -592,10 +599,47 @@ mod tests {
             base_url: "https://example.com".into(),
             main_model: "fast-model".into(),
             fast_model: "fast-model".into(),
+            context_window: None,
+            efforts: None,
         };
         let p = super::provider_to_profile(&provider, None);
         let tokens = build_command_line(&p, Some("sonnet"), None);
         assert!(tokens.contains(&"sonnet".to_string()), "provider profile must not map alias");
+    }
+
+    #[test]
+    fn provider_context_window_sets_autocompact_env() {
+        let provider = crate::orch::settings::OrchProvider {
+            id: "local300k".into(),
+            preset: "custom".into(),
+            label: "Local".into(),
+            base_url: "http://localhost:11434".into(),
+            main_model: "m".into(),
+            fast_model: "m".into(),
+            context_window: Some(300_000),
+            efforts: Some(vec![Effort::Low, Effort::High, Effort::Xhigh]),
+        };
+        let profile = super::provider_to_profile(&provider, None);
+        assert_eq!(
+            profile.env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").map(String::as_str),
+            Some("literal:300000")
+        );
+    }
+
+    #[test]
+    fn provider_without_context_window_omits_autocompact_env() {
+        let provider = crate::orch::settings::OrchProvider {
+            id: "nolimit".into(),
+            preset: "deepseek".into(),
+            label: "No Limit".into(),
+            base_url: "https://example.com".into(),
+            main_model: "m".into(),
+            fast_model: "m".into(),
+            context_window: None,
+            efforts: None,
+        };
+        let profile = super::provider_to_profile(&provider, None);
+        assert!(profile.env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").is_none());
     }
 
     #[test]

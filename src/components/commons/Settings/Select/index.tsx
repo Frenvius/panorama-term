@@ -7,6 +7,7 @@ export interface SelectOption {
   value: string;
   label: string;
   secondary?: string;
+  muted?: boolean;
 }
 
 interface SelectProps {
@@ -26,6 +27,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
   const [popoverStyle, setPopoverStyle] = React.useState<React.CSSProperties>({});
 
   const selectedOpt = options.find((o) => o.value === value);
+  const triggerClass = selectedOpt ? (selectedOpt.muted ? styles.muted : '') : styles.placeholder;
 
   const openPopover = () => {
     if (disabled) return;
@@ -108,7 +110,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
         aria-expanded={open}
         className={`${styles.trigger} ${open ? styles.open : ''} ${size === 'sm' ? styles.small : ''}`}
       >
-        <span className={selectedOpt ? '' : styles.placeholder}>
+        <span className={triggerClass}>
           {selectedOpt ? selectedOpt.label : (placeholder ?? 'Select...')}
         </span>
         <ChevronDown size={size === 'sm' ? 12 : 14} strokeWidth={1.75} className={styles.chevron} />
@@ -131,7 +133,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
                 className={`${styles.option} ${idx === cursor ? styles.focused : ''}`}
               >
                 <div className={styles.optionText}>
-                  <span className={styles.optionLabel}>{opt.label}</span>
+                  <span className={`${styles.optionLabel}${opt.muted ? ` ${styles.muted}` : ''}`}>{opt.label}</span>
                   {opt.secondary && <span className={styles.optionSecondary}>{opt.secondary}</span>}
                 </div>
                 {opt.value === value && <Check size={13} strokeWidth={2.5} className={styles.check} />}

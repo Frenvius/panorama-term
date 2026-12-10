@@ -10,13 +10,13 @@ import { agentActions } from '~/usecase/hooks/useAgents';
 import ModelCombobox from '~/components/commons/ModelCombobox';
 import { useOrchSettings } from '~/usecase/hooks/useOrchSettings';
 import { isValidAgentName, utf8ByteLength } from '~/usecase/util/agents';
+import { EFFORT_VALUES } from '~/usecase/util/orch';
 import { createAgent, updateAgent } from '~/adapter/agents/agents.client';
 import { reportsContext, parseRolloverAt, rolloverAtLabel, DEFAULT_ROLLOVER_AT } from '~/usecase/util/agentMemory';
 
 const INSTRUCTION_CAP = 4096;
 
 const samePath = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 interface AgentDialogProps {
   agent?: PersistentAgent;
@@ -53,6 +53,10 @@ const AgentDialog = ({ agent, defaultCwd, onClose, onSaved, onFolderPick }: Agen
   const colonIdx = profile.indexOf(':');
   const profileId = colonIdx >= 0 ? profile.slice(0, colonIdx) : profile;
   const modelVal = colonIdx >= 0 ? profile.slice(colonIdx + 1) : undefined;
+
+  const selectedAgent = orchAgents.find((a) => a.id === profileId);
+  const allowedEfforts = selectedAgent?.efforts;
+  const effortNotAllowed = effort !== '' && allowedEfforts != null && !allowedEfforts.includes(effort);
 
   const cwdChanged = isEdit && agent != null && samePath(cwd) !== samePath(agent.cwd);
   const profileChanged = isEdit && agent != null && profileId !== agent.profile;
@@ -180,10 +184,14 @@ const AgentDialog = ({ agent, defaultCwd, onClose, onSaved, onFolderPick }: Agen
           <label className={styles.label} htmlFor={`${fieldId}-effort`}>Effort</label>
           <select id={`${fieldId}-effort`} className={styles.select} value={effort} onChange={handleEffortChange}>
             <option value="">Default</option>
-            {EFFORTS.map((e) => (
+            {EFFORT_VALUES.filter((e) => !allowedEfforts || allowedEfforts.includes(e)).map((e) => (
               <option key={e} value={e}>{e}</option>
             ))}
+            {effortNotAllowed && (
+              <option key={effort} value={effort} disabled className={styles.optionMuted}>{effort}</option>
+            )}
           </select>
+          {effortNotAllowed && <span className={styles.hint}>This effort is not allowed for the selected agent.</span>}
         </div>
         <div className={styles.field}>
           <label className={styles.label} htmlFor={`${fieldId}-cwd`}>Working directory</label>

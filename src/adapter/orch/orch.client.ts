@@ -70,6 +70,8 @@ export interface SaveProviderOpts {
   baseUrl: string;
   mainModel: string;
   fastModel: string;
+  contextWindow?: number;
+  efforts?: Effort[];
   apiKey?: string;
 }
 
