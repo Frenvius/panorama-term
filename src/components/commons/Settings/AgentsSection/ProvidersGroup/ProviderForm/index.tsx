@@ -28,6 +28,9 @@ const ProviderForm = ({ presets, provider, onSave, onDelete, onCancel }: Provide
   const [contextWindow, setContextWindow] = React.useState(
     provider?.contextWindow != null ? String(provider.contextWindow) : ''
   );
+  const [maxConcurrent, setMaxConcurrent] = React.useState(
+    provider?.maxConcurrent != null ? String(provider.maxConcurrent) : ''
+  );
   const [efforts, setEfforts] = React.useState<Effort[]>(provider?.efforts ?? []);
   const [apiKey, setApiKey] = React.useState('');
   const [saving, setSaving] = React.useState(false);
@@ -49,6 +52,7 @@ const ProviderForm = ({ presets, provider, onSave, onDelete, onCancel }: Provide
   };
 
   const handleContextWindowChange = (value: string) => setContextWindow(value.replace(/\D/g, ''));
+  const handleMaxConcurrentChange = (value: string) => setMaxConcurrent(value.replace(/\D/g, ''));
 
   const toggleEffort = (effort: Effort) => {
     setEfforts((prev) => (prev.includes(effort) ? prev.filter((e) => e !== effort) : [...prev, effort]));
@@ -62,6 +66,8 @@ const ProviderForm = ({ presets, provider, onSave, onDelete, onCancel }: Provide
     if (apiKey) opts.apiKey = apiKey;
     const tokens = Number(contextWindow);
     if (contextWindow && tokens > 0) opts.contextWindow = tokens;
+    const max = Number(maxConcurrent);
+    if (maxConcurrent && max >= 1) opts.maxConcurrent = max;
     if (efforts.length > 0) opts.efforts = efforts;
     onSave(opts)
       .catch((e: unknown) => setSaveError(e instanceof Error ? e.message : String(e)))
@@ -106,6 +112,9 @@ const ProviderForm = ({ presets, provider, onSave, onDelete, onCancel }: Provide
         </div>
         <Field label="Context window" hint="Tokens. Leave empty to leave unset.">
           <Input value={contextWindow} onChange={handleContextWindowChange} placeholder="e.g. 200000" />
+        </Field>
+        <Field label="Max concurrent" hint="Empty = no limit. Extra tasks fall back to the next model; AI actions wait.">
+          <Input value={maxConcurrent} onChange={handleMaxConcurrentChange} placeholder="e.g. 2" />
         </Field>
         <Field label="Allowed efforts" hint="None selected allows every effort.">
           <div className={styles.effortToggles} role="group" aria-label="Allowed efforts">

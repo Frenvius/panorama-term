@@ -496,6 +496,7 @@ mod tests {
             fast_model: "fast-model".into(),
             context_window: None,
             efforts: None,
+            max_concurrent: None,
         };
         let profile = super::provider_to_profile(&provider, None);
         let token_val = profile.env.get("ANTHROPIC_AUTH_TOKEN").expect("ANTHROPIC_AUTH_TOKEN must be set");
@@ -516,6 +517,7 @@ mod tests {
             fast_model: "qwen3-coder".into(),
             context_window: None,
             efforts: None,
+            max_concurrent: None,
         };
         let profile = super::provider_to_profile(&provider, Some(&dir));
         assert_eq!(profile.env.get("ANTHROPIC_AUTH_TOKEN").map(String::as_str), Some("literal:local"));
@@ -601,6 +603,7 @@ mod tests {
             fast_model: "fast-model".into(),
             context_window: None,
             efforts: None,
+            max_concurrent: None,
         };
         let p = super::provider_to_profile(&provider, None);
         let tokens = build_command_line(&p, Some("sonnet"), None);
@@ -618,6 +621,7 @@ mod tests {
             fast_model: "m".into(),
             context_window: Some(300_000),
             efforts: Some(vec![Effort::Low, Effort::High, Effort::Xhigh]),
+            max_concurrent: None,
         };
         let profile = super::provider_to_profile(&provider, None);
         assert_eq!(
@@ -637,6 +641,7 @@ mod tests {
             fast_model: "m".into(),
             context_window: None,
             efforts: None,
+            max_concurrent: None,
         };
         let profile = super::provider_to_profile(&provider, None);
         assert!(profile.env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").is_none());

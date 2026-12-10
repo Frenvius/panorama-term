@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use serde_json::{json, Value};
 use crate::orch::candidates::{CandidateKey, CandidateStates, Confidence as CandidateConfidence, MarkInput};
 use crate::orch::failure::{self, Classification, ClassifyInput, Confidence as ClassConfidence, Scope};
@@ -13,6 +14,7 @@ pub(crate) struct PlanInput<'a> {
     pub by: DispatchBy,
     pub resumed: bool,
     pub now: i64,
+    pub busy: HashMap<String, (u32, u32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +122,7 @@ pub(crate) fn plan_dispatch(input: PlanInput, states: &CandidateStates) -> Resul
         states,
         now: input.now,
         short_wait_ms: routing::DEFAULT_SHORT_WAIT_MS,
+        busy: &input.busy,
     });
     Ok(match outcome {
         RouteOutcome::Dispatch { candidate, chain_index, reason, skipped } => DispatchPlan::Dispatch(PlannedDispatch {
@@ -215,10 +218,11 @@ pub(crate) struct AfterFailureInput<'a> {
     pub dispatch_id: &'a str,
     pub live: bool,
     pub now: i64,
+    pub busy: HashMap<String, (u32, u32)>,
 }
 
 pub(crate) fn after_failure(input: AfterFailureInput) -> AfterFailure {
-    let AfterFailureInput { entry, states, dispatch_id, live, now } = input;
+    let AfterFailureInput { entry, states, dispatch_id, live, now, busy } = input;
     let none = AfterFailure { wait: None, suggested: None };
     let Some(dispatch) = entry.dispatches.get(dispatch_id) else { return none };
     let Some(task) = entry.tasks.get(&dispatch.task_id) else { return none };
@@ -242,6 +246,7 @@ pub(crate) fn after_failure(input: AfterFailureInput) -> AfterFailure {
         by: DispatchBy::Brain,
         resumed: false,
         now,
+        busy,
     }, states);
     match planned {
         Ok(DispatchPlan::Wait(mut wait)) => {

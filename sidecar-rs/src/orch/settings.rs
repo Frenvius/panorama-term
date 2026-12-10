@@ -175,6 +175,8 @@ pub struct OrchProvider {
     pub context_window: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub efforts: Option<Vec<Effort>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_concurrent: Option<u32>,
 }
 
 pub struct ProviderPreset {
@@ -412,6 +414,7 @@ mod tests {
                 fast_model: "ds-fast".into(),
                 context_window: None,
                 efforts: None,
+                max_concurrent: None,
             }],
             ai_actions: AiActions::default(),
             keep_failed_runs: false,
@@ -551,6 +554,7 @@ mod tests {
             fast_model: "qwen3-coder".into(),
             context_window: Some(300_000),
             efforts: Some(vec![Effort::Low, Effort::High, Effort::Xhigh]),
+            max_concurrent: None,
         });
         save(&dir, &s).unwrap();
         let raw = std::fs::read_to_string(settings_path(&dir)).unwrap();
@@ -606,6 +610,7 @@ mod tests {
             fast_model: "m".into(),
             context_window: None,
             efforts: Some(vec![]),
+            max_concurrent: None,
         });
         save(&dir, &s).unwrap();
         let raw = std::fs::read_to_string(settings_path(&dir)).unwrap();

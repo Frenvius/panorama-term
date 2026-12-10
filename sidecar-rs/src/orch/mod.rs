@@ -8,6 +8,7 @@ mod metrics;
 mod plan;
 mod usage;
 mod routing;
+mod slots;
 mod wiring;
 pub(crate) use wiring::local_offset_min;
 pub(crate) mod agy;
@@ -4220,7 +4221,9 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
         let task_role = task.role.clone();
         let route = if task.routing == 1 {
             let states = candidate_states().lock().unwrap_or_else(|e| e.into_inner());
-            match wiring::plan_dispatch(plan_input(entry, &task_id, &v, &by), &states) {
+            let orch_settings = crate::panorama_dir().map(|b| settings::load(&b)).unwrap_or_default();
+            let busy = build_busy_map(&guard, &orch_settings);
+            match wiring::plan_dispatch(plan_input(entry, &task_id, &v, &by, busy), &states) {
                 Err(e) => return err_from_str(&e),
                 Ok(wiring::DispatchPlan::Wait(wait)) => StartRoute::Wait(wait),
                 Ok(wiring::DispatchPlan::Dispatch(p)) => StartRoute::Routed(p),
@@ -4339,6 +4342,7 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
     let native_home = worker::pin_native_home(&profile.exe, &tile_id, &mut extra_env);
     extra_env.push(("PANORAMA_RUN_ID".into(), run_id.clone()));
     let routed_c = routed.clone();
+    let busy_settings = settings::load(&base);
     let v_c = v.clone();
     let by_c = by.clone();
 
@@ -4355,6 +4359,7 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
         let mut fields = match &routed_c {
             Some(expected) => routed_dispatch_fields(RoutedFieldsInput {
                 entry, task_id: &task_id_c, request: &v_c, by: &by_c, expected, account,
+                busy: build_busy_map(g, &busy_settings),
             })?,
             None => serde_json::json!({}),
         };
@@ -4496,7 +4501,7 @@ enum StartRoute {
     Wait(WaitRequest),
 }
 
-fn plan_input<'a>(entry: &'a reducer::RunEntry, task_id: &'a str, request: &'a Value, by: &str) -> wiring::PlanInput<'a> {
+fn plan_input<'a>(entry: &'a reducer::RunEntry, task_id: &'a str, request: &'a Value, by: &str, busy: HashMap<String, (u32, u32)>) -> wiring::PlanInput<'a> {
     wiring::PlanInput {
         entry,
         task_id,
@@ -4505,6 +4510,7 @@ fn plan_input<'a>(entry: &'a reducer::RunEntry, task_id: &'a str, request: &'a V
         by: wiring::dispatch_by(by),
         resumed: request["resume"].as_bool().unwrap_or(false),
         now: unix_ms() as i64,
+        busy,
     }
 }
 
@@ -4515,12 +4521,13 @@ struct RoutedFieldsInput<'a> {
     by: &'a str,
     expected: &'a wiring::PlannedDispatch,
     account: Option<String>,
+    busy: HashMap<String, (u32, u32)>,
 }
 
 fn routed_dispatch_fields(input: RoutedFieldsInput) -> Result<Value, String> {
-    let RoutedFieldsInput { entry, task_id, request, by, expected, account } = input;
+    let RoutedFieldsInput { entry, task_id, request, by, expected, account, busy } = input;
     let states = candidate_states().lock().unwrap_or_else(|e| e.into_inner());
-    match wiring::plan_dispatch(plan_input(entry, task_id, request, by), &states)? {
+    match wiring::plan_dispatch(plan_input(entry, task_id, request, by, busy), &states)? {
         wiring::DispatchPlan::Dispatch(p) if p.profile == expected.profile && p.model == expected.model => {
             Ok(wiring::dispatch_fields(&p, account))
         }
@@ -4662,8 +4669,10 @@ async fn after_recorded_failure(run_id: &str, dispatch_id: &str, failure: &Dispa
             let marked = wiring::mark_candidate(&mut states, &dispatch, &failure.classification, now as i64);
             let snapshot = marked.then(|| snapshot_candidates(&states));
             let entry = guard.runs.get(run_id)?;
+            let orch_settings = crate::panorama_dir().map(|b| settings::load(&b)).unwrap_or_default();
+            let busy = build_busy_map(&guard, &orch_settings);
             let after = wiring::after_failure(wiring::AfterFailureInput {
-                entry, states: &states, dispatch_id, live, now: now as i64,
+                entry, states: &states, dispatch_id, live, now: now as i64, busy,
             });
             (after, snapshot)
         };
@@ -5712,6 +5721,29 @@ async fn handle_worker_release(body: &[u8]) -> String {
     ok_resp(serde_json::json!({}))
 }
 
+pub(crate) fn running_by_profile(guard: &reducer::State) -> HashMap<String, u32> {
+    let mut used: HashMap<String, u32> = HashMap::new();
+    let running = guard.runs.values()
+        .flat_map(|entry| entry.dispatches.values())
+        .filter(|d| d.status == DispatchStatus::Running)
+        .filter_map(|d| d.profile.as_deref());
+    for profile in running {
+        *used.entry(profile.to_string()).or_insert(0) += 1;
+    }
+    used
+}
+
+fn build_busy_map(guard: &reducer::State, s: &settings::OrchSettings) -> HashMap<String, (u32, u32)> {
+    let orch_used = running_by_profile(guard);
+    s.providers.iter()
+        .filter_map(|p| p.max_concurrent.filter(|&l| l > 0).map(|limit| {
+            let used = orch_used.get(&p.id).copied().unwrap_or(0)
+                + slots::ai_in_flight(&p.id);
+            (p.id.clone(), (used, limit))
+        }))
+        .collect()
+}
+
 fn settings_with_keys_json(s: &settings::OrchSettings, base: Option<&std::path::Path>) -> Value {
     let providers: Vec<Value> = s.providers.iter().map(|p| {
         let has_key = secrets::get(&p.id, base).is_some();
@@ -5729,6 +5761,9 @@ fn settings_with_keys_json(s: &settings::OrchSettings, base: Option<&std::path::
         }
         if let Some(window) = p.context_window {
             entry["contextWindow"] = serde_json::json!(window);
+        }
+        if let Some(max) = p.max_concurrent {
+            entry["maxConcurrent"] = serde_json::json!(max);
         }
         entry
     }).collect();
@@ -5957,6 +5992,13 @@ fn handle_provider_save(body: &[u8]) -> String {
         },
         _ => None,
     };
+    let max_concurrent: Option<u32> = match v.get("maxConcurrent") {
+        Some(val) if !val.is_null() => match val.as_u64().filter(|n| *n >= 1 && *n <= u32::MAX as u64) {
+            Some(n) => Some(n as u32),
+            _ => return err_resp("bad_provider", "maxConcurrent must be a positive integer"),
+        },
+        _ => None,
+    };
     let efforts: Option<Vec<Effort>> = match v.get("efforts") {
         Some(val) if !val.is_null() => {
             let Some(arr) = val.as_array() else {
@@ -6001,7 +6043,7 @@ fn handle_provider_save(body: &[u8]) -> String {
         }
     }
 
-    let provider = settings::OrchProvider { id: id.clone(), preset, label, base_url, main_model, fast_model, context_window, efforts };
+    let provider = settings::OrchProvider { id: id.clone(), preset, label, base_url, main_model, fast_model, context_window, efforts, max_concurrent };
 
     if let Some(existing) = s.providers.iter_mut().find(|p| p.id == id) {
         *existing = provider.clone();
@@ -6028,6 +6070,9 @@ fn handle_provider_save(body: &[u8]) -> String {
     }
     if let Some(window) = provider.context_window {
         provider_json["contextWindow"] = serde_json::json!(window);
+    }
+    if let Some(max) = provider.max_concurrent {
+        provider_json["maxConcurrent"] = serde_json::json!(max);
     }
     ok_resp(serde_json::json!({ "provider": provider_json }))
 }
@@ -8452,7 +8497,7 @@ pub(crate) mod tests {
     fn f12_plan(s: &State, states: &candidates::CandidateStates, explicit_profile: Option<&str>) -> wiring::DispatchPlan {
         wiring::plan_dispatch(wiring::PlanInput {
             entry: &s.runs["r1"], task_id: "t1", explicit_profile, explicit_model: None,
-            by: DispatchBy::Coordinator, resumed: false, now: F12_NOW,
+            by: DispatchBy::Coordinator, resumed: false, now: F12_NOW, busy: HashMap::new(),
         }, states).expect("plan")
     }
 
@@ -8485,7 +8530,7 @@ pub(crate) mod tests {
         });
         wiring::mark_candidate(states, &s.runs["r1"].dispatches[dispatch_id], &found, F12_NOW);
         wiring::after_failure(wiring::AfterFailureInput {
-            entry: &s.runs["r1"], states, dispatch_id, live: false, now: F12_NOW,
+            entry: &s.runs["r1"], states, dispatch_id, live: false, now: F12_NOW, busy: HashMap::new(),
         })
     }
 
@@ -8616,7 +8661,7 @@ pub(crate) mod tests {
             assert_eq!(profile, expected);
         }
         let after = wiring::after_failure(wiring::AfterFailureInput {
-            entry: &s.runs["r1"], states: &candidates::CandidateStates::default(), dispatch_id: "none", live: false, now: F12_NOW,
+            entry: &s.runs["r1"], states: &candidates::CandidateStates::default(), dispatch_id: "none", live: false, now: F12_NOW, busy: HashMap::new(),
         });
         assert!(after.wait.is_none() && after.suggested.is_none());
     }
@@ -8924,7 +8969,7 @@ pub(crate) mod tests {
             assert_eq!((task.quality_attempts, task.operational_attempts), (0, 1));
             let planned = f12_expect_dispatch(wiring::plan_dispatch(wiring::PlanInput {
                 entry, task_id: "t1", explicit_profile: None, explicit_model: None,
-                by: DispatchBy::Brain, resumed: false, now: 100,
+                by: DispatchBy::Brain, resumed: false, now: 100, busy: HashMap::new(),
             }, &candidates::CandidateStates::default()).unwrap());
             let old = entry.dispatches[&dispatch_id].clone();
             let mut next = old.clone();
@@ -8997,7 +9042,7 @@ pub(crate) mod tests {
         {
             let guard = state().lock().unwrap();
             let request = serde_json::json!({});
-            let plan = wiring::plan_dispatch(plan_input(&guard.runs[&run_id], "t1", &request, "coordinator"),
+            let plan = wiring::plan_dispatch(plan_input(&guard.runs[&run_id], "t1", &request, "coordinator", HashMap::new()),
                 &candidates::CandidateStates::default()).unwrap();
             assert_eq!(f12_expect_dispatch(plan).profile, "claude");
         }

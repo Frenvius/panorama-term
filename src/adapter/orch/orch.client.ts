@@ -72,6 +72,7 @@ export interface SaveProviderOpts {
   mainModel: string;
   fastModel: string;
   contextWindow?: number;
+  maxConcurrent?: number;
   efforts?: Effort[];
   apiKey?: string;
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use crate::orch::candidates::{CandidateKey, CandidateState, CandidateStates, CandidateStatus};
 use crate::orch::model::{SkippedCandidate, WaitKind};
 
@@ -10,6 +11,7 @@ pub struct RouteInput<'a> {
     pub states: &'a CandidateStates,
     pub now: i64,
     pub short_wait_ms: i64,
+    pub busy: &'a HashMap<String, (u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,10 +53,23 @@ fn blocked_reason(key: &CandidateKey, state: &CandidateState) -> String {
     format!("{} {}", key.label(), state.state.as_str())
 }
 
+fn at_capacity(busy: &HashMap<String, (u32, u32)>, key: &CandidateKey) -> Option<(u32, u32)> {
+    busy.get(&key.agent).filter(|(used, limit)| used >= limit).copied()
+}
+
 pub fn route(input: RouteInput<'_>) -> RouteOutcome {
-    let RouteInput { chain, floor, pinned, states, now, short_wait_ms } = input;
+    let RouteInput { chain, floor, pinned, states, now, short_wait_ms, busy } = input;
 
     if let Some(pinned) = pinned {
+        if let Some((used, limit)) = at_capacity(busy, pinned) {
+            return RouteOutcome::Wait {
+                kind: WaitKind::Availability,
+                resume_at: Some(now + 30_000),
+                candidate: Some(pinned.clone()),
+                reason: format!("pinned: {} at capacity ({used}/{limit})", pinned.label()),
+                skipped: vec![],
+            };
+        }
         let state = states.lookup(pinned, now);
         if state.state.is_eligible() {
             return RouteOutcome::Dispatch {
@@ -88,7 +103,7 @@ pub fn route(input: RouteInput<'_>) -> RouteOutcome {
     let head = &window[0];
     let head_state = states.lookup(head, now);
 
-    if !head_state.state.is_eligible() {
+    if !head_state.state.is_eligible() && at_capacity(busy, head).is_none() {
         if let Some(until) = head_state.until.filter(|u| *u <= now.saturating_add(short_wait_ms)) {
             return RouteOutcome::Wait {
                 kind: wait_kind(&head_state),
@@ -102,13 +117,31 @@ pub fn route(input: RouteInput<'_>) -> RouteOutcome {
 
     let mut skipped: Vec<SkippedCandidate> = Vec::new();
     let mut earliest: Option<(i64, CandidateKey, CandidateState)> = None;
+    let mut first_capacity_only: Option<(CandidateKey, u32, u32)> = None;
     for (offset, candidate) in window.iter().enumerate() {
         let state = if offset == 0 { head_state.clone() } else { states.lookup(candidate, now) };
+        if let Some((used, limit)) = at_capacity(busy, candidate) {
+            if state.state.is_eligible() {
+                if first_capacity_only.is_none() {
+                    first_capacity_only = Some((candidate.clone(), used, limit));
+                }
+            } else if let Some(until) = state.until {
+                if earliest.as_ref().map(|(u, _, _)| until < *u).unwrap_or(true) {
+                    earliest = Some((until, candidate.clone(), state.clone()));
+                }
+            }
+            skipped.push(SkippedCandidate {
+                candidate: candidate.clone(),
+                state: state.state,
+                reason: format!("{} at capacity ({used}/{limit})", candidate.label()),
+            });
+            continue;
+        }
         if state.state.is_eligible() {
             let reason = if offset == 0 {
                 "preferred model available".to_string()
             } else {
-                format!("fallback: {}", blocked_reason(head, &head_state))
+                format!("fallback: {}", skipped.first().map_or_else(|| blocked_reason(head, &head_state), |s| s.reason.clone()))
             };
             return RouteOutcome::Dispatch {
                 candidate: candidate.clone(),
@@ -127,6 +160,16 @@ pub fn route(input: RouteInput<'_>) -> RouteOutcome {
             state: state.state,
             reason: blocked_reason(candidate, &state),
         });
+    }
+
+    if let Some((candidate, used, limit)) = first_capacity_only {
+        return RouteOutcome::Wait {
+            kind: WaitKind::Availability,
+            resume_at: Some(now + 30_000),
+            reason: format!("{} at capacity ({used}/{limit})", candidate.label()),
+            candidate: Some(candidate),
+            skipped,
+        };
     }
 
     match earliest {
@@ -171,7 +214,11 @@ mod tests {
     }
 
     fn run(chain: &[CandidateKey], floor: u32, pinned: Option<&CandidateKey>, states: &CandidateStates) -> RouteOutcome {
-        route(RouteInput { chain, floor, pinned, states, now: NOW, short_wait_ms: DEFAULT_SHORT_WAIT_MS })
+        route(RouteInput { chain, floor, pinned, states, now: NOW, short_wait_ms: DEFAULT_SHORT_WAIT_MS, busy: &HashMap::new() })
+    }
+
+    fn run_busy(chain: &[CandidateKey], pinned: Option<&CandidateKey>, states: &CandidateStates, busy: &HashMap<String, (u32, u32)>) -> RouteOutcome {
+        route(RouteInput { chain, floor: 0, pinned, states, now: NOW, short_wait_ms: DEFAULT_SHORT_WAIT_MS, busy })
     }
 
     fn dispatched(outcome: RouteOutcome) -> (CandidateKey, Option<u32>, String, Vec<SkippedCandidate>) {
@@ -411,5 +458,72 @@ mod tests {
         assert_eq!(floor, 3);
         let (cand, _, _, _) = dispatched(run(&c, floor, None, &CandidateStates::default()));
         assert_eq!(cand, k("c"));
+    }
+
+    fn busy(entries: &[(&str, u32, u32)]) -> HashMap<String, (u32, u32)> {
+        entries.iter().map(|(id, used, limit)| (id.to_string(), (*used, *limit))).collect()
+    }
+
+    #[test]
+    fn full_head_falls_through_to_next() {
+        let c = chain(&["a", "b"]);
+        let b = busy(&[("a", 2, 2)]);
+        let (cand, idx, _, skipped) = dispatched(run_busy(&c, None, &CandidateStates::default(), &b));
+        assert_eq!(cand, k("b"));
+        assert_eq!(idx, Some(1));
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].reason.contains("at capacity"));
+    }
+
+    #[test]
+    fn all_full_waits_30s_availability() {
+        let c = chain(&["a", "b"]);
+        let b = busy(&[("a", 2, 2), ("b", 1, 1)]);
+        let (kind, resume, _, reason) = waited(run_busy(&c, None, &CandidateStates::default(), &b));
+        assert_eq!(kind, WaitKind::Availability);
+        assert_eq!(resume, Some(NOW + 30_000));
+        assert!(reason.contains("at capacity"));
+    }
+
+    #[test]
+    fn pinned_full_waits_30s() {
+        let c = chain(&["a"]);
+        let b = busy(&[("a", 1, 1)]);
+        let pinned = k("a");
+        let (kind, resume, cand, reason) = waited(run_busy(&c, Some(&pinned), &CandidateStates::default(), &b));
+        assert_eq!(kind, WaitKind::Availability);
+        assert_eq!(resume, Some(NOW + 30_000));
+        assert_eq!(cand, Some(k("a")));
+        assert!(reason.contains("at capacity"));
+    }
+
+    #[test]
+    fn no_limit_unchanged() {
+        let c = chain(&["a", "b"]);
+        let b = busy(&[]);
+        let (cand, idx, _, _) = dispatched(run_busy(&c, None, &CandidateStates::default(), &b));
+        assert_eq!(cand, k("a"));
+        assert_eq!(idx, Some(0));
+    }
+
+    #[test]
+    fn full_head_does_not_trigger_short_wait() {
+        let c = chain(&["a", "b"]);
+        let mut states = CandidateStates::default();
+        block(&mut states, "a", FailureClass::RateLimited, Some(NOW + 5 * 60_000));
+        let b = busy(&[("a", 1, 1)]);
+        let (cand, _, _, _) = dispatched(run_busy(&c, None, &states, &b));
+        assert_eq!(cand, k("b"));
+    }
+
+    #[test]
+    fn blocked_and_full_candidate_uses_state_wait_time() {
+        let c = chain(&["a"]);
+        let mut states = CandidateStates::default();
+        block(&mut states, "a", FailureClass::RateLimited, Some(NOW + 2 * HOUR));
+        let b = busy(&[("a", 1, 1)]);
+        let (kind, resume, _, _) = waited(run_busy(&c, None, &states, &b));
+        assert_eq!(kind, WaitKind::Availability);
+        assert_eq!(resume, Some(NOW + 2 * HOUR));
     }
 }

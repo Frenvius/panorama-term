@@ -229,6 +229,7 @@ export interface OrchProvider {
   mainModel: string;
   fastModel: string;
   contextWindow?: number;
+  maxConcurrent?: number;
   efforts?: Effort[];
   hasKey: boolean;
 }

@@ -168,6 +168,20 @@ fn failure_tail(out: &ProcOutput) -> String {
     format!("exit code {:?} with no output", out.exit_code)
 }
 
+fn wait_for_slot(action: &'static str, provider_id: &str, limit: u32) -> crate::orch::slots::SlotGuard {
+    loop {
+        let orch_used = {
+            let guard = crate::orch::state().lock().unwrap_or_else(|e| e.into_inner());
+            crate::orch::running_by_profile(&guard).get(provider_id).copied().unwrap_or(0)
+        };
+        if let Some(slot) = crate::orch::slots::try_acquire(provider_id, limit.saturating_sub(orch_used)) {
+            return slot;
+        }
+        set_step(action, "Waiting for a free slot");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 pub fn run_oneshot(opts: OneShotOpts) -> Result<String, String> {
     let Some(base) = crate::panorama_dir() else {
         return Err("io:no panorama dir".to_string());
@@ -175,6 +189,19 @@ pub fn run_oneshot(opts: OneShotOpts) -> Result<String, String> {
     let action = opts.action;
     clear_progress(action);
     set_step(action, &format!("Starting {}", opts.provider));
+
+    let _slot: Option<crate::orch::slots::SlotGuard> = match opts.provider.as_str() {
+        "claude" | "codex" | "antigravity" => None,
+        id => {
+            let settings = crate::orch::settings::load(&base);
+            settings.providers.iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.max_concurrent)
+                .filter(|&limit| limit > 0)
+                .map(|limit| wait_for_slot(action, id, limit))
+        }
+    };
+
     let result = match opts.provider.as_str() {
         "claude" => run_oneshot_claude(action, &opts.model, &opts.prompt),
         "codex" => run_oneshot_codex(action, &opts.model, &opts.prompt),
