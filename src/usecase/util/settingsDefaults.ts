@@ -68,7 +68,7 @@ export const RESET_DESCRIPTIONS: Partial<Record<string, string>> = {
   terminal: 'Default shell and terminal font.',
   notifications: 'Toasts on, hidden over fullscreen apps, toast corner and display monitor.',
   agents: 'Model provider visibility list and idle compaction setting.',
-  orchestration: 'Worker tile visibility, orchestrate hint, and archive retention. Role chains and providers are not changed.',
+  orchestration: 'Worker tile visibility, orchestrate hint, and archive retention. Role chains are not changed.',
   aiActions: 'Default provider and model, and all action overrides.',
   shortcuts: 'All keyboard shortcuts back to their defaults.'
 };

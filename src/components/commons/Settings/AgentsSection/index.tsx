@@ -8,6 +8,8 @@ import { setProviderHidden, getSeenProviders, getHiddenProviders } from '~/useca
 import Group from '~/components/commons/Settings/Group';
 import Row from '~/components/commons/Settings/Row';
 import Switch from '~/components/commons/Settings/Switch';
+import ProvidersGroup from './ProvidersGroup';
+import AvailableAgentsGroup from './AvailableAgentsGroup';
 
 const AgentsSection = () => {
   const [idleCompact, setIdleCompact] = React.useState(() => getSetting(IDLE_COMPACTION_KEY, true));
@@ -29,6 +31,8 @@ const AgentsSection = () => {
 
   return (
     <>
+      <ProvidersGroup />
+      <AvailableAgentsGroup />
       <Group label="Model picker">
         {providers.length === 0 ? (
           <Row settingId="agents.modelPicker" label="No providers seen yet" description="Open a terminal running an agent that reports its models." />

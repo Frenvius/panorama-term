@@ -8,7 +8,7 @@ import { EFFORT_LABELS, EFFORT_VALUES } from '~/usecase/util/orch';
 import Button from '~/components/commons/Settings/Button';
 import Field, { Input } from '~/components/commons/Settings/Field';
 import Select from '~/components/commons/Settings/Select';
-import styles from '../styles.module.scss';
+import styles from '~/components/commons/Settings/AgentsSection/ProvidersGroup/styles.module.scss';
 
 interface ProviderFormProps {
   presets: OrchPreset[];
