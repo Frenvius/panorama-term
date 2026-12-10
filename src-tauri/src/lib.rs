@@ -222,6 +222,38 @@ fn start_gc_thread(root: PathBuf) {
     });
 }
 
+// A job without BREAKAWAY_OK (cargo run puts the dev app in one) kills the host when the app is
+// rebuilt. Processes created by WMI are parented by WmiPrvSE, outside any job of the caller.
+#[cfg(windows)]
+fn spawn_outside_job(host: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let command_line = format!(
+        "cmd.exe /d /c set \"PANORAMA_HOST_PORT={}\" && set \"PANORAMA_SIDECAR_PORT={}\" && start \"\" /b \"{}\"",
+        host_port(),
+        sidecar_port(),
+        host.display()
+    );
+    let script = format!(
+        "$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{{ShowWindow=[uint16]0}}; \
+         (Invoke-CimMethod -ClassName Win32_Process -MethodName Create \
+         -Arguments @{{CommandLine='{}'; ProcessStartupInformation=$s}}).ReturnValue",
+        command_line.replace('\'', "''")
+    );
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if code == "0" {
+        Ok(())
+    } else {
+        Err(format!("Win32_Process.Create returned '{code}': {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
 fn spawn_sidecar() {
     let dir = sidecar_dir();
     remove_retired_files(&dir);
@@ -283,7 +315,15 @@ fn spawn_sidecar() {
         let base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
         let mut cmd = make();
         cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB);
-        if cmd.spawn().is_err() {
+        if let Err(e) = cmd.spawn() {
+            eprintln!("[panorama] host breakaway from job denied ({e}), spawning via WMI");
+            match spawn_outside_job(&host) {
+                Ok(()) => {
+                    start_gc_thread(root);
+                    return;
+                }
+                Err(e) => eprintln!("[panorama] WMI host spawn failed: {e}, host will die with this job"),
+            }
             let mut fallback = make();
             fallback.creation_flags(base);
             if let Err(e) = fallback.spawn() {
