@@ -562,6 +562,8 @@ mod tests {
 
     fn git_cmd(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
+            .env("GIT_EDITOR", "true")
+            .env("GIT_MERGE_AUTOEDIT", "no")
             .args(["-C", dir.to_str().unwrap()])
             .args(args)
             .status()

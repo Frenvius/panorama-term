@@ -4822,7 +4822,20 @@ pub(crate) fn run_status_json(target: Option<Arc<Session>>) -> String {
     }
 }
 
+pub(crate) struct RunSpec<'a> {
+    pub kind: &'a str,
+    pub tile: &'a str,
+    pub cwd: &'a str,
+    pub cmd: &'a str,
+    pub extra_env: Vec<(String, String)>,
+}
+
 pub(crate) async fn run_start_json(kind: &str, tile: &str, cwd: &str, cmd: &str) -> String {
+    run_start_spec_json(RunSpec { kind, tile, cwd, cmd, extra_env: Vec::new() }).await
+}
+
+pub(crate) async fn run_start_spec_json(spec: RunSpec<'_>) -> String {
+    let RunSpec { kind, tile, cwd, cmd, extra_env } = spec;
     if cwd.is_empty() || cmd.is_empty() || tile.is_empty() {
         return serde_json::json!({ "error": "cwd, cmd and tile required" }).to_string();
     }
@@ -4845,7 +4858,7 @@ pub(crate) async fn run_start_json(kind: &str, tile: &str, cwd: &str, cmd: &str)
         attach_only: false,
         watch_only: false,
         remote: false,
-        extra_env: Vec::new(),
+        extra_env,
     };
     match get_or_create(&params).await {
         Ok(_) => run_status_json(run_lookup_tile(kind, tile)),

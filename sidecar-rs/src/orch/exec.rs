@@ -33,6 +33,14 @@ impl RunOutcome {
 }
 
 const HOST_CHECK_EVERY: u32 = 8;
+
+fn headless_git_env() -> Vec<(String, String)> {
+    [("GIT_EDITOR", "true"), ("GIT_MERGE_AUTOEDIT", "no"), ("GIT_TERMINAL_PROMPT", "0")]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
 pub(crate) const LOST_EXIT_NOTE: &str = "[panorama] the process ended but its exit code never reached the brain";
 
 pub(crate) async fn run_to_exit(input: RunToExitInput) -> Result<RunOutcome, String> {
@@ -87,7 +95,13 @@ impl ExecBackend for LiveRunner {
         let cmd = cmd.to_string();
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
-                let res = crate::run_start_json("build", &tile, &cwd, &cmd).await;
+                let res = crate::run_start_spec_json(crate::RunSpec {
+                    kind: "build",
+                    tile: &tile,
+                    cwd: &cwd,
+                    cmd: &cmd,
+                    extra_env: headless_git_env(),
+                }).await;
                 let v: serde_json::Value = serde_json::from_str(&res).unwrap_or_default();
                 if let Some(e) = v.get("error").and_then(|v| v.as_str()) {
                     return Err(e.to_string());
