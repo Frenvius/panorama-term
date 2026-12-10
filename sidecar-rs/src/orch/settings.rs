@@ -224,6 +224,30 @@ pub fn presets() -> &'static [ProviderPreset] {
     PRESETS
 }
 
+pub fn is_local_url(url: &str) -> bool {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = host_port.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let host = host.to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "::1"
+        || host == "0.0.0.0"
+        || host.starts_with("127.")
+}
+
+pub const LOCAL_PROVIDER_TOKEN: &str = "local";
+
+pub fn provider_token(provider: &OrchProvider, base: Option<&Path>) -> Option<String> {
+    crate::orch::secrets::get(&provider.id, base)
+        .or_else(|| is_local_url(&provider.base_url).then(|| LOCAL_PROVIDER_TOKEN.to_string()))
+}
+
 pub fn settings_path(base: &Path) -> std::path::PathBuf {
     base.join("orch").join("settings.json")
 }
@@ -312,6 +336,16 @@ mod tests {
         assert!(settings.providers.is_empty());
         assert!(!settings.show_worker_tiles);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn local_url_detection() {
+        for url in ["http://localhost:11434", "http://127.0.0.1:1234/v1", "http://[::1]:8080", "localhost:4000", "http://LOCALHOST", "http://0.0.0.0:11434", "http://api.localhost"] {
+            assert!(is_local_url(url), "{url} should be local");
+        }
+        for url in ["https://api.deepseek.com/anthropic", "http://192.168.0.10:11434", "https://localhost.example.com", ""] {
+            assert!(!is_local_url(url), "{url} should not be local");
+        }
     }
 
     #[test]

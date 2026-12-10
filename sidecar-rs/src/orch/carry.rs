@@ -56,8 +56,8 @@ pub(crate) fn checkpoint_previous(input: CheckpointInput) -> Result<Option<Check
         return Ok(None);
     }
     if dirty {
-        let message = format!("checkpoint: {} {}", previous.id, class_label(previous));
-        if let Err(e) = git::commit_leftovers(worktree, &message) {
+        let message = "wip: partial work";
+        if let Err(e) = git::commit_leftovers(worktree, message) {
             if !git::status_porcelain(worktree)?.trim().is_empty() {
                 return Err(e);
             }
@@ -160,7 +160,7 @@ mod tests {
         let message = String::from_utf8_lossy(
             &std::process::Command::new("git").args(["-C", &old_wt, "log", "-1", "--format=%s"]).output().unwrap().stdout,
         ).trim().to_string();
-        assert_eq!(message, "checkpoint: r1.t1.1 quota_exhausted");
+        assert_eq!(message, "wip: partial work");
         assert!(git::status_porcelain(&old_wt).unwrap().trim().is_empty());
         assert!(cp.diff_stat.contains("work.txt"));
 

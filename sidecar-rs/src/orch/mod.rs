@@ -2521,14 +2521,14 @@ async fn commit_worker_leftovers(run_id: &str, dispatch_id: &str) {
                 return None;
             }
             let title = entry.tasks.get(&d.task_id).map(|t| t.title.clone()).unwrap_or_default();
-            Some((d.worktree.clone()?, format!("orch({}): {title}", d.task_id)))
+            Some((d.worktree.clone()?, title))
         })
     };
-    let Some((wt, message)) = target else { return };
+    let Some((wt, title)) = target else { return };
     let _ = tokio::task::spawn_blocking(move || {
         let dirty = crate::orch::git::status_porcelain(&wt).map(|s| !s.trim().is_empty()).unwrap_or(false);
         if dirty {
-            if let Err(e) = crate::orch::git::commit_leftovers(&wt, &message) {
+            if let Err(e) = commit_task_changes(&wt, &title) {
                 eprintln!("[orch] commit_leftovers failed: {e}");
             }
         }
@@ -2536,7 +2536,7 @@ async fn commit_worker_leftovers(run_id: &str, dispatch_id: &str) {
 }
 
 async fn worker_done_side_effects(run_id: String, dispatch_id: String, verification: Option<VerificationFlight>) {
-    let (wt_path, base_sha, commit_msg, task_id, tile_id, dispatch_profile, repo, task_workspace) = {
+    let (wt_path, base_sha, task_title, task_id, tile_id, dispatch_profile, repo, task_workspace) = {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
         let entry = match guard.runs.get(&run_id) {
             Some(e) => e,
@@ -2552,7 +2552,7 @@ async fn worker_done_side_effects(run_id: String, dispatch_id: String, verificat
         let dispatch_profile = d.profile.clone();
         let title = entry.tasks.get(&task_id).map(|t| t.title.clone()).unwrap_or_default();
         let workspace = entry.tasks.get(&task_id).and_then(|t| t.workspace.clone());
-        (wt, entry.run.base_sha.clone(), format!("orch({task_id}): {title}"), task_id, tile_id, dispatch_profile, entry.run.repo.clone(), workspace)
+        (wt, entry.run.base_sha.clone(), title, task_id, tile_id, dispatch_profile, entry.run.repo.clone(), workspace)
     };
 
     let Some(wt) = wt_path else {
@@ -2595,7 +2595,7 @@ async fn worker_done_side_effects(run_id: String, dispatch_id: String, verificat
     let result = tokio::task::spawn_blocking(move || -> (Option<String>, Vec<String>) {
         let status = crate::orch::git::status_porcelain(&wt).unwrap_or_default();
         if !status.trim().is_empty() {
-            if let Err(e) = crate::orch::git::commit_leftovers(&wt, &commit_msg) {
+            if let Err(e) = commit_task_changes(&wt, &task_title) {
                 eprintln!("[orch] commit_leftovers failed: {e}");
             }
         }
@@ -5912,7 +5912,7 @@ async fn handle_provider_test(body: &[u8]) -> String {
         return err_resp("not_found", "provider not found");
     };
     let url = format!("{}/v1/messages", provider.base_url.trim_end_matches('/'));
-    let Some(key) = secrets::get(&id, Some(&base)) else {
+    let Some(key) = settings::provider_token(provider, Some(&base)) else {
         return ok_resp(serde_json::json!({ "reachable": false, "message": "no API key stored" }));
     };
     let fast_model = provider.fast_model.clone();
@@ -5967,8 +5967,8 @@ async fn handle_agent_list(body: &[u8]) -> String {
         if profile.provider {
             let provider = s.providers.iter().find(|p| p.id == profile.id);
             let label = provider.map(|p| p.label.as_str()).unwrap_or(&profile.id).to_string();
-            let has_key = secrets::get(&profile.id, Some(&base)).is_some();
-            let available = has_key && crate::command_exists("claude");
+            let has_token = provider.is_some_and(|p| settings::provider_token(p, Some(&base)).is_some());
+            let available = has_token && crate::command_exists("claude");
             let hidden = s.hidden_agents.contains(&profile.id);
             let main = provider.map(|p| p.main_model.clone()).unwrap_or_default();
             let fast = provider.map(|p| p.fast_model.clone()).unwrap_or_default();
@@ -6065,20 +6065,9 @@ async fn handle_ai_commit_message(body: &[u8]) -> String {
     let Some(base) = crate::panorama_dir() else {
         return err_resp("io", "no panorama dir");
     };
-    let s = settings::load(&base);
-    let (provider, model) = ai::resolve_ai_target(&s, Some("commitMessage"));
 
-    let prompt = format!(
-        "Write a single-line semantic commit message for this diff.\n\
-         Format: type: description\n\
-         Rules: under 72 chars, English, no body, no quotes.\n\
-         Return ONLY the commit message line, nothing else.\n\n\
-         {diff}"
-    );
-
-    match tokio::task::spawn_blocking(move || ai::run_oneshot(ai::OneShotOpts { action: "commitMessage", provider, model, prompt })).await {
-        Ok(Ok(raw)) => {
-            let message = ai::clean_commit_message(&raw);
+    match tokio::task::spawn_blocking(move || ai_commit_message(&base, &diff)).await {
+        Ok(Ok(message)) => {
             if message.is_empty() {
                 return err_resp("bad_response", "AI returned empty commit message");
             }
@@ -6087,6 +6076,37 @@ async fn handle_ai_commit_message(body: &[u8]) -> String {
         Ok(Err(e)) => err_from_str(&e),
         Err(_) => err_resp("io", "spawn_blocking panic"),
     }
+}
+
+fn ai_commit_message(base: &std::path::Path, diff: &str) -> Result<String, String> {
+    let s = settings::load(base);
+    let (provider, model) = ai::resolve_ai_target(&s, Some("commitMessage"));
+    let prompt = format!(
+        "Write a single-line semantic commit message for this diff.\n\
+         Format: type: description\n\
+         Rules: under 72 chars, English, no body, no quotes.\n\
+         Return ONLY the commit message line, nothing else.\n\n\
+         {diff}"
+    );
+    let raw = ai::run_oneshot(ai::OneShotOpts { action: "commitMessage", provider, model, prompt })?;
+    Ok(ai::clean_commit_message(&raw))
+}
+
+// Task commits end up in the user's history once the integration branch is merged, so the
+// message describes the change itself and never carries run or task ids.
+fn commit_task_changes(worktree: &str, task_title: &str) -> Result<(), String> {
+    crate::orch::git::stage_all(worktree)?;
+    let generated = crate::panorama_dir()
+        .and_then(|base| {
+            let diff = build_commit_diff(worktree, &[]).ok().filter(|d| !d.trim().is_empty())?;
+            ai_commit_message(&base, &diff).ok()
+        })
+        .filter(|m| !m.is_empty());
+    let message = generated.unwrap_or_else(|| {
+        let title = task_title.trim();
+        if title.is_empty() { "chore: apply changes".to_string() } else { title.to_string() }
+    });
+    crate::orch::git::commit_leftovers(worktree, &message)
 }
 
 fn build_commit_diff(repo: &str, files: &[String]) -> Result<String, String> {

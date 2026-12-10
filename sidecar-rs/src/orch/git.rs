@@ -107,9 +107,18 @@ fn git_committing(path: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     git(path, &full)
 }
 
+pub(crate) fn stage_all(path: &str) -> Result<(), String> {
+    git(path, &["add", "-A"]).map(|_| ())
+}
+
 pub(crate) fn commit_leftovers(path: &str, message: &str) -> Result<(), String> {
-    git(path, &["add", "-A"])?;
+    stage_all(path)?;
     git_committing(path, &["commit", "-m", message]).map(|_| ())
+}
+
+fn tip_subject(path: &str, branch: &str) -> Option<String> {
+    let raw = git(path, &["log", "-1", "--format=%s", branch]).ok()?;
+    Some(String::from_utf8_lossy(&raw).trim().to_string()).filter(|s| !s.is_empty())
 }
 
 pub(crate) fn head_sha(path: &str) -> Result<String, String> {
@@ -138,7 +147,12 @@ pub(crate) enum MergeOutcome {
 }
 
 pub(crate) fn merge_no_ff(path: &str, branch: &str) -> Result<MergeOutcome, String> {
-    match git_committing(path, &["merge", "--no-ff", "--no-edit", branch]) {
+    let subject = tip_subject(path, branch);
+    let args = match subject.as_deref() {
+        Some(message) => vec!["merge", "--no-ff", "-m", message, branch],
+        None => vec!["merge", "--no-ff", "--no-edit", branch],
+    };
+    match git_committing(path, &args) {
         Ok(_) => {
             let sha = head_sha(path)?;
             Ok(MergeOutcome::Success(sha))
@@ -489,7 +503,7 @@ mod tests {
         let status_before = status_porcelain(&path).unwrap();
         assert!(!status_before.trim().is_empty(), "must be dirty before commit");
 
-        commit_leftovers(&path, "orch(t1): test task").expect("commit_leftovers");
+        commit_leftovers(&path, "feat: test task").expect("commit_leftovers");
 
         let status_after = status_porcelain(&path).unwrap();
         assert!(status_after.trim().is_empty(), "must be clean after commit");
@@ -518,6 +532,7 @@ mod tests {
         let outcome = merge_no_ff(&int_path, &br).expect("merge");
         assert!(matches!(outcome, MergeOutcome::Success(_)), "clean merge should succeed");
         assert!(Path::new(&format!("{int_path}/work.txt")).exists(), "work.txt visible after merge");
+        assert_eq!(tip_subject(&int_path, "HEAD"), tip_subject(&wt, "HEAD"), "merge reuses the task commit subject");
         std::fs::remove_dir_all(&repo).ok();
     }
 

@@ -217,7 +217,7 @@ pub fn load_profiles(base: &Path) -> Vec<Profile> {
 
     let settings = crate::orch::settings::load(base);
     for provider in &settings.providers {
-        let profile = provider_to_profile(provider);
+        let profile = provider_to_profile(provider, Some(base));
         map.insert(profile.id.clone(), profile);
     }
 
@@ -230,13 +230,21 @@ pub fn load_profiles(base: &Path) -> Vec<Profile> {
     result
 }
 
-fn provider_to_profile(provider: &crate::orch::settings::OrchProvider) -> Profile {
+fn provider_to_profile(provider: &crate::orch::settings::OrchProvider, base: Option<&Path>) -> Profile {
     let claude_base = built_ins().into_iter().find(|p| p.id == "claude")
         .expect("built-in claude profile must exist");
 
+    let keyless_local = crate::orch::settings::is_local_url(&provider.base_url)
+        && crate::orch::secrets::get(&provider.id, base).is_none();
+    let auth_token = if keyless_local {
+        format!("literal:{}", crate::orch::settings::LOCAL_PROVIDER_TOKEN)
+    } else {
+        format!("secret:{}", provider.id)
+    };
+
     let mut env = HashMap::new();
     env.insert("ANTHROPIC_BASE_URL".into(), format!("literal:{}", provider.base_url));
-    env.insert("ANTHROPIC_AUTH_TOKEN".into(), format!("secret:{}", provider.id));
+    env.insert("ANTHROPIC_AUTH_TOKEN".into(), auth_token);
     env.insert("ANTHROPIC_API_KEY".into(), "literal:".into());
     env.insert("ANTHROPIC_MODEL".into(), format!("literal:{}", provider.main_model));
     env.insert("ANTHROPIC_DEFAULT_OPUS_MODEL".into(), format!("literal:{}", provider.main_model));
@@ -484,11 +492,27 @@ mod tests {
             main_model: "fast-model".into(),
             fast_model: "fast-model".into(),
         };
-        let profile = super::provider_to_profile(&provider);
+        let profile = super::provider_to_profile(&provider, None);
         let token_val = profile.env.get("ANTHROPIC_AUTH_TOKEN").expect("ANTHROPIC_AUTH_TOKEN must be set");
         assert!(token_val.starts_with("secret:"), "token must use secret: prefix, got {token_val}");
         assert_eq!(token_val, "secret:myprovider");
         assert!(profile.provider);
+    }
+
+    #[test]
+    fn keyless_local_provider_gets_placeholder_token() {
+        let dir = tmp_dir("local-provider");
+        let provider = crate::orch::settings::OrchProvider {
+            id: "ollama".into(),
+            preset: "custom".into(),
+            label: "Ollama".into(),
+            base_url: "http://localhost:11434".into(),
+            main_model: "qwen3-coder".into(),
+            fast_model: "qwen3-coder".into(),
+        };
+        let profile = super::provider_to_profile(&provider, Some(&dir));
+        assert_eq!(profile.env.get("ANTHROPIC_AUTH_TOKEN").map(String::as_str), Some("literal:local"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -569,7 +593,7 @@ mod tests {
             main_model: "fast-model".into(),
             fast_model: "fast-model".into(),
         };
-        let p = super::provider_to_profile(&provider);
+        let p = super::provider_to_profile(&provider, None);
         let tokens = build_command_line(&p, Some("sonnet"), None);
         assert!(tokens.contains(&"sonnet".to_string()), "provider profile must not map alias");
     }
