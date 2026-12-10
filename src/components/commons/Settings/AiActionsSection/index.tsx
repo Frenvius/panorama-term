@@ -14,16 +14,19 @@ const DEFAULT_AI_ACTIONS = {
   overrides: {} as Record<string, AiTarget>
 };
 
-const buildProviderOptions = (providers: OrchProvider[]) => [
-  { value: 'claude', label: 'Claude Code' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'antigravity', label: 'Antigravity' },
-  ...providers.map((p) => ({ value: p.id, label: p.label }))
-];
+const buildProviderOptions = (providers: OrchProvider[], hiddenAgents: string[], selected: string) => {
+  const options = [
+    { value: 'claude', label: 'Claude Code' },
+    { value: 'codex', label: 'Codex' },
+    { value: 'antigravity', label: 'Antigravity' },
+    ...providers.map((p) => ({ value: p.id, label: p.label }))
+  ];
+  return options.filter((o) => o.value === selected || !hiddenAgents.includes(o.value));
+};
 
-const buildOverrideOptions = (providers: OrchProvider[]) => [
+const buildOverrideOptions = (providers: OrchProvider[], hiddenAgents: string[], selected: string) => [
   { value: '', label: 'Use default' },
-  ...buildProviderOptions(providers)
+  ...buildProviderOptions(providers, hiddenAgents, selected)
 ];
 
 const defaultModelFor = (provider: string): string => (provider === 'claude' ? 'haiku' : '');
@@ -52,15 +55,20 @@ interface TargetControlProps {
   target: AiTarget;
   agents: OrchAgent[];
   providers: OrchProvider[];
+  hiddenAgents: string[];
   onChange: (t: AiTarget) => void;
 }
 
-const TargetControl = ({ target, agents, providers, onChange }: TargetControlProps) => {
+const TargetControl = ({ target, agents, providers, hiddenAgents, onChange }: TargetControlProps) => {
   const onProvider = (v: string) => onChange({ provider: v, model: defaultModelFor(v) });
 
   return (
     <div className={styles.targetControl}>
-      <Select options={buildProviderOptions(providers)} value={target.provider} onChange={onProvider} />
+      <Select
+        options={buildProviderOptions(providers, hiddenAgents, target.provider)}
+        value={target.provider}
+        onChange={onProvider}
+      />
       <ModelField target={target} agents={agents} onChange={onChange} />
     </div>
   );
@@ -70,15 +78,20 @@ interface OverrideControlProps {
   override: AiTarget | undefined;
   agents: OrchAgent[];
   providers: OrchProvider[];
+  hiddenAgents: string[];
   onChange: (t: AiTarget | undefined) => void;
 }
 
-const OverrideControl = ({ override, agents, providers, onChange }: OverrideControlProps) => {
+const OverrideControl = ({ override, agents, providers, hiddenAgents, onChange }: OverrideControlProps) => {
   const onProvider = (v: string) => onChange(v ? { provider: v, model: defaultModelFor(v) } : undefined);
 
   return (
     <div className={styles.targetControl}>
-      <Select options={buildOverrideOptions(providers)} value={override?.provider ?? ''} onChange={onProvider} />
+      <Select
+        options={buildOverrideOptions(providers, hiddenAgents, override?.provider ?? '')}
+        value={override?.provider ?? ''}
+        onChange={onProvider}
+      />
       {override && <ModelField target={override} agents={agents} onChange={onChange} />}
     </div>
   );
@@ -129,7 +142,13 @@ const AiActionsSection = () => {
           description="Used when no action-specific provider is set."
           stacked
         >
-          <TargetControl target={aiActions.default} agents={agents} providers={providers} onChange={saveDefault} />
+          <TargetControl
+            target={aiActions.default}
+            agents={agents}
+            providers={providers}
+            hiddenAgents={settings.hiddenAgents}
+            onChange={saveDefault}
+          />
         </Row>
       </Group>
       <Group label="Actions">
@@ -139,7 +158,13 @@ const AiActionsSection = () => {
           description="Provider for generating commit messages."
           stacked
         >
-          <OverrideControl override={aiActions.overrides.commitMessage} agents={agents} providers={providers} onChange={saveCommit} />
+          <OverrideControl
+            override={aiActions.overrides.commitMessage}
+            agents={agents}
+            providers={providers}
+            hiddenAgents={settings.hiddenAgents}
+            onChange={saveCommit}
+          />
         </Row>
         <Row
           settingId="aiActions.tidy"
@@ -147,7 +172,13 @@ const AiActionsSection = () => {
           description="Provider for the tidy layout action."
           stacked
         >
-          <OverrideControl override={aiActions.overrides.tidy} agents={agents} providers={providers} onChange={saveTidy} />
+          <OverrideControl
+            override={aiActions.overrides.tidy}
+            agents={agents}
+            providers={providers}
+            hiddenAgents={settings.hiddenAgents}
+            onChange={saveTidy}
+          />
         </Row>
       </Group>
     </>

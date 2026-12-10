@@ -5,6 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::orch::cli_env::{cli_command, kill_tree};
+use crate::orch::model::{clamp_effort, Effort};
 use crate::orch::settings::{AiActions, AiTarget, OrchSettings};
 
 pub struct OneShotOpts {
@@ -287,6 +288,10 @@ fn agy_result(stdout: &str) -> Option<Result<String, String>> {
     Some(Err(format!("nonzero_exit:{}", r["error"].as_str().unwrap_or("agy failed"))))
 }
 
+fn oneshot_effort(allowed: Option<&[Effort]>) -> Effort {
+    clamp_effort(allowed, Effort::Low)
+}
+
 fn run_oneshot_custom(action: &'static str, provider_id: &str, model: &str, prompt: &str, base: &Path) -> Result<String, String> {
     const NON_CLAUDE_BUILT_INS: &[&str] = &["codex", "pi", "kimi", "opencode"];
     if NON_CLAUDE_BUILT_INS.contains(&provider_id) {
@@ -298,6 +303,9 @@ fn run_oneshot_custom(action: &'static str, provider_id: &str, model: &str, prom
 
     let resolved_env = crate::orch::profiles::resolve_env(&profile.env, Some(base));
 
+    let settings = crate::orch::settings::load(base);
+    let effort = oneshot_effort(settings.allowed_efforts(provider_id));
+
     let mut cmd = cli_command("claude");
     cmd.args([
         "-p", "--output-format", "text",
@@ -306,6 +314,7 @@ fn run_oneshot_custom(action: &'static str, provider_id: &str, model: &str, prom
     if !model.is_empty() {
         cmd.args(["--model", model]);
     }
+    cmd.args(["--effort", effort.as_str()]);
     cmd.env("CLAUDE_CODE_PLUGIN_DIRS", "");
     for (k, v) in resolved_env {
         cmd.env(k, v);
@@ -545,6 +554,23 @@ mod tests {
         .expect("oneshot should succeed");
         eprintln!("real codex output:\n{out}");
         assert!(out.to_lowercase().contains("hello"));
+    }
+
+    #[test]
+    fn oneshot_effort_defaults_to_low_when_unrestricted() {
+        assert_eq!(oneshot_effort(None), Effort::Low);
+    }
+
+    #[test]
+    fn oneshot_effort_clamps_low_to_nearest_allowed() {
+        let allowed = [Effort::Medium, Effort::High];
+        assert_eq!(oneshot_effort(Some(&allowed)), Effort::Medium);
+    }
+
+    #[test]
+    fn oneshot_effort_keeps_low_when_allowed() {
+        let allowed = [Effort::Low, Effort::High, Effort::Xhigh];
+        assert_eq!(oneshot_effort(Some(&allowed)), Effort::Low);
     }
 
     #[test]
