@@ -101,6 +101,7 @@ const toFullPath = (root: string, filePath: string): string => {
 const PanelToolbar = (props: PanelToolbarProps) => {
   const { tile, noteTab, agentType, diff, handlers } = props;
   const isTerm = tile.type === 'term';
+  const isChat = tile.type === 'chat';
   const isNote = tile.type === 'note';
   const isCode = tile.type === 'code';
   const isEditor = tile.type === 'editor';
@@ -129,9 +130,9 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     return () => clearTimeout(timer);
   }, [restarting]);
 
-  const termCwd = isTerm ? tile.cwd : undefined;
-  const repo = useRepoState(termCwd);
-  const branches = useBranches(termCwd, branchAnchor !== null, repo);
+  const repoCwd = isTerm || isChat ? tile.cwd : undefined;
+  const repo = useRepoState(repoCwd);
+  const branches = useBranches(repoCwd, branchAnchor !== null, repo);
   const repoLabel = repo ? (repo.branch ?? repo.head ?? undefined) : undefined;
   const branchLabel = repo ? repoLabel : tile.branch;
 
@@ -423,7 +424,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
 
   return (
     <div className={toolbarClass} style={toolbarStyle}>
-      {isTerm && (
+      {(isTerm || isChat) && (
         <>
           {(tile.runCwd || tile.cwd) && (
             <div className={styles.pathGroup}>
@@ -472,7 +473,11 @@ const PanelToolbar = (props: PanelToolbarProps) => {
               <ChevronDown size={10} strokeWidth={2} />
             </button>
           )}
+        </>
+      )}
 
+      {isTerm && (
+        <>
           <span className={styles.toolbarSpacer} />
 
           {!runView && diff && (
