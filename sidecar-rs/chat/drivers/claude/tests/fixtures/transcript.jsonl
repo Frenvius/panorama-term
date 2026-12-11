@@ -1,0 +1,8 @@
+{"type":"file-history-snapshot","messageId":"snap-1","snapshot":{}}
+{"type":"user","isMeta":true,"message":{"role":"user","content":"<system-reminder>hidden</system-reminder>"}}
+{"type":"user","cwd":"D:\\workspace\\demo","sessionId":"sess-claude-1","message":{"role":"user","content":"List the files in src"}}
+{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"text","text":"Checking src now."},{"type":"tool_use","id":"toolu-1","name":"Glob","input":{"pattern":"src/*"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-1","content":"src/main.rs\nsrc/lib.rs","is_error":false}]}}
+{"type":"assistant","message":{"id":"msg-2","role":"assistant","content":[{"type":"text","text":"Found main.rs and lib.rs."}]}}
+{"type":"user","message":{"role":"user","content":"[Request interrupted by user]"}}
+{"type":"ai-title","aiTitle":"List src files"}

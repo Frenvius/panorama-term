@@ -1,0 +1,9 @@
+{"timestamp":"2026-12-06T07:00:00Z","type":"session_meta","payload":{"id":"codex-thread-1","cwd":"D:\\workspace\\demo","model_provider":"openai"}}
+{"timestamp":"2026-12-06T07:00:01Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<instructions>system rules</instructions>"}]}}
+{"timestamp":"2026-12-06T07:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd</environment_context>"}]}}
+{"timestamp":"2026-12-06T07:00:03Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check cargo status"}]}}
+{"timestamp":"2026-12-06T07:00:04Z","type":"response_item","payload":{"type":"reasoning","id":"rs-1","summary":[{"type":"summary_text","text":"Running cargo check"}]}}
+{"timestamp":"2026-12-06T07:00:05Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call-1","name":"exec","input":"{\"command\":\"cargo check\"}"}}
+{"timestamp":"2026-12-06T07:00:06Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-1","output":"Finished dev profile"}}
+{"timestamp":"2026-12-06T07:00:07Z","type":"response_item","payload":{"type":"message","id":"msg-1","role":"assistant","content":[{"type":"output_text","text":"Cargo check passed."}]}}
+{"timestamp":"2026-12-06T07:00:08Z","type":"event_msg","payload":{"type":"turn_aborted"}}

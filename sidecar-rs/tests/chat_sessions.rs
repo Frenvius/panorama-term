@@ -1,0 +1,394 @@
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use chat_session::{
+    AgentSelection, Driver, DriverCommand, DriverError, DriverSession, PermissionMode, Provider,
+    SessionEvent, SessionId, SessionStatus, StartRequest, TurnRequest, TurnSelection,
+};
+use sidecar::chat_sessions::{ChatSessions, DriverStarter, OpenRequest};
+
+#[derive(Clone, Debug, PartialEq)]
+struct StartCall {
+    provider: Provider,
+    account: Option<String>,
+    resume: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeInput {
+    provider: Provider,
+    text: String,
+}
+
+#[derive(Default)]
+struct FakeState {
+    starts: Mutex<Vec<StartCall>>,
+    inputs: Mutex<Vec<FakeInput>>,
+    interrupts: Mutex<usize>,
+    released: Mutex<bool>,
+}
+
+struct FakeDriver {
+    state: Arc<FakeState>,
+    provider: Provider,
+    start_events: Vec<SessionEvent>,
+    hold: bool,
+}
+
+impl Driver for FakeDriver {
+    fn start(&self, _request: StartRequest) -> Result<DriverSession, DriverError> {
+        let (events_tx, events_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        let state = self.state.clone();
+        let provider = self.provider;
+        let start_events = self.start_events.clone();
+        let hold = self.hold;
+        thread::Builder::new()
+            .name("fake-driver".to_string())
+            .spawn(move || run_fake(command_rx, events_tx, state, provider, start_events, hold))
+            .map_err(|error| DriverError::Unavailable(error.to_string()))?;
+        Ok(DriverSession::new(events_rx, command_tx))
+    }
+}
+
+fn run_fake(
+    commands_rx: mpsc::Receiver<DriverCommand>,
+    events_tx: mpsc::Sender<SessionEvent>,
+    state: Arc<FakeState>,
+    provider: Provider,
+    start_events: Vec<SessionEvent>,
+    hold: bool,
+) {
+    for event in start_events {
+        if events_tx.send(event).is_err() {
+            return;
+        }
+    }
+    while let Ok(command) = commands_rx.recv() {
+        match command {
+            DriverCommand::Send(input) => {
+                state.inputs.lock().unwrap().push(FakeInput {
+                    provider,
+                    text: input.text.clone(),
+                });
+                if events_tx.send(SessionEvent::UserMessage { text: input.text.clone() }).is_err() {
+                    return;
+                }
+                if events_tx.send(SessionEvent::TurnStarted).is_err() {
+                    return;
+                }
+                if hold {
+                    loop {
+                        if *state.released.lock().unwrap() {
+                            break;
+                        }
+                        match commands_rx.recv_timeout(Duration::from_millis(5)) {
+                            Ok(DriverCommand::Interrupt) => {
+                                *state.interrupts.lock().unwrap() += 1;
+                                if events_tx.send(SessionEvent::TurnInterrupted).is_err() {
+                                    return;
+                                }
+                            }
+                            Ok(DriverCommand::Shutdown) => return,
+                            Ok(_) => {}
+                            Err(_) => {}
+                        }
+                    }
+                }
+                if events_tx
+                    .send(SessionEvent::TurnCompleted {
+                        usage: None,
+                        cost_usd: None,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            DriverCommand::Interrupt => {
+                *state.interrupts.lock().unwrap() += 1;
+                if events_tx.send(SessionEvent::TurnInterrupted).is_err() {
+                    return;
+                }
+            }
+            DriverCommand::ResolvePermission { .. } => {}
+            DriverCommand::Shutdown => break,
+        }
+    }
+}
+
+fn session_started(id: &str, model: &str) -> SessionEvent {
+    SessionEvent::SessionStarted {
+        provider_session_id: id.to_string(),
+        model: Some(model.to_string()),
+    }
+}
+
+fn fake_starter(
+    state: Arc<FakeState>,
+    claude_thread: Option<&'static str>,
+    codex_thread: Option<&'static str>,
+    claude_hold: bool,
+) -> DriverStarter {
+    Arc::new(move |provider: Provider, account: Option<&str>, request: StartRequest| {
+        state.starts.lock().unwrap().push(StartCall {
+            provider,
+            account: account.map(str::to_string),
+            resume: request.resume.clone(),
+        });
+        let (start_events, hold) = match provider {
+            Provider::Claude => (
+                claude_thread
+                    .map(|id| session_started(id, "sonnet"))
+                    .into_iter()
+                    .collect(),
+                claude_hold,
+            ),
+            Provider::Codex => (
+                codex_thread
+                    .map(|id| session_started(id, "gpt-5"))
+                    .into_iter()
+                    .collect(),
+                false,
+            ),
+            Provider::Antigravity => (Vec::new(), false),
+        };
+        Ok(FakeDriver {
+            state: state.clone(),
+            provider,
+            start_events,
+            hold,
+        }
+        .start(request)?)
+    })
+}
+
+fn test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "panorama-chat-sessions-{name}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn selection(provider: Provider, account: Option<&str>) -> AgentSelection {
+    AgentSelection {
+        provider,
+        account: account.map(str::to_string),
+        model: None,
+        effort: None,
+        permission_mode: PermissionMode::Ask,
+    }
+}
+
+fn turn(provider: Provider, account: Option<&str>, text: &str) -> TurnRequest {
+    TurnRequest {
+        text: text.to_string(),
+        images: Vec::new(),
+        provider,
+        account: account.map(str::to_string),
+        selection: TurnSelection {
+            model: None,
+            effort: None,
+            permission_mode: PermissionMode::Ask,
+        },
+    }
+}
+
+async fn wait_until(condition: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if condition() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("condition was not met within 10s");
+}
+
+fn status_of(mgr: &Arc<ChatSessions>, id: SessionId) -> SessionStatus {
+    mgr.list()
+        .into_iter()
+        .find(|session| session.id == id)
+        .map(|session| session.status)
+        .unwrap_or(SessionStatus::Idle)
+}
+
+#[tokio::test]
+async fn chat_sessions_queue_flushes_through_restart_and_resume() {
+    let dir = test_dir("queue");
+    let state = Arc::new(FakeState::default());
+    let mgr = ChatSessions::open_with_starter(
+        dir.clone(),
+        fake_starter(state.clone(), Some("claude-thread-1"), None, true),
+    )
+    .unwrap();
+
+    let outcome = mgr
+        .open(OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            selection: Some(selection(Provider::Claude, Some("acct-a"))),
+            resume: None,
+        })
+        .unwrap();
+    let id = outcome.session.id;
+
+    mgr.send(id, turn(Provider::Claude, Some("acct-a"), "one")).unwrap();
+    wait_until(|| {
+        status_of(&mgr, id) == SessionStatus::Running
+            && state.inputs.lock().unwrap().len() == 1
+    })
+    .await;
+
+    mgr.send(id, turn(Provider::Claude, Some("acct-b"), "two")).unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(state.inputs.lock().unwrap().len(), 1, "second turn must stay queued");
+    assert_eq!(state.starts.lock().unwrap().len(), 1, "no restart while busy");
+
+    *state.released.lock().unwrap() = true;
+    wait_until(|| {
+        state.starts.lock().unwrap().len() == 2 && state.inputs.lock().unwrap().len() == 2
+    })
+    .await;
+
+    let starts = state.starts.lock().unwrap();
+    assert_eq!(starts[1].provider, Provider::Claude);
+    assert_eq!(starts[1].account.as_deref(), Some("acct-b"));
+    assert_eq!(starts[1].resume.as_deref(), Some("claude-thread-1"));
+    let inputs = state.inputs.lock().unwrap();
+    assert_eq!(inputs[1].text, "two");
+    drop(starts);
+    drop(inputs);
+
+    mgr.stop(id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn chat_sessions_interrupt_reaches_driver_and_idles_session() {
+    let dir = test_dir("interrupt");
+    let state = Arc::new(FakeState::default());
+    let mgr = ChatSessions::open_with_starter(
+        dir.clone(),
+        fake_starter(state.clone(), Some("claude-thread-1"), None, true),
+    )
+    .unwrap();
+
+    let outcome = mgr
+        .open(OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            selection: Some(selection(Provider::Claude, None)),
+            resume: None,
+        })
+        .unwrap();
+    let id = outcome.session.id;
+
+    mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
+    wait_until(|| {
+        status_of(&mgr, id) == SessionStatus::Running
+            && state.inputs.lock().unwrap().len() == 1
+    })
+    .await;
+
+    mgr.interrupt(id).unwrap();
+    wait_until(|| {
+        *state.interrupts.lock().unwrap() == 1 && status_of(&mgr, id) == SessionStatus::Idle
+    })
+    .await;
+
+    *state.released.lock().unwrap() = true;
+    mgr.stop(id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn chat_sessions_provider_switch_parks_thread_and_seeds_handoff() {
+    let dir = test_dir("switch");
+    let state = Arc::new(FakeState::default());
+    let mgr = ChatSessions::open_with_starter(
+        dir.clone(),
+        fake_starter(
+            state.clone(),
+            Some("claude-thread-1"),
+            Some("codex-thread-1"),
+            false,
+        ),
+    )
+    .unwrap();
+
+    let outcome = mgr
+        .open(OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            selection: Some(selection(Provider::Claude, None)),
+            resume: None,
+        })
+        .unwrap();
+    let id = outcome.session.id;
+
+    mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
+    wait_until(|| {
+        status_of(&mgr, id) == SessionStatus::Idle
+            && state.inputs.lock().unwrap().len() == 1
+            && mgr
+                .list()
+                .into_iter()
+                .find(|session| session.id == id)
+                .and_then(|session| session.provider_session_id)
+                .as_deref()
+                == Some("claude-thread-1")
+    })
+    .await;
+
+    mgr.send(id, turn(Provider::Codex, None, "two")).unwrap();
+    wait_until(|| {
+        state.inputs.lock().unwrap().iter().any(|input| input.provider == Provider::Codex)
+    })
+    .await;
+
+    let session = mgr
+        .list()
+        .into_iter()
+        .find(|session| session.id == id)
+        .unwrap();
+    assert_eq!(session.provider, Provider::Codex);
+    assert_eq!(
+        session.parked_threads,
+        vec![chat_session::ParkedThread {
+            provider: Provider::Claude,
+            provider_session_id: "claude-thread-1".to_string(),
+            synced_events: 4,
+        }]
+    );
+
+    let codex_input = {
+        let inputs = state.inputs.lock().unwrap();
+        inputs
+            .iter()
+            .find(|input| input.provider == Provider::Codex)
+            .cloned()
+            .unwrap()
+    };
+    assert!(codex_input.text.starts_with("[Conversation handoff]"));
+    assert!(codex_input.text.contains("This conversation continued from Claude"));
+    assert!(codex_input.text.contains("User: one"));
+    assert!(codex_input.text.ends_with("User message:\ntwo"));
+
+    let starts = state.starts.lock().unwrap();
+    let codex_start = starts
+        .iter()
+        .find(|start| start.provider == Provider::Codex)
+        .unwrap();
+    assert_eq!(codex_start.resume, None);
+
+    mgr.stop(id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

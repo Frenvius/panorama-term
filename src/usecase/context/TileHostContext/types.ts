@@ -53,6 +53,7 @@ export interface TileActions {
   onNoteTitle: (id: string, title: string) => void;
   onLink: (noteId: string, termId: string) => void;
   onPatchOrchTile: (id: string, patch: { runId?: string; boardTitle?: string }) => void;
+  onPatchChatTile: (id: string, patch: { chatSessionId?: string; autoTitle?: string }) => void;
   onNoteChange: (id: string, content: string) => void;
   unlinkTerm: (noteId: string, termId: string) => void;
   unlinkNote: (noteId: string, termId: string) => void;

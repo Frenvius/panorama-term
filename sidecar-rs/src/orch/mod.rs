@@ -13,7 +13,7 @@ mod wiring;
 pub(crate) use wiring::local_offset_min;
 pub(crate) mod agy;
 pub(crate) mod cli_env;
-mod model_catalog;
+pub(crate) mod model_catalog;
 mod reducer;
 pub(crate) mod store;
 pub mod ai;

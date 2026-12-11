@@ -32,7 +32,18 @@ export type CommandId =
   | 'diff.editFile'
   | 'orch.toggleMode'
   | 'orch.boards'
-  | 'projects.tidy';
+  | 'projects.tidy'
+  | 'chat.new'
+  | 'chat.open'
+  | 'chat.rowPrev'
+  | 'chat.rowNext'
+  | 'chat.expand'
+  | 'chat.copy'
+  | 'chat.composer'
+  | 'chat.allow'
+  | 'chat.allowSession'
+  | 'chat.deny'
+  | 'chat.interrupt';
 
 interface Command {
   id: CommandId;
@@ -74,7 +85,18 @@ export const KEYBINDINGS: Command[] = [
   { id: 'diff.editFile', label: 'Edit file', group: 'Diff viewer', defaultCombo: 'f4' },
   { id: 'orch.toggleMode', label: 'Toggle orchestrate mode', group: 'Canvas', defaultCombo: 'mod+shift+o' },
   { id: 'orch.boards', label: 'Open boards', group: 'Canvas', defaultCombo: 'mod+shift+b' },
-  { id: 'projects.tidy', label: 'Tidy projects with AI', group: 'Canvas', defaultCombo: 'mod+alt+t' }
+  { id: 'projects.tidy', label: 'Tidy projects with AI', group: 'Canvas', defaultCombo: 'mod+alt+t' },
+  { id: 'chat.new', label: 'New chat session', group: 'Canvas', defaultCombo: 'mod+shift+c' },
+  { id: 'chat.open', label: 'Open past session', group: 'Canvas', defaultCombo: 'mod+shift+h' },
+  { id: 'chat.rowPrev', label: 'Chat: select previous row', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.rowNext', label: 'Chat: select next row', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.expand', label: 'Chat: toggle row expand', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.copy', label: 'Chat: copy selected row', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.composer', label: 'Chat: focus composer', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.allow', label: 'Chat: allow permission', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.allowSession', label: 'Chat: allow for session', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.deny', label: 'Chat: deny permission', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.interrupt', label: 'Chat: interrupt', group: 'Chat tile', defaultCombo: '' }
 ];
 
 const overrides = (): Record<string, string> => getSetting<Record<string, string>>(BINDINGS_KEY, {});

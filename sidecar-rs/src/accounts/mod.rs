@@ -456,6 +456,14 @@ pub fn claude_dir_for_tile(tile_id: &str) -> Option<PathBuf> {
     service().ok()?.claude_dir_for_tile(tile_id)
 }
 
+pub fn provider_env(agent: &str, account: Option<&str>) -> Vec<(String, String)> {
+    service().map(|s| s.provider_env(agent, account)).unwrap_or_default()
+}
+
+pub fn account_options(agent: &str) -> Vec<(String, String, bool)> {
+    service().map(|s| s.account_options(agent)).unwrap_or_default()
+}
+
 fn service() -> Result<&'static Arc<Service>, ApiError> {
     static SERVICE: OnceLock<Arc<Service>> = OnceLock::new();
     if let Some(s) = SERVICE.get() {

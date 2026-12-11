@@ -1,0 +1,56 @@
+import type {
+  ChatCatalog,
+  ChatClientFrame,
+  ChatHistoryEntry,
+  ChatPrefs,
+  ChatServerFrame
+} from '~/domain/interfaces/chatSession.interface';
+
+import { SIDECAR_HTTP, SIDECAR_WS } from '~/adapter/pty/sidecar.client';
+
+export interface ChatSessionHandlers {
+  onFrame: (frame: ChatServerFrame) => void;
+  onClose: () => void;
+}
+
+export const openChatSessionConnection = (handlers: ChatSessionHandlers): WebSocket => {
+  const ws = new WebSocket(`${SIDECAR_WS}/session`);
+  ws.onmessage = (event) => {
+    try {
+      const frame = JSON.parse(String(event.data)) as ChatServerFrame;
+      handlers.onFrame(frame);
+    } catch {
+      handlers.onFrame({ type: 'error', message: 'malformed frame' });
+    }
+  };
+  ws.onclose = () => handlers.onClose();
+  return ws;
+};
+
+export const sendChatFrame = (ws: WebSocket, frame: ChatClientFrame): boolean => {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(frame));
+  return true;
+};
+
+const getJson = async <T>(path: string): Promise<T> => {
+  const res = await fetch(`${SIDECAR_HTTP}${path}`);
+  if (!res.ok) throw new Error(`chat-sessions ${path}: ${res.status}`);
+  return (await res.json()) as T;
+};
+
+export const getChatCatalog = (): Promise<ChatCatalog> => getJson('/chat-sessions/catalog');
+
+export const getChatPrefs = (): Promise<ChatPrefs> => getJson('/chat-sessions/prefs');
+
+export const postChatPrefs = async (prefs: ChatPrefs): Promise<void> => {
+  const res = await fetch(`${SIDECAR_HTTP}/chat-sessions/prefs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(prefs)
+  });
+  if (!res.ok) throw new Error(`chat-sessions prefs: ${res.status}`);
+};
+
+export const getChatHistory = (cwd: string): Promise<ChatHistoryEntry[]> =>
+  getJson(`/chat-sessions/history?cwd=${encodeURIComponent(cwd)}`);

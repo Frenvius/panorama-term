@@ -4,6 +4,15 @@ version = "0.1.0"
 edition = "2021"
 autobins = false
 
+[workspace]
+members = [
+    "chat/session",
+    "chat/process",
+    "chat/drivers/claude",
+    "chat/drivers/codex",
+    "chat/drivers/acp",
+]
+
 [lib]
 name = "sidecar"
 path = "src/lib.rs"
@@ -22,6 +31,11 @@ path = "src/bin/panorama-cli.rs"
 
 [dependencies]
 panorama-runtime = { path = "runtime" }
+chat-session = { path = "chat/session" }
+chat-process = { path = "chat/process" }
+driver-claude = { path = "chat/drivers/claude" }
+driver-codex = { path = "chat/drivers/codex" }
+driver-acp = { path = "chat/drivers/acp" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
 tokio-tungstenite = { version = "0.21", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"

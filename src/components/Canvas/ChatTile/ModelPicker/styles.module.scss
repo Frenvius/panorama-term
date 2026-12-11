@@ -1,0 +1,256 @@
+.picker {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  width: 520px;
+  height: 300px;
+  display: flex;
+  overflow: hidden;
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  box-shadow: var(--shadow-pop);
+}
+
+.rail {
+  width: 44px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-1);
+}
+
+.tab {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-right: 2px solid var(--border-1);
+  color: var(--text-dim);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover-soft);
+  }
+}
+
+.tabActive {
+  color: var(--accent);
+  border-right-color: var(--accent);
+}
+
+.middle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--accent);
+}
+
+.searchIcon {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.search {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--text-1) 22%, transparent);
+
+    &:hover {
+      background: color-mix(in srgb, var(--text-1) 38%, transparent);
+    }
+  }
+
+  &::-webkit-scrollbar-button {
+    display: none;
+  }
+}
+
+.empty {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover-1);
+  }
+
+  .star {
+    opacity: 0;
+  }
+
+  &:hover .star {
+    opacity: 1;
+  }
+
+  .starVisible {
+    opacity: 1;
+  }
+}
+
+.rowSelected {
+  background: var(--hover-2);
+  color: var(--text-strong);
+}
+
+.rowActive {
+  outline: 1px solid var(--border-3);
+}
+
+.rowIcon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowCheck {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.star {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover-2);
+  }
+}
+
+.starOn {
+  color: var(--chat-warning);
+}
+
+.starOff {
+  color: var(--text-dim);
+}
+
+.efforts {
+  width: 170px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border-1);
+}
+
+.effortHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border-1);
+}
+
+.effortTitle {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.effortModel {
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.effortRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin: 2px 4px;
+  padding: 2px 8px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover-1);
+  }
+}
+
+.effortSelected {
+  background: var(--hover-2);
+}
+
+.success {
+  color: var(--chat-success);
+}
+
+.accent {
+  color: var(--accent);
+}
+
+.warning {
+  color: var(--chat-warning);
+}
+
+.danger {
+  color: var(--danger);
+}

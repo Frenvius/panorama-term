@@ -1,0 +1,126 @@
+import type { ChatEffort, ChatPermissionMode, ChatProvider, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
+import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+
+import ClaudeLogo from '~/components/commons/ClaudeLogo';
+import { AntigravityLogo, CodexLogo } from '~/components/commons/AgentIcons';
+
+export const PROVIDER_LABEL: Record<ChatProvider, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity'
+};
+
+export const PROVIDER_ORDER: ChatProvider[] = ['claude', 'codex', 'antigravity'];
+
+export const PROVIDER_ICON: Record<ChatProvider, typeof ClaudeLogo> = {
+  claude: ClaudeLogo,
+  codex: CodexLogo,
+  antigravity: AntigravityLogo
+};
+
+export const TOOL_GLYPHS: Record<Exclude<ChatToolKind, { other: string }>, string> = {
+  command: '$',
+  file_edit: '~',
+  file_read: '<',
+  search: '?',
+  web: '@'
+};
+
+export const toolGlyph = (kind: ChatToolKind): string => (typeof kind === 'string' ? TOOL_GLYPHS[kind] : '*');
+
+export const EFFORTS: { value: ChatEffort; label: string; tone: string }[] = [
+  { value: 'low', label: 'Low', tone: 'success' },
+  { value: 'medium', label: 'Medium', tone: 'success' },
+  { value: 'high', label: 'High', tone: 'accent' },
+  { value: 'xhigh', label: 'Xhigh', tone: 'warning' },
+  { value: 'max', label: 'Max', tone: 'danger' }
+];
+
+export const PERMISSION_MODES: { value: ChatPermissionMode; label: string; tone: string }[] = [
+  { value: 'ask', label: 'Ask', tone: 'muted' },
+  { value: 'accept_edits', label: 'Accept edits', tone: 'accent' },
+  { value: 'auto', label: 'Auto', tone: 'success' },
+  { value: 'bypass', label: 'Full access', tone: 'danger' }
+];
+
+export const DECISION_LABEL: Record<string, string> = {
+  allow: 'allowed',
+  allow_for_session: 'allowed for session',
+  deny: 'denied'
+};
+
+export const formatTokens = (n: number): string => {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+};
+
+export const toolInputText = (input: unknown): string => {
+  if (input === null || input === undefined) return '';
+  if (typeof input === 'string') return input;
+  return JSON.stringify(input, null, 2);
+};
+
+export const turnFooterText = (row: Extract<ChatLogRow, { kind: 'turn' }>): string => {
+  const parts: string[] = [];
+  if (row.usage) {
+    parts.push(`in ${formatTokens(row.usage.input_tokens)}`);
+    parts.push(`out ${formatTokens(row.usage.output_tokens)}`);
+    if (row.usage.cache_read_tokens > 0) parts.push(`cache ${formatTokens(row.usage.cache_read_tokens)}`);
+  }
+  if (row.costUsd !== null) parts.push(`$${row.costUsd.toFixed(4)}`);
+  return parts.join(' · ');
+};
+
+export const rateLimitText = (row: Extract<ChatLogRow, { kind: 'rateLimit' }>): string => {
+  const pct = Math.round(row.utilization * 100);
+  return row.resetsAt !== null ? `rate limit ${pct}% (resets ${row.resetsAt})` : `rate limit ${pct}%`;
+};
+
+export interface ChatDiffEntry {
+  path: string | null;
+  diff: string;
+}
+
+export const fileEditDiffs = (input: unknown): ChatDiffEntry[] => {
+  if (!input || typeof input !== 'object') return [];
+  const changes = (input as { changes?: unknown }).changes;
+  if (!Array.isArray(changes)) return [];
+  const out: ChatDiffEntry[] = [];
+  for (const change of changes) {
+    if (!change || typeof change !== 'object') continue;
+    const diff = (change as { diff?: unknown }).diff;
+    if (typeof diff !== 'string') continue;
+    const path = (change as { path?: unknown }).path;
+    out.push({ path: typeof path === 'string' ? path : null, diff });
+  }
+  return out;
+};
+
+export const rowCopyText = (row: ChatLogRow): string => {
+  switch (row.kind) {
+    case 'user':
+      return row.text;
+    case 'assistant':
+      return row.text;
+    case 'reasoning':
+      return row.text ?? (row.tokens !== null ? `reasoning (${formatTokens(row.tokens)} tokens)` : 'reasoning');
+    case 'tool': {
+      const input = toolInputText(row.input);
+      const parts = [`${toolGlyph(row.toolKind)} ${row.title}`];
+      if (input) parts.push(input);
+      if (row.output) parts.push(row.output);
+      return parts.join('\n');
+    }
+    case 'permission':
+      return row.detail ? `${row.title}\n${row.detail}` : row.title;
+    case 'turn':
+      return turnFooterText(row);
+    case 'interrupted':
+      return 'interrupted';
+    case 'rateLimit':
+      return rateLimitText(row);
+    case 'error':
+      return row.message;
+  }
+};

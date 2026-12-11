@@ -4,7 +4,10 @@ use serde_json::Value;
 
 use super::agy::{Pending, PendingState};
 use super::links::{self, CLAUDE_SHARED, CODEX_SHARED};
-use super::{fail, jwt, new_id, now_ms, save_store, valid_id, AccountRec, ApiError, Service, SYSTEM};
+use super::{
+    fail, jwt, new_id, now_ms, save_store, system_email, valid_id, AccountRec, ApiError, Service,
+    SYSTEM,
+};
 
 #[derive(Clone)]
 pub struct CliLogin {
@@ -181,5 +184,44 @@ impl Service {
     pub fn claude_dir_for_tile(&self, tile_id: &str) -> Option<PathBuf> {
         let (claude, _) = self.effective_ids(tile_id);
         (claude != SYSTEM && valid_id(&claude)).then(|| self.account_dir("claude", &claude))
+    }
+
+    pub(super) fn provider_env(&self, agent: &str, account: Option<&str>) -> Vec<(String, String)> {
+        let agent = match agent {
+            "claude" | "codex" => agent,
+            _ => return Vec::new(),
+        };
+        let id = match account {
+            Some(id) if id != SYSTEM && valid_id(id) => id,
+            _ => return Vec::new(),
+        };
+        self.ensure_account_dir(agent, id);
+        let var = if agent == "claude" { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" };
+        vec![(var.to_string(), self.account_dir(agent, id).to_string_lossy().into_owned())]
+    }
+
+    pub(super) fn account_options(&self, agent: &str) -> Vec<(String, String, bool)> {
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let is_default = |id: &str| match agent {
+            "claude" => store.defaults.claude == id,
+            "codex" => store.defaults.codex == id,
+            _ => false,
+        };
+        let mut out = Vec::new();
+        if agent == "claude" || agent == "codex" {
+            let label = store
+                .system_labels
+                .get(agent)
+                .cloned()
+                .or_else(|| system_email(agent))
+                .unwrap_or_else(|| "System".to_string());
+            out.push((SYSTEM.to_string(), label, is_default(SYSTEM)));
+        }
+        for rec in &store.accounts {
+            if rec.agent == agent {
+                out.push((rec.id.clone(), rec.label.clone(), is_default(&rec.id)));
+            }
+        }
+        out
     }
 }

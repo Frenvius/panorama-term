@@ -1,0 +1,485 @@
+use std::ffi::OsString;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+mod handoff;
+mod store;
+mod transition;
+pub use handoff::{HANDOFF_TOKEN_BUDGET, build_handoff, strip_handoff, with_handoff};
+pub use store::{EventStore, StoredEvent, StoreError};
+pub use transition::{ConversationState, RequestedTurn, Transition, decide_transition};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SessionId(Uuid);
+
+impl SessionId {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl Default for SessionId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for SessionId {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self(Uuid::parse_str(s)?))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+impl Provider {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub provider: Provider,
+    pub title: String,
+    pub updated_at: i64,
+    pub message_count: usize,
+}
+
+const MAX_HISTORY_TITLE_CHARS: usize = 120;
+
+pub fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push_str("...");
+    out
+}
+
+pub fn one_line_title(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&flat, MAX_HISTORY_TITLE_CHARS)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: SessionId,
+    pub provider: Provider,
+    pub cwd: PathBuf,
+    pub title: String,
+    pub provider_session_id: Option<String>,
+    pub model: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub parked_threads: Vec<ParkedThread>,
+    pub created_at: i64,
+    pub status: SessionStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParkedThread {
+    pub provider: Provider,
+    pub provider_session_id: String,
+    pub synced_events: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    Idle,
+    Running,
+    AwaitingPermission,
+    Failed(String),
+    Exited,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Command,
+    FileEdit,
+    FileRead,
+    Search,
+    Web,
+    Other(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionDecision {
+    Allow,
+    AllowForSession,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SessionEvent {
+    SessionStarted {
+        provider_session_id: String,
+        model: Option<String>,
+    },
+    UserMessage {
+        text: String,
+    },
+    TurnStarted,
+    TurnCompleted {
+        usage: Option<Usage>,
+        cost_usd: Option<f64>,
+    },
+    TurnInterrupted,
+    Exited {
+        code: Option<i32>,
+    },
+    AssistantTextDelta {
+        message_id: String,
+        text: String,
+    },
+    AssistantMessage {
+        message_id: String,
+        text: String,
+    },
+    Reasoning {
+        message_id: String,
+        text: Option<String>,
+        tokens: Option<u64>,
+    },
+    ToolCall {
+        call_id: String,
+        kind: ToolKind,
+        title: String,
+        input: Value,
+    },
+    ToolOutputDelta {
+        call_id: String,
+        text: String,
+    },
+    ToolResult {
+        call_id: String,
+        output: String,
+        is_error: bool,
+    },
+    PermissionRequested {
+        request_id: String,
+        call_id: Option<String>,
+        kind: ToolKind,
+        title: String,
+        detail: String,
+    },
+    PermissionResolved {
+        request_id: String,
+        decision: PermissionDecision,
+    },
+    RateLimit {
+        utilization: f32,
+        resets_at: Option<i64>,
+    },
+    Error {
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    Ask,
+    AcceptEdits,
+    Auto,
+    Bypass,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+
+    pub fn from_str_opt(value: &str) -> Option<Self> {
+        match value {
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "xhigh" => Some(Self::Xhigh),
+            "max" => Some(Self::Max),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StartRequest {
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub resume: Option<String>,
+    pub effort: Option<Effort>,
+    pub permission_mode: PermissionMode,
+    pub env: Vec<(OsString, OsString)>,
+    pub append_system_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UserInput {
+    pub text: String,
+    pub images: Vec<PathBuf>,
+    pub selection: TurnSelection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnSelection {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub permission_mode: PermissionMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnRequest {
+    pub text: String,
+    pub images: Vec<PathBuf>,
+    pub provider: Provider,
+    pub account: Option<String>,
+    pub selection: TurnSelection,
+}
+
+impl TurnRequest {
+    pub fn into_input(self) -> UserInput {
+        UserInput {
+            text: self.text,
+            images: self.images,
+            selection: self.selection,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSelection {
+    pub provider: Provider,
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub permission_mode: PermissionMode,
+}
+
+impl AgentSelection {
+    pub fn into_turn(self, text: String, images: Vec<PathBuf>) -> TurnRequest {
+        TurnRequest {
+            text,
+            images,
+            provider: self.provider,
+            account: self.account,
+            selection: TurnSelection {
+                model: self.model,
+                effort: self.effort,
+                permission_mode: self.permission_mode,
+            },
+        }
+    }
+}
+
+pub fn image_mime_type(path: &std::path::Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+#[derive(Debug)]
+pub enum DriverCommand {
+    Send(UserInput),
+    Interrupt,
+    ResolvePermission {
+        request_id: String,
+        decision: PermissionDecision,
+    },
+    Shutdown,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DriverError {
+    #[error("driver unavailable: {0}")]
+    Unavailable(String),
+    #[error("driver session has stopped")]
+    Disconnected,
+}
+
+pub trait Driver {
+    fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError>;
+}
+
+pub struct DriverSession {
+    pub events: Receiver<SessionEvent>,
+    commands: Sender<DriverCommand>,
+}
+
+impl DriverSession {
+    pub fn new(events: Receiver<SessionEvent>, commands: Sender<DriverCommand>) -> Self {
+        Self { events, commands }
+    }
+
+    pub fn send(&self, input: UserInput) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::Send(input))
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn interrupt(&self) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::Interrupt)
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn resolve_permission(
+        &self,
+        request_id: String,
+        decision: PermissionDecision,
+    ) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::ResolvePermission {
+                request_id,
+                decision,
+            })
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn shutdown(&self) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::Shutdown)
+            .map_err(|_| DriverError::Disconnected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_serde_round_trip() {
+        let events = [
+            SessionEvent::SessionStarted {
+                provider_session_id: "id".into(),
+                model: Some("model".into()),
+            },
+            SessionEvent::UserMessage {
+                text: "hello".into(),
+            },
+            SessionEvent::TurnStarted,
+            SessionEvent::TurnCompleted {
+                usage: Some(Usage {
+                    input_tokens: 1,
+                    output_tokens: 2,
+                    cache_read_tokens: 3,
+                    cache_write_tokens: 4,
+                }),
+                cost_usd: Some(0.5),
+            },
+            SessionEvent::TurnInterrupted,
+            SessionEvent::Exited { code: Some(0) },
+            SessionEvent::AssistantTextDelta {
+                message_id: "m".into(),
+                text: "delta".into(),
+            },
+            SessionEvent::AssistantMessage {
+                message_id: "m".into(),
+                text: "final".into(),
+            },
+            SessionEvent::Reasoning {
+                message_id: "m".into(),
+                text: None,
+                tokens: Some(9),
+            },
+            SessionEvent::ToolCall {
+                call_id: "c".into(),
+                kind: ToolKind::Other("custom".into()),
+                title: "tool".into(),
+                input: serde_json::json!({"x": 1}),
+            },
+            SessionEvent::ToolOutputDelta {
+                call_id: "c".into(),
+                text: "delta".into(),
+            },
+            SessionEvent::ToolResult {
+                call_id: "c".into(),
+                output: "result".into(),
+                is_error: false,
+            },
+            SessionEvent::PermissionRequested {
+                request_id: "r".into(),
+                call_id: Some("c".into()),
+                kind: ToolKind::Command,
+                title: "run".into(),
+                detail: "detail".into(),
+            },
+            SessionEvent::PermissionResolved {
+                request_id: "r".into(),
+                decision: PermissionDecision::AllowForSession,
+            },
+            SessionEvent::RateLimit {
+                utilization: 0.5,
+                resets_at: Some(123),
+            },
+            SessionEvent::Error {
+                message: "error".into(),
+            },
+        ];
+        for event in events {
+            let json = serde_json::to_string(&event).unwrap();
+            assert_eq!(serde_json::from_str::<SessionEvent>(&json).unwrap(), event);
+        }
+    }
+}

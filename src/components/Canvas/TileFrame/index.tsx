@@ -12,6 +12,7 @@ import NoteTile from '~/components/Canvas/NoteTile';
 import OrchBoard from '~/components/Canvas/OrchBoard';
 import NoteTabs from '~/components/Canvas/NoteTabs';
 import EditorTile from '~/components/Canvas/EditorTile';
+import ChatTile from '~/components/Canvas/ChatTile';
 import DiffViewer from '~/components/DiffViewer';
 import { noteTheme } from '~/usecase/util/note';
 import { parseFrontTitle, parseFrontField, setFrontField, withBody } from '~/usecase/util/noteMeta';
@@ -81,7 +82,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const {
     onSnap, onClose, onReveal, onLink, onCwd, onMove, onRename, onResize, onActivate,
     onSleep, onWake, onCopyNote, onCopyPath, onPasteNote, onNoteTitle, onOscTitle, onDuplicate, onFocusTile,
-    onTogglePin, onToggleRaw, onMoveToSpace, onPatchOrchTile, onNoteChange, onNoteEditor,
+    onTogglePin, onToggleRaw, onMoveToSpace, onPatchOrchTile, onPatchChatTile, onNoteChange, onNoteEditor,
     onAgentState, onLinkDragStart, onOpenRunOutput, onToggleSelect, onToggleFullscreen,
     onCopyNoteSelection
   } = actions;
@@ -993,7 +994,17 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 onPatchOrchTile={(patch) => onPatchOrchTile(tile.id, patch)}
               />
             )}
-            {!note && !code && !editor && !term && tile.type !== 'orch' && <div className={styles.placeholder}>{tile.type !== 'term' ? label : ''}</div>}
+            {tile.type === 'chat' && (
+              <ChatTile
+                tile={tile}
+                active={active}
+                onActivate={onActivate}
+                onPatchTile={(patch) => onPatchChatTile(tile.id, patch)}
+              />
+            )}
+            {!note && !code && !editor && !term && tile.type !== 'orch' && tile.type !== 'chat' && (
+              <div className={styles.placeholder}>{tile.type !== 'term' ? label : ''}</div>
+            )}
           </ErrorBoundary>
         </div>
       </div>

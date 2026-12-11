@@ -1,0 +1,467 @@
+mod manager;
+
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use chat_session::{AgentSelection, Effort, PermissionDecision, PermissionMode, Provider, SessionId};
+use futures_util::{Sink, SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::WebSocketStream;
+
+pub use manager::{ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest};
+
+const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+pub fn manager() -> Option<Arc<ChatSessions>> {
+    static MANAGER: OnceLock<Option<Arc<ChatSessions>>> = OnceLock::new();
+    MANAGER
+        .get_or_init(|| match crate::panorama_dir() {
+            Some(dir) => ChatSessions::open_at(dir).ok(),
+            None => None,
+        })
+        .clone()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum ClientFrame {
+    Open {
+        #[serde(default, rename = "sessionId")]
+        session_id: Option<String>,
+        cwd: String,
+        #[serde(default)]
+        selection: Option<SelectionWire>,
+        #[serde(default)]
+        resume: Option<ResumeWire>,
+    },
+    Send {
+        text: String,
+        #[serde(default)]
+        images: Vec<String>,
+        selection: SelectionWire,
+    },
+    Interrupt,
+    Permission {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        decision: String,
+    },
+    Stop,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResumeWire {
+    provider: Provider,
+    #[serde(default, rename = "providerSessionId")]
+    provider_session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SelectionWire {
+    provider: Provider,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<Effort>,
+    #[serde(default, rename = "permissionMode")]
+    permission_mode: Option<String>,
+}
+
+impl SelectionWire {
+    fn permission_mode(&self) -> Result<PermissionMode, String> {
+        self.permission_mode
+            .as_deref()
+            .and_then(parse_permission_mode)
+            .ok_or_else(|| {
+                format!(
+                    "invalid permissionMode: {:?}",
+                    self.permission_mode.as_deref().unwrap_or("")
+                )
+            })
+    }
+
+    fn into_agent_selection(self) -> Result<AgentSelection, String> {
+        let permission_mode = self.permission_mode()?;
+        Ok(AgentSelection {
+            provider: self.provider,
+            account: self.account,
+            model: self.model,
+            effort: self.effort,
+            permission_mode,
+        })
+    }
+}
+
+fn parse_permission_mode(value: &str) -> Option<PermissionMode> {
+    match value {
+        "ask" => Some(PermissionMode::Ask),
+        "acceptEdits" | "accept_edits" => Some(PermissionMode::AcceptEdits),
+        "auto" => Some(PermissionMode::Auto),
+        "bypass" | "bypassPermissions" | "bypass_permissions" => Some(PermissionMode::Bypass),
+        _ => None,
+    }
+}
+
+fn parse_decision(value: &str) -> Option<PermissionDecision> {
+    match value {
+        "allow" => Some(PermissionDecision::Allow),
+        "allowForSession" | "allow_for_session" => Some(PermissionDecision::AllowForSession),
+        "deny" => Some(PermissionDecision::Deny),
+        _ => None,
+    }
+}
+
+async fn send_error<S>(tx: &mut S, message: String)
+where
+    S: Sink<Message, Error = WsError> + Unpin,
+{
+    let frame = json!({ "type": "error", "message": message });
+    let _ = tx.send(Message::Text(frame.to_string())).await;
+}
+
+pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
+    let (mut tx, mut rx) = ws.split();
+    let mut attached: Option<SessionId> = None;
+    let mut events_rx: Option<tokio::sync::broadcast::Receiver<Frame>> = None;
+    loop {
+        let mut receiver = events_rx.take();
+        let mut reattached: Option<tokio::sync::broadcast::Receiver<Frame>> = None;
+        tokio::select! {
+            msg = rx.next() => {
+                let text = match msg {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => continue,
+                    Some(Err(_)) => break,
+                };
+                let frame: ClientFrame = match serde_json::from_str(&text) {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        send_error(&mut tx, error.to_string()).await;
+                        continue;
+                    }
+                };
+                match frame {
+                    ClientFrame::Open { session_id, cwd, selection, resume } => {
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        let parsed_id = match session_id {
+                            Some(raw) => match raw.parse::<SessionId>() {
+                                Ok(id) => Some(id),
+                                Err(_) => {
+                                    send_error(&mut tx, format!("invalid sessionId: {raw}")).await;
+                                    continue;
+                                }
+                            },
+                            None => None,
+                        };
+                        let parsed_selection = match selection {
+                            Some(wire) => match wire.into_agent_selection() {
+                                Ok(selection) => Some(selection),
+                                Err(error) => {
+                                    send_error(&mut tx, error).await;
+                                    continue;
+                                }
+                            },
+                            None => None,
+                        };
+                        let request = OpenRequest {
+                            session_id: parsed_id,
+                            cwd: PathBuf::from(cwd),
+                            selection: parsed_selection,
+                            resume: resume.map(|resume| (resume.provider, resume.provider_session_id)),
+                        };
+                        match tokio::task::spawn_blocking(move || mgr.open(request)).await {
+                            Ok(Ok(outcome)) => {
+                                attached = Some(outcome.session.id);
+                                reattached = Some(outcome.rx);
+                                let snapshot = json!({
+                                    "type": "snapshot",
+                                    "session": outcome.session,
+                                    "events": outcome.events,
+                                    "queued": outcome.queued,
+                                });
+                                if tx.send(Message::Text(snapshot.to_string())).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(Err(message)) => send_error(&mut tx, message).await,
+                            Err(error) => send_error(&mut tx, format!("open failed: {error}")).await,
+                        }
+                    }
+                    ClientFrame::Send { text, images, selection } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        let wire = match selection.into_agent_selection() {
+                            Ok(selection) => selection,
+                            Err(error) => {
+                                send_error(&mut tx, error).await;
+                                continue;
+                            }
+                        };
+                        let request = wire.into_turn(
+                            text,
+                            images.into_iter().map(PathBuf::from).collect(),
+                        );
+                        if let Err(message) = mgr.send(session_id, request) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Interrupt => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.interrupt(session_id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Permission { request_id, decision } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        let Some(parsed) = parse_decision(&decision) else {
+                            send_error(&mut tx, format!("invalid decision: {decision}")).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.resolve_permission(session_id, request_id, parsed) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Stop => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.stop(session_id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                }
+            }
+            event = async {
+                match receiver.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match event {
+                    Ok(frame) => {
+                        let Ok(text) = serde_json::to_string(&frame) else {
+                            continue;
+                        };
+                        if tx.send(Message::Text(text)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        receiver = None;
+                    }
+                }
+            }
+        }
+        if reattached.is_some() {
+            events_rx = reattached;
+        } else {
+            events_rx = receiver;
+        }
+    }
+}
+
+pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> String {
+    match cmd {
+        "catalog" => catalog().await,
+        "prefs" => prefs(method, body),
+        "history" => history(query).await,
+        "list" => list(),
+        _ => json!({ "error": format!("unknown command: {cmd}") }).to_string(),
+    }
+}
+
+async fn catalog() -> String {
+    let Some(base) = crate::panorama_dir() else {
+        return json!({ "error": "panorama data directory unavailable" }).to_string();
+    };
+    let providers = tokio::task::spawn_blocking(move || {
+        let ids: Vec<String> = ["claude", "codex", "antigravity"]
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        crate::orch::model_catalog::prepare(ids, base.clone(), false);
+        [
+            (Provider::Claude, "claude"),
+            (Provider::Codex, "codex"),
+            (Provider::Antigravity, "antigravity"),
+        ]
+        .iter()
+        .map(|(provider, profile)| provider_entry(*provider, profile, &base))
+        .collect::<Vec<Value>>()
+    })
+    .await
+    .unwrap_or_default();
+    json!({ "providers": providers }).to_string()
+}
+
+fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> Value {
+    let models: Vec<Value> = crate::orch::model_catalog::models_for(profile, base)
+        .into_iter()
+        .map(|id| {
+            let mut entry = json!({ "id": id, "label": id });
+            if provider != Provider::Antigravity {
+                entry["efforts"] = json!(EFFORTS);
+            }
+            entry
+        })
+        .collect();
+    let accounts: Vec<Value> = crate::accounts::account_options(manager::provider_agent(provider))
+        .into_iter()
+        .map(|(id, label, is_default)| {
+            json!({ "id": id, "label": label, "isDefault": is_default })
+        })
+        .collect();
+    json!({
+        "provider": provider,
+        "label": provider.label(),
+        "models": models,
+        "accounts": accounts,
+    })
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Prefs {
+    #[serde(default)]
+    favorites: Vec<String>,
+    #[serde(default, rename = "lastSelection")]
+    last_selection: Option<SelectionWire>,
+}
+
+fn prefs(method: &str, body: &[u8]) -> String {
+    let Some(path) = prefs_path() else {
+        return json!({ "error": "panorama data directory unavailable" }).to_string();
+    };
+    let mut current = load_prefs(&path);
+    if method == "POST" && !body.is_empty() {
+        let value: Value = match serde_json::from_slice(body) {
+            Ok(value) => value,
+            Err(error) => return json!({ "error": error.to_string() }).to_string(),
+        };
+        if let Some(favorites) = value.get("favorites") {
+            let Some(list) = favorites.as_array() else {
+                return json!({ "error": "favorites must be an array" }).to_string();
+            };
+            current.favorites = list
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect();
+        }
+        if let Some(selection) = value.get("lastSelection") {
+            let wire: SelectionWire = match serde_json::from_value(selection.clone()) {
+                Ok(wire) => wire,
+                Err(error) => return json!({ "error": error.to_string() }).to_string(),
+            };
+            if let Err(error) = wire.permission_mode() {
+                return json!({ "error": error }).to_string();
+            }
+            current.last_selection = Some(wire);
+        }
+        if let Err(error) = save_prefs(&path, &current) {
+            return json!({ "error": error }).to_string();
+        }
+    }
+    json!({
+        "favorites": current.favorites,
+        "lastSelection": current.last_selection,
+    })
+    .to_string()
+}
+
+fn prefs_path() -> Option<PathBuf> {
+    crate::panorama_dir().map(|dir| dir.join("chat-sessions-prefs.json"))
+}
+
+fn load_prefs(path: &PathBuf) -> Prefs {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_prefs(path: &PathBuf, prefs: &Prefs) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(prefs).map_err(|error| error.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    }
+    crate::write_atomic(path, json.as_bytes()).map_err(|error| error.to_string())
+}
+
+async fn history(query: &str) -> String {
+    let params = crate::parse_query(query);
+    let cwd = params.get("cwd").cloned().unwrap_or_default();
+    if cwd.is_empty() {
+        return json!({ "error": "missing cwd" }).to_string();
+    }
+    tokio::task::spawn_blocking(move || {
+        let path = PathBuf::from(cwd);
+        let mut entries: Vec<Value> = Vec::new();
+        for (provider, list) in [
+            (Provider::Claude, driver_claude::list_history(&path)),
+            (Provider::Codex, driver_codex::list_history(&path)),
+        ] {
+            for entry in list {
+                entries.push(json!({
+                    "provider": provider,
+                    "providerSessionId": entry.id,
+                    "title": entry.title,
+                    "updatedAt": entry.updated_at,
+                }));
+            }
+        }
+        entries.sort_by(|a, b| {
+            b["updatedAt"]
+                .as_i64()
+                .unwrap_or_default()
+                .cmp(&a["updatedAt"].as_i64().unwrap_or_default())
+        });
+        json!(entries).to_string()
+    })
+    .await
+    .unwrap_or_else(|error| json!({ "error": error.to_string() }).to_string())
+}
+
+fn list() -> String {
+    let Some(mgr) = manager() else {
+        return json!({ "error": "chat sessions unavailable" }).to_string();
+    };
+    let sessions: Vec<Value> = mgr
+        .list()
+        .into_iter()
+        .map(|session| json!({ "session": session }))
+        .collect();
+    json!(sessions).to_string()
+}

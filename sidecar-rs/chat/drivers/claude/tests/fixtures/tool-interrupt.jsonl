@@ -1,0 +1,3 @@
+{"type":"assistant","message":{"id":"message","content":[{"type":"tool_use","id":"toolu_01Uvcd...","name":"Bash","input":{"command":"cat note.txt","description":"Read note.txt"},"caller":{"type":"direct"}}]}}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01Uvcd...","type":"tool_result","content":"hello","is_error":false}]},"tool_use_result":{"stdout":"hello","stderr":"","interrupted":false,"isImage":false}}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}

@@ -36,6 +36,7 @@ mod run_commands;
 mod orch;
 mod agents;
 mod accounts;
+pub mod chat_sessions;
 
 enum ConsumerMsg {
     Data(u64, Vec<u8>),
@@ -6193,6 +6194,14 @@ async fn handle_conn(mut stream: TcpStream) {
         return;
     }
 
+    if is_ws && path_only == "/session" {
+        let Some(ws) = accept_ws(stream, &headers).await else {
+            return;
+        };
+        chat_sessions::serve(ws).await;
+        return;
+    }
+
     if let Some((status, body)) = mobile::local_route(path_only, &parse_query(query), origin) {
         let resp = format!(
             "HTTP/1.1 {status} {}\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -6636,6 +6645,31 @@ async fn handle_conn(mut stream: TcpStream) {
         let resp = format!(
             "HTTP/1.1 {status} {text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+        return;
+    }
+
+    if let Some(cmd) = path_only.strip_prefix("/chat-sessions/") {
+        let len = headers
+            .get("content-length")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        if len > 1024 * 1024 {
+            let r = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(r.as_bytes()).await;
+            return;
+        }
+        let mut req_body = vec![0u8; len];
+        if len > 0 {
+            let _ = stream.read_exact(&mut req_body).await;
+        }
+        let resp_body = chat_sessions::handle(method.as_str(), cmd, query, &req_body).await;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            mobile::cors_origin(origin),
+            resp_body.len(),
+            resp_body
         );
         let _ = stream.write_all(resp.as_bytes()).await;
         return;

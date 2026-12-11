@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"session","model":"haiku"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"message"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Says"}},"session_id":"..."}
+{"type":"assistant","message":{"id":"message","content":[{"type":"text","text":"Says"}]}}
+{"type":"result","subtype":"success","stop_reason":"end_turn","duration_api_ms":8315,"total_cost_usd":0.454637,"session_id":"...","usage":{"input_tokens":4,"cache_creation_input_tokens":42454,"cache_read_input_tokens":40354,"output_tokens":396,"output_tokens_details":{"thinking_tokens":230}}}

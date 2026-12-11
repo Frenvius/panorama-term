@@ -22,7 +22,7 @@ export const stripSpinner = (title: string): string => {
   return rest.trim();
 };
 
-const FALLBACK: Record<string, string> = { term: 'Terminal', note: 'Note' };
+const FALLBACK: Record<string, string> = { term: 'Terminal', note: 'Note', chat: 'Chat' };
 const PATH_TITLE = /^(?:[A-Za-z]:[\\/]|\/)/;
 
 const notPath = (title?: string): string => (title && !PATH_TITLE.test(title) ? title : '');

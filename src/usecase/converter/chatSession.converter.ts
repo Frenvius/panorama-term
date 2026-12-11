@@ -1,0 +1,152 @@
+import type {
+  ChatPermissionDecision,
+  ChatSessionEvent,
+  ChatToolKind,
+  ChatUsage
+} from '~/domain/interfaces/chatSession.interface';
+
+export type ChatLogRow =
+  | { id: string; kind: 'user'; text: string }
+  | { id: string; kind: 'assistant'; messageId: string; text: string; streaming: boolean }
+  | { id: string; kind: 'reasoning'; messageId: string; text: string | null; tokens: number | null }
+  | {
+      id: string;
+      kind: 'tool';
+      callId: string;
+      toolKind: ChatToolKind;
+      title: string;
+      input: unknown;
+      output: string;
+      status: 'running' | 'ok' | 'error';
+    }
+  | {
+      id: string;
+      kind: 'permission';
+      requestId: string;
+      callId: string | null;
+      toolKind: ChatToolKind;
+      title: string;
+      detail: string;
+      decision: ChatPermissionDecision | null;
+    }
+  | { id: string; kind: 'turn'; usage: ChatUsage | null; costUsd: number | null }
+  | { id: string; kind: 'interrupted' }
+  | { id: string; kind: 'rateLimit'; utilization: number; resetsAt: number | null }
+  | { id: string; kind: 'error'; message: string };
+
+export const appendChatEvent = (events: ChatSessionEvent[], event: ChatSessionEvent): ChatSessionEvent[] => {
+  const last = events[events.length - 1];
+  if (event.type === 'assistant_text_delta' && last?.type === 'assistant_text_delta' && last.message_id === event.message_id) {
+    const merged: ChatSessionEvent = { ...last, text: last.text + event.text };
+    return [...events.slice(0, -1), merged];
+  }
+  return [...events, event];
+};
+
+export const buildChatRows = (events: ChatSessionEvent[]): ChatLogRow[] => {
+  const rows: ChatLogRow[] = [];
+  const byMessage = new Map<string, number>();
+  const byCall = new Map<string, number>();
+  const byRequest = new Map<string, number>();
+
+  for (const event of events) {
+    switch (event.type) {
+      case 'user_message':
+        rows.push({ id: `u${rows.length}`, kind: 'user', text: event.text });
+        break;
+      case 'assistant_text_delta': {
+        const existing = byMessage.get(event.message_id);
+        if (existing !== undefined) {
+          const row = rows[existing];
+          if (row.kind === 'assistant') rows[existing] = { ...row, text: row.text + event.text };
+        } else {
+          byMessage.set(event.message_id, rows.length);
+          rows.push({ id: `a${event.message_id}`, kind: 'assistant', messageId: event.message_id, text: event.text, streaming: true });
+        }
+        break;
+      }
+      case 'assistant_message': {
+        const existing = byMessage.get(event.message_id);
+        const row: ChatLogRow = { id: `a${event.message_id}`, kind: 'assistant', messageId: event.message_id, text: event.text, streaming: false };
+        if (existing !== undefined) rows[existing] = row;
+        else {
+          byMessage.set(event.message_id, rows.length);
+          rows.push(row);
+        }
+        break;
+      }
+      case 'reasoning':
+        rows.push({ id: `r${event.message_id}`, kind: 'reasoning', messageId: event.message_id, text: event.text, tokens: event.tokens });
+        break;
+      case 'tool_call': {
+        byCall.set(event.call_id, rows.length);
+        rows.push({
+          id: `t${event.call_id}`,
+          kind: 'tool',
+          callId: event.call_id,
+          toolKind: event.kind,
+          title: event.title,
+          input: event.input,
+          output: '',
+          status: 'running'
+        });
+        break;
+      }
+      case 'tool_output_delta': {
+        const index = byCall.get(event.call_id);
+        if (index !== undefined) {
+          const row = rows[index];
+          if (row.kind === 'tool') rows[index] = { ...row, output: row.output + event.text };
+        }
+        break;
+      }
+      case 'tool_result': {
+        const index = byCall.get(event.call_id);
+        if (index !== undefined) {
+          const row = rows[index];
+          if (row.kind === 'tool') rows[index] = { ...row, output: event.output, status: event.is_error ? 'error' : 'ok' };
+        }
+        break;
+      }
+      case 'permission_requested': {
+        byRequest.set(event.request_id, rows.length);
+        rows.push({
+          id: `p${event.request_id}`,
+          kind: 'permission',
+          requestId: event.request_id,
+          callId: event.call_id,
+          toolKind: event.kind,
+          title: event.title,
+          detail: event.detail,
+          decision: null
+        });
+        break;
+      }
+      case 'permission_resolved': {
+        const index = byRequest.get(event.request_id);
+        if (index !== undefined) {
+          const row = rows[index];
+          if (row.kind === 'permission') rows[index] = { ...row, decision: event.decision };
+        }
+        break;
+      }
+      case 'turn_completed':
+        rows.push({ id: `f${rows.length}`, kind: 'turn', usage: event.usage, costUsd: event.cost_usd });
+        break;
+      case 'turn_interrupted':
+        rows.push({ id: `i${rows.length}`, kind: 'interrupted' });
+        break;
+      case 'rate_limit':
+        rows.push({ id: `l${rows.length}`, kind: 'rateLimit', utilization: event.utilization, resetsAt: event.resets_at });
+        break;
+      case 'error':
+        rows.push({ id: `e${rows.length}`, kind: 'error', message: event.message });
+        break;
+      case 'session_started':
+      case 'turn_started':
+      case 'exited':
+        break;
+    }
+  }
+  return rows;
+};

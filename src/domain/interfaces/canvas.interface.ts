@@ -1,6 +1,7 @@
+import type { ChatProvider } from '~/domain/interfaces/chatSession.interface';
 import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
 
-export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch';
+export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch' | 'chat';
 
 export interface Tile {
   id: string;
@@ -21,6 +22,9 @@ export interface Tile {
   folderPath?: string;
   workspacePath?: string;
   ptySessionId?: string;
+  chatSessionId?: string;
+  chatResumeProvider?: ChatProvider;
+  chatResumeId?: string;
   color?: string;
   content?: string;
   pinned?: boolean;

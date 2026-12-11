@@ -15,7 +15,8 @@ import {
   StickyNote,
   SquareDashed,
   SquareKanban,
-  SquareTerminal
+  SquareTerminal,
+  MessageSquare
 } from 'lucide-react';
 
 import styles from './styles.module.scss';
@@ -28,7 +29,8 @@ const TILE_ICON: Record<TileType, { Icon: LucideIcon; color: string }> = {
   image: { Icon: Image, color: '#c07a6e' },
   graph: { Icon: Network, color: '#c8a35a' },
   browser: { Icon: Globe, color: '#5c9bcf' },
-  orch: { Icon: SquareKanban, color: '#7a9cba' }
+  orch: { Icon: SquareKanban, color: '#7a9cba' },
+  chat: { Icon: MessageSquare, color: '#5f8fd0' }
 };
 
 const KIND_ICON: Record<Exclude<CommandBarKind, 'tile'>, LucideIcon> = {

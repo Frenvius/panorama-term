@@ -1,0 +1,31 @@
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-top: 1px solid var(--border-1);
+  background: var(--surface-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+.running {
+  color: var(--accent);
+}
+
+.warning {
+  color: var(--chat-warning);
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.muted {
+  color: var(--text-muted);
+}

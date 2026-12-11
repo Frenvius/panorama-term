@@ -1,0 +1,2 @@
+{"type":"control_request","request_id":"probe-1","request":{"subtype":"can_use_tool","tool_name":"Write","display_name":"Write","input":{"file_path":"probe.txt","content":"probe"},"description":"probe.txt","permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],"tool_use_id":"toolu_probe"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"probe-1","response":{"behavior":"allow","updatedInput":{"file_path":"probe.txt","content":"probe"}}}}

@@ -3,6 +3,7 @@ import React from 'react';
 import { listen } from '@tauri-apps/api/event';
 
 import type { Tile, View, Frame, FrameMember, CanvasState } from '~/domain/interfaces/canvas.interface';
+import type { ChatProvider } from '~/domain/interfaces/chatSession.interface';
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import type { ReorderPlan, FrameArrangement } from '~/usecase/util/reorderLayout';
 import type { Layout } from '~/usecase/util/layoutHistory';
@@ -505,6 +506,33 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
       return v;
     });
   }, []);
+
+  const addChatTile = React.useCallback(
+    (at?: { x: number; y: number }, cwd?: string, resume?: { provider: ChatProvider; providerSessionId: string }) => {
+      setView((v) => {
+        const cx = at ? at.x : (window.innerWidth / 2 - v.x) / v.k;
+        const cy = at ? at.y : ((window.innerHeight - TOOLBAR_HEIGHT) / 2 - v.y) / v.k;
+        setTiles((prev) => {
+          const width = 640;
+          const height = 520;
+          const tile: Tile = {
+            id: createId(),
+            type: 'chat',
+            x: cx - width / 2,
+            y: cy - height / 2,
+            width,
+            height,
+            ...(cwd ? { cwd } : {}),
+            ...(resume ? { chatResumeProvider: resume.provider, chatResumeId: resume.providerSessionId } : {}),
+            zIndex: prev.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1
+          };
+          return [...prev, tile];
+        });
+        return v;
+      });
+    },
+    []
+  );
 
   const addFile = React.useCallback((cwd: string, filePath: string, type: 'code' | 'editor') => {
     setView((v) => {
@@ -1241,6 +1269,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
     toggleSelect,
     clearSelection,
     addNote,
+    addChatTile,
     addOrchBoard,
     noteRenderDefault,
     focusTile,

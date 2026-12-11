@@ -1,6 +1,7 @@
 import React from 'react';
 import type { EditorView } from '@codemirror/view';
 import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
+import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import { Group, Power, LayoutGrid, StickyNote, SquareDashed, SquareTerminal, LayoutDashboard } from 'lucide-react';
 
 import { getPref, setPref } from '~/usecase/util/prefs';
@@ -11,6 +12,7 @@ import Toasts from '~/components/commons/Toasts';
 import FrameBar, { type FrameBoardProp, type FrameBarActions } from '~/components/Canvas/FrameBar';
 import Minimap from '~/components/Canvas/Minimap';
 import CommandBar from '~/components/Canvas/CommandBar';
+import HistoryMenu from '~/components/Canvas/ChatTile/HistoryMenu';
 import SplitHandle from '~/components/Canvas/SplitHandle';
 import TileFrame from '~/components/Canvas/TileFrame';
 import Workbench, { type WorkbenchHandlers } from '~/components/Workbench';
@@ -109,6 +111,7 @@ const Canvas = () => {
     addNote,
     noteRenderDefault,
     addTile,
+    addChatTile,
     openRemoteTile,
     openAgentTile,
     addCode,
@@ -218,6 +221,18 @@ const Canvas = () => {
   const [commandBarOpen, setCommandBarOpen] = React.useState(false);
   const commandBarRef = React.useRef(commandBarOpen);
   commandBarRef.current = commandBarOpen;
+  const [historyPicker, setHistoryPicker] = React.useState<{ cwd: string } | null>(null);
+
+  const chatCwd = (): string | undefined =>
+    tilesR.current.find((t) => t.id === activeTileRef.current)?.cwd ?? framesR.current.find((f) => f.path)?.path;
+
+  const closeHistoryPicker = () => setHistoryPicker(null);
+
+  const pickHistorySession = (entry: ChatHistoryEntry) => {
+    const cwd = historyPicker?.cwd;
+    setHistoryPicker(null);
+    addChatTile(undefined, cwd, { provider: entry.provider, providerSessionId: entry.providerSessionId });
+  };
   React.useEffect(() => {
     setPref('panorama:navOpen', navOpen ? '1' : '0');
   }, [navOpen]);
@@ -463,6 +478,14 @@ const Canvas = () => {
       tidyTriggerRef.current();
       return true;
     }
+    if (cmd === 'chat.new') {
+      addChatTile(undefined, chatCwd());
+      return true;
+    }
+    if (cmd === 'chat.open') {
+      setHistoryPicker({ cwd: chatCwd() ?? '' });
+      return true;
+    }
     return false;
   };
   const runCommandRef = React.useRef(runCommand);
@@ -700,6 +723,10 @@ const Canvas = () => {
   }, []);
 
   const patchOrchTile = React.useCallback((id: string, patch: { runId?: string; boardTitle?: string }) => patchTile(id, patch), [patchTile]);
+  const patchChatTile = React.useCallback(
+    (id: string, patch: { chatSessionId?: string; autoTitle?: string }) => patchTile(id, patch),
+    [patchTile]
+  );
 
   const activeNote = tiles.find((t) => t.id === activeTile && t.type === 'note') ?? null;
   const activeNoteEditor = activeNote ? noteEditors[activeNote.id] : null;
@@ -1226,6 +1253,7 @@ const Canvas = () => {
       onToggleRaw: toggleNoteRaw,
       onMoveToSpace: moveTileToSpaceWrapper,
       onPatchOrchTile: patchOrchTile,
+      onPatchChatTile: patchChatTile,
       onNoteChange: setNoteContent,
       onNoteEditor: registerEditor,
       onAgentState: setAgentState,
@@ -1241,7 +1269,7 @@ const Canvas = () => {
       snapTile, requestCloseTile, sleepTile, wakeTile, revealTilePath, linkNoteTo, setTileCwd, moveTile,
       setTileTitle, resizeTile, activateAndClear, copyNote, copyTilePath, pasteNote,
       setNoteTitle, setTileOscTitle, duplicateTile, focusTile, togglePin, toggleNoteRaw,
-      moveTileToSpaceWrapper, patchOrchTile, setNoteContent, registerEditor, setAgentState,
+      moveTileToSpaceWrapper, patchOrchTile, patchChatTile, setNoteContent, registerEditor, setAgentState,
       startLinkDrag, addRunView, toggleSelect, toggleFs, copyNoteSelection,
       unlinkTermFrom, unlinkNoteFrom
     ]
@@ -1406,6 +1434,7 @@ const Canvas = () => {
       </div>
       <Toasts />
       {commandBarOpen && <CommandBar sources={commandBarSources} onClose={closeCommandBar} />}
+      {historyPicker && <HistoryMenu cwd={historyPicker.cwd} onClose={closeHistoryPicker} onPick={pickHistorySession} />}
       {navOpen && leftHasVisible && (
         <CanvasDock
           mode={sidebarMode}

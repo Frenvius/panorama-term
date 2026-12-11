@@ -1,0 +1,1221 @@
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use chat_session::{
+    AgentSelection, ConversationState, Driver, DriverError, DriverSession, EventStore,
+    HANDOFF_TOKEN_BUDGET, ParkedThread, PermissionDecision, PermissionMode, Provider,
+    RequestedTurn, Session, SessionEvent, SessionId, SessionStatus, StartRequest, StoredEvent,
+    StoreError, Transition, TurnRequest, TurnSelection, UserInput, build_handoff,
+    decide_transition, strip_handoff, with_handoff,
+};
+use driver_acp::AcpDriver;
+use driver_claude::ClaudeDriver;
+use driver_codex::CodexDriver;
+use serde::Serialize;
+use tokio::sync::broadcast;
+
+const CHANNEL_CAPACITY: usize = 256;
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_TITLE_CHARS: usize = 48;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Frame {
+    Event {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        at: i64,
+        event: SessionEvent,
+    },
+    Session {
+        session: Session,
+        queued: usize,
+    },
+    Error {
+        message: String,
+    },
+}
+
+pub type DriverStarter =
+    Arc<dyn Fn(Provider, Option<&str>, StartRequest) -> Result<DriverSession, DriverError> + Send + Sync>;
+
+pub struct OpenRequest {
+    pub session_id: Option<SessionId>,
+    pub cwd: PathBuf,
+    pub selection: Option<AgentSelection>,
+    pub resume: Option<(Provider, String)>,
+}
+
+pub struct OpenOutcome {
+    pub session: Session,
+    pub events: Vec<StoredEvent>,
+    pub queued: usize,
+    pub rx: broadcast::Receiver<Frame>,
+}
+
+enum StoreCommand {
+    CreateSession(Session),
+    UpdateSession(Session),
+    AppendEvents {
+        session_id: SessionId,
+        events: Vec<SessionEvent>,
+        reply: Option<Sender<Result<Vec<Option<StoredEvent>>, StoreError>>>,
+    },
+    LoadStored {
+        session_id: SessionId,
+        reply: Sender<Result<Vec<StoredEvent>, StoreError>>,
+    },
+}
+
+struct RunningDriver {
+    generation: u64,
+    driver: DriverSession,
+    last_error: Option<String>,
+    drain_rx: Receiver<()>,
+}
+
+struct PumpArgs {
+    session_id: SessionId,
+    events_rx: Receiver<SessionEvent>,
+    store_tx: Sender<StoreCommand>,
+    batch_tx: tokio::sync::mpsc::Sender<(Vec<SessionEvent>, Option<Vec<Option<StoredEvent>>>)>,
+    drain_tx: Sender<()>,
+}
+
+#[derive(Default)]
+#[allow(dead_code)]
+struct EventTransition {
+    metadata_changed: bool,
+    status_changed: bool,
+    title_changed: bool,
+    native_session_bound: Option<String>,
+    cost_usd: Option<f64>,
+    error_message: Option<String>,
+}
+
+struct State {
+    sessions: HashMap<SessionId, Session>,
+    drivers: HashMap<SessionId, RunningDriver>,
+    channels: HashMap<SessionId, broadcast::Sender<Frame>>,
+    in_flight: HashMap<SessionId, u64>,
+    turn_queue: HashMap<SessionId, Vec<TurnRequest>>,
+    pending_inputs: HashMap<SessionId, Vec<UserInput>>,
+    next_transition: u64,
+    next_generation: u64,
+}
+
+pub struct ChatSessions {
+    inner: Mutex<State>,
+    store_tx: Sender<StoreCommand>,
+    starter: DriverStarter,
+}
+
+impl ChatSessions {
+    pub fn open_at(data_dir: PathBuf) -> Result<Arc<Self>, String> {
+        Self::open_with_starter(data_dir, Arc::new(real_driver_start))
+    }
+
+    pub fn open_with_starter(data_dir: PathBuf, starter: DriverStarter) -> Result<Arc<Self>, String> {
+        std::fs::create_dir_all(&data_dir).map_err(|error| format!("create data dir: {error}"))?;
+        let store = EventStore::open(&data_dir.join("sessions.db")).map_err(|e| e.to_string())?;
+        let sessions = store.list_sessions().map_err(|e| e.to_string())?;
+        let store_tx = spawn_store_worker(store);
+        let state = State {
+            sessions: sessions.into_iter().map(|session| (session.id, session)).collect(),
+            drivers: HashMap::new(),
+            channels: HashMap::new(),
+            in_flight: HashMap::new(),
+            turn_queue: HashMap::new(),
+            pending_inputs: HashMap::new(),
+            next_transition: 1,
+            next_generation: 1,
+        };
+        Ok(Arc::new(Self {
+            inner: Mutex::new(state),
+            store_tx,
+            starter,
+        }))
+    }
+
+    pub fn open(self: &Arc<Self>, request: OpenRequest) -> Result<OpenOutcome, String> {
+        let (session_id, sender) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let session_id = match request.session_id {
+                Some(id) => {
+                    let session = inner
+                        .sessions
+                        .get(&id)
+                        .cloned()
+                        .ok_or_else(|| format!("session not found: {id}"))?;
+                    if matches!(
+                        session.status,
+                        SessionStatus::Running | SessionStatus::AwaitingPermission
+                    ) && !inner.drivers.contains_key(&id)
+                        && !inner.in_flight.contains_key(&id)
+                    {
+                        let mut session = session;
+                        session.status = SessionStatus::Idle;
+                        self.send_store(StoreCommand::UpdateSession(session.clone()));
+                        inner.sessions.insert(id, session.clone());
+                        self.broadcast_session_locked(&inner, id);
+                    }
+                    id
+                }
+                None => {
+                    let selection = request.selection;
+                    let session = Session {
+                        id: SessionId::new(),
+                        provider: selection
+                            .as_ref()
+                            .map(|selection| selection.provider)
+                            .or(request.resume.as_ref().map(|(provider, _)| *provider))
+                            .unwrap_or(Provider::Claude),
+                        cwd: request.cwd,
+                        title: String::new(),
+                        provider_session_id: request.resume.map(|(_, id)| id),
+                        model: selection.as_ref().and_then(|selection| selection.model.clone()),
+                        account: selection.as_ref().and_then(|selection| selection.account.clone()),
+                        effort: selection.as_ref().and_then(|selection| selection.effort),
+                        permission_mode: selection
+                            .as_ref()
+                            .map(|selection| selection.permission_mode),
+                        parked_threads: Vec::new(),
+                        created_at: unix_timestamp(),
+                        status: SessionStatus::Idle,
+                    };
+                    let id = session.id;
+                    inner.sessions.insert(id, session.clone());
+                    self.send_store(StoreCommand::CreateSession(session));
+                    id
+                }
+            };
+            let sender = inner
+                .channels
+                .entry(session_id)
+                .or_insert_with(|| broadcast::channel(CHANNEL_CAPACITY).0)
+                .clone();
+            (session_id, sender)
+        };
+
+        let events = self.load_snapshot_events(session_id)?;
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session = inner
+            .sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        let queued = inner.turn_queue.get(&session_id).map_or(0, Vec::len);
+        Ok(OpenOutcome {
+            session,
+            events,
+            queued,
+            rx: sender.subscribe(),
+        })
+    }
+
+    pub fn send(self: &Arc<Self>, session_id: SessionId, request: TurnRequest) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.send_turn_locked(&mut inner, session_id, request)
+    }
+
+    pub fn interrupt(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(running) = inner.drivers.get(&session_id) else {
+            return Ok(());
+        };
+        if let Err(DriverError::Disconnected) = running.driver.interrupt() {
+            inner.drivers.remove(&session_id);
+        }
+        Ok(())
+    }
+
+    pub fn resolve_permission(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        request_id: String,
+        decision: PermissionDecision,
+    ) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(running) = inner.drivers.get(&session_id) else {
+            self.broadcast_error(
+                &inner,
+                session_id,
+                "Driver is no longer running to resolve this permission request.".to_string(),
+            );
+            return Ok(());
+        };
+        if let Err(error) = running.driver.resolve_permission(request_id, decision) {
+            if matches!(error, DriverError::Disconnected) {
+                inner.drivers.remove(&session_id);
+            }
+            self.record_error(&mut inner, session_id, error.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn stop(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.in_flight.remove(&session_id);
+        inner.turn_queue.remove(&session_id);
+        inner.pending_inputs.remove(&session_id);
+        if let Some(running) = inner.drivers.remove(&session_id) {
+            let _ = running.driver.shutdown();
+        }
+        if let Some(session) = inner.sessions.get_mut(&session_id) {
+            if matches!(
+                session.status,
+                SessionStatus::Running | SessionStatus::AwaitingPermission
+            ) {
+                session.status = SessionStatus::Exited;
+                let snapshot = session.clone();
+                self.send_store(StoreCommand::UpdateSession(snapshot));
+                self.broadcast_session_locked(&inner, session_id);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<Session> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sessions: Vec<Session> = inner.sessions.values().cloned().collect();
+        sessions.sort_by_key(|session| (session.created_at, session.id.to_string()));
+        sessions
+    }
+
+    fn send_turn_locked(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        request: TurnRequest,
+    ) -> Result<(), String> {
+        let has_queued = inner
+            .turn_queue
+            .get(&session_id)
+            .is_some_and(|queued| !queued.is_empty());
+        if inner.in_flight.contains_key(&session_id) || has_queued {
+            inner.turn_queue.entry(session_id).or_default().push(request);
+            return Ok(());
+        }
+        let Some(session) = inner.sessions.get(&session_id) else {
+            return Err("Session record was not found in the event store.".to_string());
+        };
+        let state = ConversationState {
+            provider: session.provider,
+            account: session.account.clone(),
+            effort: session.effort,
+            live: inner.drivers.contains_key(&session_id),
+        };
+        let requested = RequestedTurn {
+            provider: request.provider,
+            account: request.account.clone(),
+            effort: request.selection.effort,
+            has_previous_thread: session
+                .parked_threads
+                .iter()
+                .any(|thread| thread.provider == request.provider),
+        };
+        let busy = matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::AwaitingPermission
+        );
+        match decide_transition(&state, &requested) {
+            Transition::Send => self.send_with_settings(inner, session_id, request),
+            Transition::RestartAndResume => {
+                if busy {
+                    inner.turn_queue.entry(session_id).or_default().push(request);
+                } else {
+                    self.restart_and_resume(inner, session_id, request);
+                }
+            }
+            Transition::Handoff | Transition::ResumePreviousProvider => {
+                if busy {
+                    inner.turn_queue.entry(session_id).or_default().push(request);
+                } else {
+                    self.switch_provider(inner, session_id, request);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn flush_queued_turns(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
+        let queued = inner.turn_queue.remove(&session_id).unwrap_or_default();
+        for request in queued {
+            let _ = self.send_turn_locked(inner, session_id, request);
+        }
+    }
+
+    fn alloc_transition_gen(inner: &mut State, session_id: SessionId) -> u64 {
+        let epoch = inner.next_transition;
+        inner.next_transition += 1;
+        inner.in_flight.insert(session_id, epoch);
+        epoch
+    }
+
+    fn turn_selection(inner: &State, session_id: SessionId) -> TurnSelection {
+        let session = inner.sessions.get(&session_id);
+        TurnSelection {
+            model: session.and_then(|session| session.model.clone()),
+            effort: session.and_then(|session| session.effort),
+            permission_mode: session
+                .and_then(|session| session.permission_mode)
+                .unwrap_or(PermissionMode::AcceptEdits),
+        }
+    }
+
+    fn send_with_settings(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        request: TurnRequest,
+    ) {
+        self.apply_turn_settings(inner, session_id, &request);
+        let input = request.into_input();
+        self.send_input(inner, session_id, input);
+    }
+
+    fn apply_turn_settings(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        request: &TurnRequest,
+    ) {
+        let Some(session) = inner.sessions.get_mut(&session_id) else {
+            return;
+        };
+        let before = session.clone();
+        session.account.clone_from(&request.account);
+        session.model.clone_from(&request.selection.model);
+        session.effort = request.selection.effort;
+        session.permission_mode = Some(request.selection.permission_mode);
+        if *session != before {
+            let snapshot = session.clone();
+            self.send_store(StoreCommand::UpdateSession(snapshot));
+            self.broadcast_session_locked(inner, session_id);
+        }
+    }
+
+    fn stop_driver(inner: &mut State, session_id: SessionId) -> Option<Receiver<()>> {
+        inner.drivers.remove(&session_id).map(|running| {
+            let _ = running.driver.shutdown();
+            running.drain_rx
+        })
+    }
+
+    fn switch_provider(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        request: TurnRequest,
+    ) {
+        let drain_rx = Self::stop_driver(inner, session_id);
+        let epoch = Self::alloc_transition_gen(inner, session_id);
+        let this = self.clone();
+        tokio::spawn(async move {
+            if let Some(drain_rx) = drain_rx {
+                tokio::task::spawn_blocking(move || {
+                    let _ = drain_rx.recv_timeout(DRAIN_TIMEOUT);
+                })
+                .await
+                .ok();
+            }
+            let loader = this.clone();
+            let loaded =
+                tokio::task::spawn_blocking(move || loader.load_stored_blocking(session_id)).await;
+            this.finish_provider_switch(session_id, epoch, request, loaded);
+        });
+    }
+
+    fn restart_and_resume(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        request: TurnRequest,
+    ) {
+        let drain_rx = Self::stop_driver(inner, session_id);
+        self.apply_turn_settings(inner, session_id, &request);
+        let input = request.into_input();
+        inner.pending_inputs.entry(session_id).or_default().push(input);
+        let epoch = Self::alloc_transition_gen(inner, session_id);
+        if drain_rx.is_some() {
+            let this = self.clone();
+            tokio::spawn(async move {
+                if let Some(drain_rx) = drain_rx {
+                    tokio::task::spawn_blocking(move || {
+                        let _ = drain_rx.recv_timeout(DRAIN_TIMEOUT);
+                    })
+                    .await
+                    .ok();
+                }
+                this.start_pending_driver_locked(session_id, Some(epoch));
+            });
+        } else {
+            self.start_pending_driver(inner, session_id, Some(epoch));
+        }
+    }
+
+    fn start_pending_driver_locked(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        expected_gen: Option<u64>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.start_pending_driver(&mut inner, session_id, expected_gen);
+    }
+
+    fn finish_provider_switch(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        epoch: u64,
+        request: TurnRequest,
+        loaded: Result<Result<Vec<SessionEvent>, String>, tokio::task::JoinError>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.in_flight.get(&session_id) != Some(&epoch) {
+            return;
+        }
+        let events = match loaded {
+            Ok(Ok(events)) => events,
+            Ok(Err(error)) => {
+                inner.in_flight.remove(&session_id);
+                self.fail_provider_switch(&mut inner, session_id, error);
+                return;
+            }
+            Err(error) => {
+                inner.in_flight.remove(&session_id);
+                self.fail_provider_switch(&mut inner, session_id, error.to_string());
+                return;
+            }
+        };
+        let Some(session) = inner.sessions.get_mut(&session_id) else {
+            inner.in_flight.remove(&session_id);
+            inner.turn_queue.remove(&session_id);
+            inner.pending_inputs.remove(&session_id);
+            return;
+        };
+
+        let previous_provider = session.provider;
+        if let Some(provider_session_id) = session.provider_session_id.take() {
+            session
+                .parked_threads
+                .retain(|thread| thread.provider != previous_provider);
+            session.parked_threads.push(ParkedThread {
+                provider: previous_provider,
+                provider_session_id,
+                synced_events: events.len(),
+            });
+        }
+        let resumed = session
+            .parked_threads
+            .iter()
+            .position(|thread| thread.provider == request.provider)
+            .map(|index| session.parked_threads.remove(index));
+
+        let (intro, unseen) = match &resumed {
+            Some(thread) => (
+                "Other providers continued this conversation after your last turn. What happened since, oldest first:".to_string(),
+                &events[thread.synced_events.min(events.len())..],
+            ),
+            None => (
+                format!(
+                    "This conversation continued from {}. Earlier turns, oldest first:",
+                    previous_provider.label()
+                ),
+                &events[..],
+            ),
+        };
+        let handoff = build_handoff(&intro, unseen, HANDOFF_TOKEN_BUDGET);
+
+        session.provider = request.provider;
+        session.provider_session_id = resumed.map(|thread| thread.provider_session_id);
+        session.account.clone_from(&request.account);
+        session.model.clone_from(&request.selection.model);
+        session.effort = request.selection.effort;
+        session.permission_mode = Some(request.selection.permission_mode);
+        let snapshot = session.clone();
+        self.send_store(StoreCommand::UpdateSession(snapshot));
+
+        let mut input = request.into_input();
+        if let Some(context) = handoff {
+            input.text = with_handoff(&context, &input.text);
+        }
+        inner
+            .pending_inputs
+            .entry(session_id)
+            .or_default()
+            .insert(0, input);
+        self.start_pending_driver(&mut inner, session_id, Some(epoch));
+    }
+
+    fn fail_provider_switch(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        error: String,
+    ) {
+        inner.turn_queue.remove(&session_id);
+        inner.pending_inputs.remove(&session_id);
+        self.mark_failed(
+            inner,
+            session_id,
+            format!(
+                "Could not load the conversation to hand it off: {error}. Send the message again."
+            ),
+        );
+    }
+
+    fn send_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, input: UserInput) {
+        let input = if let Some(running) = inner.drivers.get(&session_id) {
+            match running.driver.send(input.clone()) {
+                Ok(()) => return,
+                Err(DriverError::Disconnected) => {
+                    inner.drivers.remove(&session_id);
+                    input
+                }
+                Err(error) => {
+                    self.record_error(inner, session_id, error.to_string());
+                    return;
+                }
+            }
+        } else {
+            input
+        };
+
+        inner.pending_inputs.entry(session_id).or_default().push(input);
+        self.start_pending_driver(inner, session_id, None);
+    }
+
+    fn start_pending_driver(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        expected_gen: Option<u64>,
+    ) {
+        if inner.drivers.contains_key(&session_id) {
+            return;
+        }
+        let epoch = match (inner.in_flight.get(&session_id).copied(), expected_gen) {
+            (Some(current), Some(expected)) if current == expected => current,
+            (Some(_), _) => return,
+            (None, _) => Self::alloc_transition_gen(inner, session_id),
+        };
+
+        let permission_mode = Self::turn_selection(inner, session_id).permission_mode;
+        let Some(session) = inner.sessions.get_mut(&session_id) else {
+            inner.in_flight.remove(&session_id);
+            inner.pending_inputs.remove(&session_id);
+            self.broadcast_error(
+                inner,
+                session_id,
+                "Session record was not found in the event store.".to_string(),
+            );
+            return;
+        };
+
+        let provider = session.provider;
+        let request = StartRequest {
+            cwd: session.cwd.clone(),
+            model: session.model.clone(),
+            resume: session.provider_session_id.clone(),
+            effort: session.effort,
+            permission_mode,
+            env: vec![(
+                OsString::from("PANORAMA_SESSION_ID"),
+                OsString::from(session_id.to_string()),
+            )],
+            append_system_prompt: None,
+        };
+        let account = session.account.clone();
+        session.status = SessionStatus::Running;
+        let snapshot = session.clone();
+        self.send_store(StoreCommand::UpdateSession(snapshot));
+        self.broadcast_session_locked(inner, session_id);
+
+        let starter = self.starter.clone();
+        let this = self.clone();
+        tokio::spawn(async move {
+            let result =
+                tokio::task::spawn_blocking(move || starter(provider, account.as_deref(), request))
+                    .await;
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => Err(DriverError::Unavailable(format!(
+                    "driver start task failed: {error}"
+                ))),
+            };
+            this.finish_driver_start(session_id, epoch, result);
+        });
+    }
+
+    fn finish_driver_start(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        epoch: u64,
+        result: Result<DriverSession, DriverError>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.in_flight.get(&session_id) != Some(&epoch) {
+            return;
+        }
+        inner.in_flight.remove(&session_id);
+        let pending = inner.pending_inputs.remove(&session_id).unwrap_or_default();
+
+        let mut driver = match result {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.mark_failed(&mut inner, session_id, error.to_string());
+                self.flush_queued_turns(&mut inner, session_id);
+                return;
+            }
+        };
+
+        let (_, empty_rx) = mpsc::channel();
+        let events_rx = std::mem::replace(&mut driver.events, empty_rx);
+
+        for input in pending {
+            if let Err(error) = driver.send(input) {
+                let _ = driver.shutdown();
+                self.mark_failed(&mut inner, session_id, error.to_string());
+                self.flush_queued_turns(&mut inner, session_id);
+                return;
+            }
+        }
+
+        let generation = inner.next_generation;
+        inner.next_generation += 1;
+
+        let (drain_tx, drain_rx) = mpsc::channel::<()>();
+        let (batch_tx, batch_rx) = tokio::sync::mpsc::channel::<
+            (Vec<SessionEvent>, Option<Vec<Option<StoredEvent>>>),
+        >(16);
+        let store_tx = self.store_tx.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("panorama-driver-pump".to_string())
+            .spawn(move || {
+                pump_driver_events(PumpArgs {
+                    session_id,
+                    events_rx,
+                    store_tx,
+                    batch_tx,
+                    drain_tx,
+                });
+            })
+        {
+            let _ = driver.shutdown();
+            self.mark_failed(
+                &mut inner,
+                session_id,
+                format!("Failed to spawn driver event pump: {error}"),
+            );
+            self.flush_queued_turns(&mut inner, session_id);
+            return;
+        }
+
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut batch_rx = batch_rx;
+            while let Some((batch, rows)) = batch_rx.recv().await {
+                let alive = this.handle_event_batch(session_id, generation, batch, rows);
+                if !alive {
+                    break;
+                }
+            }
+            this.handle_driver_closed(session_id, generation);
+        });
+
+        inner.drivers.insert(
+            session_id,
+            RunningDriver {
+                generation,
+                driver,
+                last_error: None,
+                drain_rx,
+            },
+        );
+        self.flush_queued_turns(&mut inner, session_id);
+    }
+
+    fn handle_event_batch(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        generation: u64,
+        batch: Vec<SessionEvent>,
+        rows: Option<Vec<Option<StoredEvent>>>,
+    ) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let is_current = inner
+            .drivers
+            .get(&session_id)
+            .is_some_and(|running| running.generation == generation);
+        if !is_current {
+            return false;
+        }
+
+        let mut metadata_changed = false;
+        let mut status_changed = false;
+        let mut last_error: Option<String> = None;
+        let mut error_cleared = false;
+
+        if let Some(session) = inner.sessions.get_mut(&session_id) {
+            for event in &batch {
+                if matches!(event, SessionEvent::TurnStarted) {
+                    last_error = None;
+                    error_cleared = true;
+                }
+                let transition = apply_session_event(session, event);
+                metadata_changed |= transition.metadata_changed;
+                status_changed |= transition.status_changed;
+                if let Some(message) = transition.error_message {
+                    last_error = Some(message);
+                }
+            }
+        }
+
+        if let Some(running) = inner.drivers.get_mut(&session_id) {
+            if error_cleared || last_error.is_some() {
+                running.last_error = last_error;
+            }
+        }
+
+        let updated_status = status_changed
+            .then(|| inner.sessions.get(&session_id).map(|session| session.status.clone()))
+            .flatten();
+
+        if metadata_changed {
+            if let Some(session) = inner.sessions.get(&session_id).cloned() {
+                self.send_store(StoreCommand::UpdateSession(session));
+            }
+        }
+
+        for (index, event) in batch.iter().enumerate() {
+            let stored = rows
+                .as_ref()
+                .and_then(|rows| rows.get(index))
+                .cloned()
+                .flatten();
+            let frame = match stored {
+                Some(stored) => Frame::Event {
+                    seq: Some(stored.seq),
+                    at: stored.at,
+                    event: stored.event,
+                },
+                None => Frame::Event {
+                    seq: None,
+                    at: now_ms(),
+                    event: event.clone(),
+                },
+            };
+            self.broadcast_locked(&inner, session_id, frame);
+        }
+        if status_changed {
+            self.broadcast_session_locked(&inner, session_id);
+        }
+
+        if matches!(updated_status, Some(SessionStatus::Idle)) {
+            self.flush_queued_turns(&mut inner, session_id);
+        }
+
+        true
+    }
+
+    fn handle_driver_closed(self: &Arc<Self>, session_id: SessionId, generation: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let is_current = inner
+            .drivers
+            .get(&session_id)
+            .is_some_and(|running| running.generation == generation);
+        if !is_current {
+            return;
+        }
+
+        let last_error = inner
+            .drivers
+            .remove(&session_id)
+            .and_then(|running| running.last_error);
+
+        let Some(session) = inner.sessions.get_mut(&session_id) else {
+            return;
+        };
+        if matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::AwaitingPermission
+        ) {
+            session.status = match last_error {
+                Some(message) => SessionStatus::Failed(message),
+                None => SessionStatus::Exited,
+            };
+            let snapshot = session.clone();
+            self.send_store(StoreCommand::UpdateSession(snapshot));
+            self.broadcast_session_locked(&inner, session_id);
+        }
+        self.flush_queued_turns(&mut inner, session_id);
+    }
+
+    fn mark_failed(self: &Arc<Self>, inner: &mut State, session_id: SessionId, message: String) {
+        if let Some(session) = inner.sessions.get_mut(&session_id) {
+            session.status = SessionStatus::Failed(message.clone());
+            let snapshot = session.clone();
+            self.send_store(StoreCommand::UpdateSession(snapshot));
+        }
+        self.broadcast_session_locked(inner, session_id);
+        self.record_error(inner, session_id, message);
+    }
+
+    fn record_error(self: &Arc<Self>, inner: &mut State, session_id: SessionId, message: String) {
+        let event = SessionEvent::Error { message };
+        if inner.sessions.contains_key(&session_id) {
+            self.send_store(StoreCommand::AppendEvents {
+                session_id,
+                events: vec![event.clone()],
+                reply: None,
+            });
+        }
+        self.broadcast_locked(inner, session_id, Frame::Event {
+            seq: None,
+            at: now_ms(),
+            event,
+        });
+    }
+
+    fn broadcast_error(&self, inner: &State, session_id: SessionId, message: String) {
+        self.broadcast_locked(inner, session_id, Frame::Error { message });
+    }
+
+    fn broadcast_locked(&self, inner: &State, session_id: SessionId, frame: Frame) {
+        if let Some(sender) = inner.channels.get(&session_id) {
+            let _ = sender.send(frame);
+        }
+    }
+
+    fn broadcast_session_locked(&self, inner: &State, session_id: SessionId) {
+        let Some(session) = inner.sessions.get(&session_id) else {
+            return;
+        };
+        let queued = inner.turn_queue.get(&session_id).map_or(0, Vec::len);
+        self.broadcast_locked(
+            inner,
+            session_id,
+            Frame::Session {
+                session: session.clone(),
+                queued,
+            },
+        );
+    }
+
+    fn send_store(&self, command: StoreCommand) {
+        if self.store_tx.send(command).is_err() {
+            eprintln!("panorama: session store worker is unavailable");
+        }
+    }
+
+    fn load_snapshot_events(&self, session_id: SessionId) -> Result<Vec<StoredEvent>, String> {
+        let mut events = self.load_stored_rows_blocking(session_id)?;
+        if !events.is_empty() {
+            return Ok(events);
+        }
+        let fallback = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.sessions.get(&session_id).and_then(|session| {
+                session
+                    .provider_session_id
+                    .as_ref()
+                    .map(|id| (session.provider, id.clone(), session.cwd.clone()))
+            })
+        };
+        let Some((provider, transcript_id, cwd)) = fallback else {
+            return Ok(events);
+        };
+        let transcript = load_provider_transcript(provider, &transcript_id, &cwd);
+        if transcript.is_empty() {
+            return Ok(events);
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::AppendEvents {
+            session_id,
+            events: transcript,
+            reply: Some(reply_tx),
+        });
+        events = reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .flatten()
+            .collect();
+        Ok(events)
+    }
+
+    fn load_stored_rows_blocking(&self, session_id: SessionId) -> Result<Vec<StoredEvent>, String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::LoadStored {
+            session_id,
+            reply: reply_tx,
+        });
+        reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    fn load_stored_blocking(&self, session_id: SessionId) -> Result<Vec<SessionEvent>, String> {
+        Ok(self
+            .load_stored_rows_blocking(session_id)?
+            .into_iter()
+            .map(|row| row.event)
+            .collect())
+    }
+}
+
+impl Drop for ChatSessions {
+    fn drop(&mut self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, running) in inner.drivers.drain() {
+            let _ = running.driver.shutdown();
+        }
+    }
+}
+
+pub(crate) fn provider_agent(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "claude",
+        Provider::Codex => "codex",
+        Provider::Antigravity => "antigravity",
+    }
+}
+
+fn real_driver_start(
+    provider: Provider,
+    account: Option<&str>,
+    mut request: StartRequest,
+) -> Result<DriverSession, DriverError> {
+    let mut merged: Vec<(OsString, OsString)> = crate::accounts::provider_env(provider_agent(provider), account)
+        .into_iter()
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+        .collect();
+    for (key, value) in request.env {
+        if let Some(existing) = merged.iter_mut().find(|(name, _)| *name == key) {
+            existing.1 = value;
+        } else {
+            merged.push((key, value));
+        }
+    }
+    request.env = merged;
+    match provider {
+        Provider::Claude => ClaudeDriver.start(request),
+        Provider::Codex => CodexDriver::new().start(request),
+        Provider::Antigravity => AcpDriver::antigravity().start(request),
+    }
+}
+
+fn load_provider_transcript(provider: Provider, transcript_id: &str, cwd: &Path) -> Vec<SessionEvent> {
+    match provider {
+        Provider::Claude => driver_claude::load_history_events(transcript_id, Some(cwd)),
+        Provider::Codex => driver_codex::load_history_events(transcript_id),
+        Provider::Antigravity => Vec::new(),
+    }
+}
+
+fn is_persisted_event(event: &SessionEvent) -> bool {
+    !matches!(
+        event,
+        SessionEvent::AssistantTextDelta { .. } | SessionEvent::ToolOutputDelta { .. }
+    )
+}
+
+fn pump_driver_events(args: PumpArgs) {
+    let PumpArgs {
+        session_id,
+        events_rx,
+        store_tx,
+        batch_tx,
+        drain_tx,
+    } = args;
+    while let Ok(first) = events_rx.recv() {
+        let mut batch = vec![first];
+        while let Ok(next) = events_rx.try_recv() {
+            batch.push(next);
+        }
+        for event in &mut batch {
+            if let SessionEvent::UserMessage { text } = event {
+                let stripped = strip_handoff(text);
+                if stripped.len() != text.len() {
+                    *text = stripped.to_string();
+                }
+            }
+        }
+        let rows = if batch.iter().any(is_persisted_event) {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            match store_tx.send(StoreCommand::AppendEvents {
+                session_id,
+                events: batch.clone(),
+                reply: Some(reply_tx),
+            }) {
+                Ok(()) => reply_rx.recv().ok().and_then(|result| result.ok()),
+                Err(error) => {
+                    eprintln!("panorama: failed to queue session events for {session_id}: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if batch_tx.blocking_send((batch, rows)).is_err() {
+            break;
+        }
+    }
+    let _ = drain_tx.send(());
+}
+
+fn spawn_store_worker(mut store: EventStore) -> Sender<StoreCommand> {
+    let (tx, rx) = mpsc::channel();
+    let spawned = thread::Builder::new()
+        .name("panorama-session-store".to_string())
+        .spawn(move || {
+            while let Ok(command) = rx.recv() {
+                match command {
+                    StoreCommand::CreateSession(session) => {
+                        if let Err(error) = store.create_session(&session) {
+                            eprintln!(
+                                "panorama: failed to create session {}: {error}",
+                                session.id
+                            );
+                        }
+                    }
+                    StoreCommand::UpdateSession(session) => {
+                        if let Err(error) = store.update_session(&session) {
+                            eprintln!(
+                                "panorama: failed to update session {}: {error}",
+                                session.id
+                            );
+                        }
+                    }
+                    StoreCommand::AppendEvents {
+                        session_id,
+                        events,
+                        reply,
+                    } => {
+                        let result = store.append_events(session_id, &events);
+                        if let Some(reply) = reply {
+                            let _ = reply.send(result);
+                        } else if let Err(error) = &result {
+                            eprintln!(
+                                "panorama: failed to append events for session {session_id}: {error}"
+                            );
+                        }
+                    }
+                    StoreCommand::LoadStored { session_id, reply } => {
+                        let result = store.load_stored_events(session_id);
+                        let _ = reply.send(result);
+                    }
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("panorama: failed to spawn session store worker: {error}");
+    }
+    tx
+}
+
+fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTransition {
+    let mut transition = EventTransition::default();
+    match event {
+        SessionEvent::SessionStarted {
+            provider_session_id,
+            model,
+        } => {
+            if session.provider_session_id.as_deref() != Some(provider_session_id.as_str()) {
+                session.provider_session_id = Some(provider_session_id.clone());
+                transition.metadata_changed = true;
+                transition.native_session_bound = Some(provider_session_id.clone());
+            }
+            if let Some(model) = model {
+                if session.model.as_deref() != Some(model.as_str()) {
+                    session.model = Some(model.clone());
+                    transition.metadata_changed = true;
+                }
+            }
+        }
+        SessionEvent::UserMessage { text } => {
+            if session.title.is_empty() {
+                let title = truncate_title(text);
+                if !title.is_empty() {
+                    session.title = title;
+                    transition.title_changed = true;
+                    transition.metadata_changed = true;
+                }
+            }
+        }
+        SessionEvent::TurnStarted => {
+            set_status(session, SessionStatus::Running, &mut transition);
+        }
+        SessionEvent::TurnCompleted { cost_usd, .. } => {
+            transition.cost_usd = *cost_usd;
+            set_status(session, SessionStatus::Idle, &mut transition);
+        }
+        SessionEvent::TurnInterrupted => {
+            set_status(session, SessionStatus::Idle, &mut transition);
+        }
+        SessionEvent::PermissionRequested { .. } => {
+            set_status(session, SessionStatus::AwaitingPermission, &mut transition);
+        }
+        SessionEvent::PermissionResolved { .. } => {
+            set_status(session, SessionStatus::Running, &mut transition);
+        }
+        SessionEvent::Exited { .. } => {
+            set_status(session, SessionStatus::Exited, &mut transition);
+        }
+        SessionEvent::Error { message } => {
+            transition.error_message = Some(message.clone());
+        }
+        SessionEvent::AssistantTextDelta { .. }
+        | SessionEvent::AssistantMessage { .. }
+        | SessionEvent::Reasoning { .. }
+        | SessionEvent::ToolCall { .. }
+        | SessionEvent::ToolOutputDelta { .. }
+        | SessionEvent::ToolResult { .. }
+        | SessionEvent::RateLimit { .. } => {}
+    }
+    transition
+}
+
+fn set_status(session: &mut Session, next: SessionStatus, transition: &mut EventTransition) {
+    if session.status == next {
+        return;
+    }
+    session.status = next;
+    transition.status_changed = true;
+    transition.metadata_changed = true;
+}
+
+fn truncate_title(text: &str) -> String {
+    let first_line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let count = first_line.chars().count();
+    if count <= MAX_TITLE_CHARS {
+        return first_line.to_string();
+    }
+    let truncated: String = first_line.chars().take(MAX_TITLE_CHARS - 3).collect();
+    format!("{}...", truncated.trim_end())
+}
+
+fn unix_timestamp() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}

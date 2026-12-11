@@ -1,0 +1,176 @@
+export type ChatProvider = 'claude' | 'codex' | 'antigravity';
+
+export type ChatEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export type ChatPermissionMode = 'ask' | 'accept_edits' | 'auto' | 'bypass';
+
+export type ChatPermissionDecision = 'allow' | 'allow_for_session' | 'deny';
+
+export type ChatToolKind = 'command' | 'file_edit' | 'file_read' | 'search' | 'web' | { other: string };
+
+export type ChatSessionStatus = 'idle' | 'running' | 'awaiting_permission' | 'exited' | { failed: string };
+
+export interface ChatUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+}
+
+export interface ChatParkedThread {
+  provider: ChatProvider;
+  provider_session_id: string;
+  synced_events: number;
+}
+
+export interface ChatSession {
+  id: string;
+  provider: ChatProvider;
+  cwd: string;
+  title: string;
+  provider_session_id: string | null;
+  model: string | null;
+  account?: string | null;
+  effort?: ChatEffort | null;
+  permission_mode?: ChatPermissionMode | null;
+  parked_threads?: ChatParkedThread[];
+  created_at: number;
+  status: ChatSessionStatus;
+}
+
+export type ChatSessionEvent =
+  | { type: 'session_started'; provider_session_id: string; model: string | null }
+  | { type: 'user_message'; text: string }
+  | { type: 'turn_started' }
+  | { type: 'turn_completed'; usage: ChatUsage | null; cost_usd: number | null }
+  | { type: 'turn_interrupted' }
+  | { type: 'exited'; code: number | null }
+  | { type: 'assistant_text_delta'; message_id: string; text: string }
+  | { type: 'assistant_message'; message_id: string; text: string }
+  | { type: 'reasoning'; message_id: string; text: string | null; tokens: number | null }
+  | { type: 'tool_call'; call_id: string; kind: ChatToolKind; title: string; input: unknown }
+  | { type: 'tool_output_delta'; call_id: string; text: string }
+  | { type: 'tool_result'; call_id: string; output: string; is_error: boolean }
+  | {
+      type: 'permission_requested';
+      request_id: string;
+      call_id: string | null;
+      kind: ChatToolKind;
+      title: string;
+      detail: string;
+    }
+  | { type: 'permission_resolved'; request_id: string; decision: ChatPermissionDecision }
+  | { type: 'rate_limit'; utilization: number; resets_at: number | null }
+  | { type: 'error'; message: string };
+
+export interface ChatWireEvent {
+  seq?: number;
+  at?: number;
+  event: ChatSessionEvent;
+}
+
+export interface ChatAgentSelection {
+  provider: ChatProvider;
+  account?: string | null;
+  model?: string | null;
+  effort?: ChatEffort | null;
+  permissionMode: ChatPermissionMode;
+}
+
+export interface ChatOpenFrame {
+  type: 'open';
+  sessionId?: string;
+  cwd: string;
+  selection?: ChatAgentSelection;
+  resume?: { provider: ChatProvider; providerSessionId: string };
+}
+
+export interface ChatSendFrame {
+  type: 'send';
+  text: string;
+  images: string[];
+  selection: ChatAgentSelection;
+}
+
+export interface ChatInterruptFrame {
+  type: 'interrupt';
+}
+
+export interface ChatPermissionFrame {
+  type: 'permission';
+  requestId: string;
+  decision: 'allow' | 'allowForSession' | 'deny';
+}
+
+export interface ChatStopFrame {
+  type: 'stop';
+}
+
+export type ChatClientFrame =
+  | ChatOpenFrame
+  | ChatSendFrame
+  | ChatInterruptFrame
+  | ChatPermissionFrame
+  | ChatStopFrame;
+
+export interface ChatSnapshotFrame {
+  type: 'snapshot';
+  session: ChatSession;
+  events: ChatWireEvent[];
+  queued: number;
+}
+
+export interface ChatEventFrame {
+  type: 'event';
+  seq?: number;
+  at?: number;
+  event: ChatSessionEvent;
+}
+
+export interface ChatSessionFrame {
+  type: 'session';
+  session: ChatSession;
+  queued: number;
+}
+
+export interface ChatErrorFrame {
+  type: 'error';
+  message: string;
+}
+
+export type ChatServerFrame = ChatSnapshotFrame | ChatEventFrame | ChatSessionFrame | ChatErrorFrame;
+
+export interface ChatCatalogModel {
+  id: string;
+  label: string;
+  efforts?: ChatEffort[];
+}
+
+export interface ChatCatalogAccount {
+  id: string;
+  label: string;
+  isDefault: boolean;
+}
+
+export interface ChatCatalogProvider {
+  provider: ChatProvider;
+  label: string;
+  models: ChatCatalogModel[];
+  accounts: ChatCatalogAccount[];
+}
+
+export interface ChatCatalog {
+  providers: ChatCatalogProvider[];
+}
+
+export interface ChatPrefs {
+  favorites: string[];
+  lastSelection?: ChatAgentSelection;
+}
+
+export interface ChatHistoryEntry {
+  provider: ChatProvider;
+  providerSessionId: string;
+  title: string;
+  updatedAt: number;
+}

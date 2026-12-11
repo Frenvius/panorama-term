@@ -1,0 +1,1289 @@
+use base64::Engine as _;
+mod history;
+mod translate;
+
+pub use history::{cwd_slug, list_history, load_history_events, parse_transcript};
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufReader, Write};
+use std::process::{Child, ChildStderr, ChildStdout, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use chat_session::{
+    Driver, DriverCommand, DriverError, DriverSession, PermissionDecision, PermissionMode,
+    SessionEvent, StartRequest,
+};
+use translate::Translator;
+
+const STDOUT_LINE_LIMIT: usize = 8 * 1024 * 1024;
+const STDERR_LINE_LIMIT: usize = 64 * 1024;
+const STDERR_LINE_TAIL_BYTES: usize = 4096;
+const STDERR_TAIL_LIMIT: usize = 20;
+
+pub struct ClaudeDriver;
+
+enum Message {
+    Command(DriverCommand),
+    Line(String),
+    ReadError(String),
+    StdoutClosed,
+}
+
+#[derive(Debug, Clone)]
+struct ExitResult {
+    success: bool,
+    code: Option<i32>,
+    description: String,
+}
+
+impl From<ExitStatus> for ExitResult {
+    fn from(status: ExitStatus) -> Self {
+        Self {
+            success: status.success(),
+            code: status.code(),
+            description: status.to_string(),
+        }
+    }
+}
+
+enum ChildProcess {
+    Real(Child),
+    #[cfg(test)]
+    Fake(tests::FakeProcess),
+}
+
+impl ChildProcess {
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitResult>> {
+        match self {
+            Self::Real(child) => child.try_wait().map(|status| status.map(ExitResult::from)),
+            #[cfg(test)]
+            Self::Fake(fake) => fake.try_wait(),
+        }
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Real(child) => child.kill(),
+            #[cfg(test)]
+            Self::Fake(fake) => fake.kill(),
+        }
+    }
+
+    fn wait(&mut self) -> std::io::Result<ExitResult> {
+        match self {
+            Self::Real(child) => child.wait().map(ExitResult::from),
+            #[cfg(test)]
+            Self::Fake(fake) => fake.wait(),
+        }
+    }
+}
+
+fn kill_and_reap(child: &mut Child) {
+    if let Err(error) = child.kill() {
+        log::debug!("Could not stop Claude: {error}");
+    }
+    if let Err(error) = child.wait() {
+        log::debug!("Could not reap Claude: {error}");
+    }
+}
+
+fn write_json(stdin: &mut impl Write, value: &Value) -> std::io::Result<()> {
+    writeln!(stdin, "{value}")?;
+    stdin.flush()
+}
+
+use chat_process::read_bounded_line;
+
+fn tail_slice(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut start = text.len() - max_bytes;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_owned()
+}
+
+fn spawn_command_forwarder(
+    commands_rx: mpsc::Receiver<DriverCommand>,
+    tx: mpsc::Sender<Message>,
+) -> Result<(), DriverError> {
+    thread::Builder::new()
+        .name("claude-commands".to_string())
+        .spawn(move || {
+            while let Ok(command) = commands_rx.recv() {
+                if tx.send(Message::Command(command)).is_err() {
+                    return;
+                }
+            }
+            if tx.send(Message::Command(DriverCommand::Shutdown)).is_err() {
+                log::debug!("Claude session already stopped");
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| DriverError::Unavailable(format!("Cannot spawn Claude command thread: {e}")))
+}
+
+fn spawn_stdout_reader(stdout: ChildStdout, tx: mpsc::Sender<Message>) -> Result<(), DriverError> {
+    thread::Builder::new()
+        .name("claude-stdout".to_string())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                match read_bounded_line(&mut reader, STDOUT_LINE_LIMIT) {
+                    Ok(Some(line)) => {
+                        if tx.send(Message::Line(line)).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        let _ = tx.send(Message::ReadError(error.to_string()));
+                        return;
+                    }
+                }
+            }
+            if tx.send(Message::StdoutClosed).is_err() {
+                log::debug!("Claude session already stopped");
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| DriverError::Unavailable(format!("Cannot spawn Claude stdout thread: {e}")))
+}
+
+fn spawn_stderr_collector(
+    stderr: ChildStderr,
+) -> Result<JoinHandle<VecDeque<String>>, DriverError> {
+    thread::Builder::new()
+        .name("claude-stderr".to_string())
+        .spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut tail = VecDeque::with_capacity(STDERR_TAIL_LIMIT);
+            while let Ok(Some(line)) = read_bounded_line(&mut reader, STDERR_LINE_LIMIT) {
+                tail.push_back(tail_slice(&line, STDERR_LINE_TAIL_BYTES));
+                if tail.len() > STDERR_TAIL_LIMIT {
+                    tail.pop_front();
+                }
+            }
+            tail
+        })
+        .map_err(|e| DriverError::Unavailable(format!("Cannot spawn Claude stderr thread: {e}")))
+}
+
+fn permission_mode_name(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "default",
+        PermissionMode::AcceptEdits => "acceptEdits",
+        PermissionMode::Auto => "auto",
+        PermissionMode::Bypass => "bypassPermissions",
+    }
+}
+
+impl Driver for ClaudeDriver {
+    fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError> {
+        let mode = permission_mode_name(request.permission_mode);
+        let mut command = chat_process::hidden_command("claude");
+        command.envs(request.env.iter().map(|(key, value)| (key, value)));
+        command.args([
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            mode,
+        ]);
+        if let Some(effort) = request.effort {
+            command.args(["--effort", effort.as_str()]);
+        }
+        if let Some(model) = &request.model {
+            command.args(["--model", model]);
+        }
+        if let Some(resume) = request.resume {
+            command.args(["--resume", &resume]);
+        }
+        if let Some(prompt) = request.append_system_prompt {
+            command.args(["--append-system-prompt", &prompt]);
+        }
+        let mut child = command
+            .current_dir(request.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| DriverError::Unavailable(format!("Cannot start Claude CLI: {e}")))?;
+
+        let Some(stdin) = child.stdin.take() else {
+            kill_and_reap(&mut child);
+            return Err(DriverError::Unavailable("Claude stdin unavailable".into()));
+        };
+        let Some(stdout) = child.stdout.take() else {
+            kill_and_reap(&mut child);
+            return Err(DriverError::Unavailable("Claude stdout unavailable".into()));
+        };
+        let Some(stderr) = child.stderr.take() else {
+            kill_and_reap(&mut child);
+            return Err(DriverError::Unavailable("Claude stderr unavailable".into()));
+        };
+
+        let (events_tx, events_rx) = mpsc::channel();
+        let (commands_tx, commands_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+
+        if let Err(error) = spawn_command_forwarder(commands_rx, tx.clone()) {
+            kill_and_reap(&mut child);
+            return Err(error);
+        }
+        if let Err(error) = spawn_stdout_reader(stdout, tx) {
+            kill_and_reap(&mut child);
+            return Err(error);
+        }
+        let stderr_handle = match spawn_stderr_collector(stderr) {
+            Ok(handle) => handle,
+            Err(error) => {
+                kill_and_reap(&mut child);
+                return Err(error);
+            }
+        };
+
+        let mut coordinator = ClaudeCoordinator::new(
+            ChildProcess::Real(child),
+            stdin,
+            Some(stderr_handle),
+            events_tx,
+        );
+        coordinator.permission_mode = request.permission_mode;
+        coordinator.model = request.model;
+        thread::Builder::new()
+            .name("claude-coordinator".to_string())
+            .spawn(move || coordinator.run(rx))
+            .map_err(|e| {
+                DriverError::Unavailable(format!("Cannot spawn Claude coordinator thread: {e}"))
+            })?;
+
+        Ok(DriverSession::new(events_rx, commands_tx))
+    }
+}
+
+enum PendingControlKind {
+    Model(Option<String>),
+    Permission(PermissionMode),
+}
+
+struct PendingControl {
+    request_id: String,
+    kind: PendingControlKind,
+    input: chat_session::UserInput,
+    started_at: std::time::Instant,
+}
+
+struct ClaudeCoordinator<W: Write> {
+    child: ChildProcess,
+    stdin: Option<W>,
+    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+    events: mpsc::Sender<SessionEvent>,
+    translator: Translator,
+    queue: VecDeque<chat_session::UserInput>,
+    model: Option<String>,
+    permissions: HashMap<String, Value>,
+    permission_mode: PermissionMode,
+    busy: bool,
+    request_number: u64,
+    interrupt_request_id: Option<String>,
+    pending_control: Option<PendingControl>,
+    interrupted_turn: bool,
+    stdout_closed: bool,
+    shutting_down: bool,
+}
+
+impl<W: Write> ClaudeCoordinator<W> {
+    fn new(
+        child: ChildProcess,
+        stdin: W,
+        stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+        events: mpsc::Sender<SessionEvent>,
+    ) -> Self {
+        Self {
+            child,
+            stdin: Some(stdin),
+            stderr_handle,
+            events,
+            translator: Translator::default(),
+            queue: VecDeque::new(),
+            model: None,
+            permissions: HashMap::new(),
+            permission_mode: PermissionMode::Ask,
+            busy: false,
+            request_number: 0,
+            interrupt_request_id: None,
+            pending_control: None,
+            interrupted_turn: false,
+            stdout_closed: false,
+            shutting_down: false,
+        }
+    }
+
+    fn run(mut self, rx: mpsc::Receiver<Message>) {
+        let mut exited_status = None;
+        loop {
+            if !self.maybe_send_next_turn() {
+                break;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Message::Command(command)) => {
+                    if !self.handle_command(command) {
+                        break;
+                    }
+                }
+                Ok(Message::Line(line)) => {
+                    if !self.handle_line(&line) {
+                        break;
+                    }
+                }
+                Ok(Message::ReadError(error)) => {
+                    self.emit_error(format!("Cannot read Claude output: {error}"));
+                    break;
+                }
+                Ok(Message::StdoutClosed) => {
+                    self.stdout_closed = true;
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    self.drain_buffered(&rx);
+                    exited_status = Some(status);
+                    break;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.emit_error(format!("Cannot check Claude process: {error}"));
+                    break;
+                }
+            }
+        }
+        self.finish(exited_status);
+    }
+
+    fn drain_buffered(&mut self, rx: &mpsc::Receiver<Message>) {
+        while let Ok(message) = rx.try_recv() {
+            match message {
+                Message::Line(line) => {
+                    if !self.handle_line(&line) {
+                        break;
+                    }
+                }
+                Message::StdoutClosed => {
+                    self.stdout_closed = true;
+                    break;
+                }
+                Message::ReadError(error) => {
+                    self.emit_error(format!("Cannot read Claude output: {error}"));
+                    break;
+                }
+                Message::Command(DriverCommand::Shutdown) => {
+                    self.shutting_down = true;
+                    break;
+                }
+                Message::Command(_) => {}
+            }
+        }
+    }
+
+    fn emit(&mut self, event: SessionEvent) -> bool {
+        if self.events.send(event).is_err() {
+            self.shutting_down = true;
+            return false;
+        }
+        true
+    }
+
+    fn emit_error(&mut self, message: String) {
+        if self.events.send(SessionEvent::Error { message }).is_err() {
+            self.shutting_down = true;
+        }
+    }
+
+    fn write_stdin(&mut self, value: &Value) -> std::io::Result<()> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "Claude stdin closed",
+            ));
+        };
+        write_json(stdin, value)
+    }
+
+    fn maybe_send_next_turn(&mut self) -> bool {
+        if self.busy {
+            return true;
+        }
+        if let Some(ref pending) = self.pending_control {
+            if pending.started_at.elapsed() > Duration::from_secs(10) {
+                let pending = self.pending_control.take().unwrap();
+                let desc = match &pending.kind {
+                    PendingControlKind::Model(m) => {
+                        format!("model {}", m.as_deref().unwrap_or("default"))
+                    }
+                    PendingControlKind::Permission(_) => "permission mode".to_string(),
+                };
+                return self.emit(SessionEvent::Error {
+                    message: format!(
+                        "Claude did not acknowledge the {desc} change within 10 seconds. Pick another setting and resend."
+                    ),
+                });
+            }
+            return true;
+        }
+        let Some(input) = self.queue.pop_front() else {
+            return true;
+        };
+        if input.selection.model != self.model {
+            self.request_number += 1;
+            let req_id = format!("req_{}", self.request_number);
+            let new_model = input.selection.model.clone();
+            let request = json!({"type":"control_request","request_id":req_id,"request":{"subtype":"set_model","model":new_model}});
+            if let Err(error) = self.write_stdin(&request) {
+                self.emit_error(format!("Cannot change Claude model: {error}"));
+                return false;
+            }
+            self.pending_control = Some(PendingControl {
+                request_id: req_id,
+                kind: PendingControlKind::Model(input.selection.model.clone()),
+                input,
+                started_at: std::time::Instant::now(),
+            });
+            return true;
+        }
+        if input.selection.permission_mode != self.permission_mode {
+            self.request_number += 1;
+            let req_id = format!("req_{}", self.request_number);
+            let new_mode = input.selection.permission_mode;
+            let request = json!({"type":"control_request","request_id":req_id,"request":{"subtype":"set_permission_mode","mode":permission_mode_name(new_mode)}});
+            if let Err(error) = self.write_stdin(&request) {
+                self.emit_error(format!("Cannot change Claude permission mode: {error}"));
+                return false;
+            }
+            self.pending_control = Some(PendingControl {
+                request_id: req_id,
+                kind: PendingControlKind::Permission(new_mode),
+                input,
+                started_at: std::time::Instant::now(),
+            });
+            return true;
+        }
+        let mut content = vec![json!({"type":"text", "text":input.text})];
+        for path in &input.images {
+            let Some(mime) = chat_session::image_mime_type(path) else {
+                self.emit_error(format!("Unsupported image format: {}", path.display()));
+                return false;
+            };
+            let bytes = match std::fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.emit_error(format!("Cannot read image {}: {error}", path.display()));
+                    return false;
+                }
+            };
+            content.push(json!({"type":"image", "source":{"type":"base64", "media_type":mime, "data":base64::engine::general_purpose::STANDARD.encode(bytes)}}));
+        }
+        if let Err(error) =
+            self.write_stdin(&json!({"type":"user","message":{"role":"user","content":content}}))
+        {
+            self.emit_error(format!("Cannot send to Claude: {error}"));
+            return false;
+        }
+        self.busy = true;
+        self.interrupted_turn = false;
+        self.interrupt_request_id = None;
+        self.emit(SessionEvent::UserMessage { text: input.text })
+            && self.emit(SessionEvent::TurnStarted)
+    }
+
+    fn handle_control_ack(&mut self, value: &Value) -> bool {
+        let Some(pending) = self.pending_control.take() else {
+            return true;
+        };
+        let subtype = value["response"]["subtype"].as_str().unwrap_or("");
+        let has_error =
+            !value["response"]["error"].is_null() || subtype == "error" || subtype == "failed";
+        if has_error {
+            let reason = value["response"]["error"]
+                .as_str()
+                .or_else(|| value["response"]["message"].as_str())
+                .unwrap_or("unknown reason");
+            return self.emit(SessionEvent::Error {
+                message: format!(
+                    "Claude rejected the control change: {reason}. Pick another setting and resend."
+                ),
+            });
+        }
+        match pending.kind {
+            PendingControlKind::Model(new_model) => {
+                self.model = new_model;
+            }
+            PendingControlKind::Permission(new_mode) => {
+                self.permission_mode = new_mode;
+            }
+        }
+        self.queue.push_front(pending.input);
+        true
+    }
+
+    fn handle_command(&mut self, command: DriverCommand) -> bool {
+        match command {
+            DriverCommand::Send(input) => {
+                self.queue.push_back(input);
+                true
+            }
+            DriverCommand::Interrupt => {
+                self.queue.clear();
+                self.permissions.clear();
+                if !self.busy {
+                    return true;
+                }
+                self.request_number += 1;
+                let request_id = format!("req_{}", self.request_number);
+                if let Err(error) = self.write_stdin(
+                    &json!({"type":"control_request","request_id":request_id,"request":{"subtype":"interrupt"}}),
+                ) {
+                    self.emit_error(format!("Cannot interrupt Claude: {error}"));
+                    return false;
+                }
+                self.interrupt_request_id = Some(request_id);
+                true
+            }
+            DriverCommand::ResolvePermission {
+                request_id,
+                decision,
+            } => {
+                let Some(request) = self.permissions.get(&request_id) else {
+                    return self.emit(SessionEvent::Error {
+                        message: format!("Unknown permission request: {request_id}"),
+                    });
+                };
+                let response = match decision {
+                    PermissionDecision::AllowForSession
+                        if request["permission_suggestions"]
+                            .as_array()
+                            .is_some_and(|suggestions| !suggestions.is_empty()) =>
+                    {
+                        json!({"behavior":"allow","updatedInput":request["input"],"updatedPermissions":request["permission_suggestions"]})
+                    }
+                    PermissionDecision::Allow | PermissionDecision::AllowForSession => {
+                        json!({"behavior":"allow","updatedInput":request["input"]})
+                    }
+                    PermissionDecision::Deny => {
+                        json!({"behavior":"deny","message":"Denied by user"})
+                    }
+                };
+                if let Err(error) = self.write_stdin(
+                    &json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":response}}),
+                ) {
+                    self.emit_error(format!(
+                        "Cannot respond to Claude permission request: {error}"
+                    ));
+                    self.emit(SessionEvent::PermissionResolved {
+                        request_id,
+                        decision: PermissionDecision::Deny,
+                    });
+                    return false;
+                }
+                self.permissions.remove(&request_id);
+                self.emit(SessionEvent::PermissionResolved {
+                    request_id,
+                    decision,
+                })
+            }
+            DriverCommand::Shutdown => {
+                self.shutting_down = true;
+                false
+            }
+        }
+    }
+
+    fn handle_line(&mut self, line: &str) -> bool {
+        if line.trim().is_empty() {
+            return true;
+        }
+        let value = match serde_json::from_str::<Value>(line) {
+            Ok(value) => value,
+            Err(error) => {
+                return self.emit(SessionEvent::Error {
+                    message: format!("Invalid Claude output: {error}"),
+                });
+            }
+        };
+        if value["type"] == "control_request"
+            && value["request"]["subtype"] == "can_use_tool"
+            && let Some(id) = value["request_id"].as_str()
+        {
+            self.permissions
+                .insert(id.to_owned(), value["request"].clone());
+            if self.permission_mode == PermissionMode::Auto {
+                return self.handle_command(DriverCommand::ResolvePermission {
+                    request_id: id.to_owned(),
+                    decision: PermissionDecision::Deny,
+                });
+            }
+        }
+        if value["type"] == "control_response"
+            && let Some(resp_id) = value["response"]["request_id"].as_str()
+        {
+            if self.interrupt_request_id.as_deref() == Some(resp_id) {
+                self.interrupt_request_id = None;
+                if self.busy {
+                    self.busy = false;
+                    self.interrupted_turn = true;
+                    self.permissions.clear();
+                    if !self.emit(SessionEvent::TurnInterrupted) {
+                        return false;
+                    }
+                }
+            } else if self
+                .pending_control
+                .as_ref()
+                .is_some_and(|p| p.request_id == resp_id)
+            {
+                return self.handle_control_ack(&value);
+            }
+        }
+        for event in self.translator.translate_value(&value) {
+            match event {
+                SessionEvent::TurnInterrupted => {
+                    self.busy = false;
+                    self.permissions.clear();
+                    self.interrupt_request_id = None;
+                    if self.interrupted_turn {
+                        continue;
+                    }
+                    self.interrupted_turn = true;
+                    if !self.emit(SessionEvent::TurnInterrupted) {
+                        return false;
+                    }
+                }
+                SessionEvent::TurnCompleted { .. } => {
+                    self.busy = false;
+                    self.permissions.clear();
+                    self.interrupt_request_id = None;
+                    if self.interrupted_turn {
+                        self.interrupted_turn = false;
+                        continue;
+                    }
+                    if !self.emit(event) {
+                        return false;
+                    }
+                }
+                other => {
+                    if self.interrupted_turn && matches!(other, SessionEvent::Error { .. }) {
+                        continue;
+                    }
+                    if !self.emit(other) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn finish(mut self, exited_status: Option<ExitResult>) {
+        self.stdin.take();
+        if self.shutting_down {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            if let Some(handle) = self.stderr_handle.take() {
+                let _ = handle.join();
+            }
+            return;
+        }
+
+        let status = match exited_status {
+            Some(status) => Ok(status),
+            None if self.stdout_closed => self.child.wait(),
+            None => match self.child.try_wait() {
+                Ok(Some(status)) => Ok(status),
+                Ok(None) => {
+                    let _ = self.child.kill();
+                    self.child.wait()
+                }
+                Err(error) => {
+                    let _ = self.child.kill();
+                    Err(error)
+                }
+            },
+        };
+
+        let stderr = self
+            .stderr_handle
+            .take()
+            .and_then(|handle| handle.join().ok())
+            .map(|lines| lines.into_iter().collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default();
+
+        match status {
+            Ok(exit) => {
+                if !exit.success {
+                    let message = if stderr.is_empty() {
+                        format!("Claude exited with {}", exit.description)
+                    } else {
+                        format!("Claude exited with {}: {stderr}", exit.description)
+                    };
+                    let _ = self.events.send(SessionEvent::Error { message });
+                }
+                let _ = self.events.send(SessionEvent::Exited { code: exit.code });
+            }
+            Err(error) => {
+                let message = if stderr.is_empty() {
+                    format!("Cannot wait for Claude process: {error}")
+                } else {
+                    format!("Cannot wait for Claude process: {error}: {stderr}")
+                };
+                let _ = self.events.send(SessionEvent::Error { message });
+                let _ = self.events.send(SessionEvent::Exited { code: None });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat_session::UserInput;
+    use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
+
+    pub(super) struct FakeProcess {
+        exit_status: ExitResult,
+        exited: bool,
+    }
+
+    impl FakeProcess {
+        fn new(code: i32) -> Self {
+            Self {
+                exit_status: ExitResult {
+                    success: code == 0,
+                    code: Some(code),
+                    description: format!("exit code: {code}"),
+                },
+                exited: false,
+            }
+        }
+
+        pub(super) fn try_wait(&mut self) -> std::io::Result<Option<ExitResult>> {
+            if self.exited {
+                Ok(Some(self.exit_status.clone()))
+            } else {
+                Ok(None)
+            }
+        }
+
+        pub(super) fn kill(&mut self) -> std::io::Result<()> {
+            self.exited = true;
+            Ok(())
+        }
+
+        pub(super) fn wait(&mut self) -> std::io::Result<ExitResult> {
+            self.exited = true;
+            Ok(self.exit_status.clone())
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl SharedWriter {
+        fn lines(&self) -> Vec<Value> {
+            let bytes = self.0.lock().unwrap().clone();
+            String::from_utf8_lossy(&bytes)
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        }
+    }
+
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn run_coordinator(
+        exit_code: i32,
+        stderr_lines: Vec<&str>,
+        messages: Vec<Message>,
+    ) -> (Vec<SessionEvent>, Vec<Value>) {
+        let writer = SharedWriter::default();
+        let (events_tx, events_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        for message in messages {
+            tx.send(message).unwrap();
+        }
+        drop(tx);
+        let owned_stderr: VecDeque<String> = stderr_lines.into_iter().map(str::to_owned).collect();
+        let stderr_handle = thread::spawn(move || owned_stderr);
+        let coordinator = ClaudeCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(exit_code)),
+            writer.clone(),
+            Some(stderr_handle),
+            events_tx,
+        );
+        coordinator.run(rx);
+        let events = events_rx.into_iter().collect();
+        (events, writer.lines())
+    }
+
+    struct FailingWriter;
+
+    #[test]
+    fn auto_denies_unattended_permission_requests() {
+        let writer = SharedWriter::default();
+        let (events_tx, _events_rx) = mpsc::channel();
+        let mut coordinator = ClaudeCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            events_tx,
+        );
+        coordinator.permission_mode = PermissionMode::Auto;
+        assert!(coordinator.handle_line(r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#));
+        assert_eq!(
+            writer.lines()[0]["response"]["response"]["behavior"],
+            "deny"
+        );
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn failed_permission_response_resolves_as_denied() {
+        let (events_tx, events_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Message::Line(r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"call-1","input":{}}}"#.into())).unwrap();
+        tx.send(Message::Command(DriverCommand::ResolvePermission {
+            request_id: "perm-1".into(),
+            decision: PermissionDecision::Allow,
+        }))
+        .unwrap();
+        drop(tx);
+        let coordinator = ClaudeCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            FailingWriter,
+            None,
+            events_tx,
+        );
+        coordinator.run(rx);
+        let events: Vec<_> = events_rx.into_iter().collect();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::PermissionResolved {
+                decision: PermissionDecision::Deny,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn changes_model_only_when_selection_changes() {
+        let selection = chat_session::TurnSelection {
+            model: Some("model-a".into()),
+            effort: None,
+            permission_mode: PermissionMode::Ask,
+        };
+        let input = |text: &str| UserInput {
+            text: text.into(),
+            images: Vec::new(),
+            selection: selection.clone(),
+        };
+        let (_, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(input("one"))),
+                Message::Command(DriverCommand::Send(input("two"))),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        let requests: Vec<_> = written
+            .iter()
+            .filter(|entry| entry["request"]["subtype"] == "set_model")
+            .collect();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["request"]["model"], "model-a");
+    }
+
+    #[test]
+    fn queues_input_until_active_turn_completes() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "first".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection {
+                        model: None,
+                        effort: None,
+                        permission_mode: PermissionMode::Ask,
+                    },
+                })),
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "second".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection {
+                        model: None,
+                        effort: None,
+                        permission_mode: PermissionMode::Ask,
+                    },
+                })),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[0]["message"]["content"][0]["text"], "first");
+        assert_eq!(written[1]["message"]["content"][0]["text"], "second");
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::UserMessage { text: first },
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::UserMessage { text: second },
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::Exited { code: Some(0) },
+            ] if first == "first" && second == "second"
+        ));
+    }
+
+    #[test]
+    fn interrupt_clears_queue_completes_on_control_response_and_suppresses_trailing_result() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "first".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                })),
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "queued".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                })),
+                Message::Command(DriverCommand::Interrupt),
+                Message::Line(
+                    r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1"}}"#
+                        .into(),
+                ),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[0]["type"], "user");
+        assert_eq!(written[1]["type"], "control_request");
+        assert_eq!(written[1]["request"]["subtype"], "interrupt");
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::UserMessage { text },
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnInterrupted,
+                SessionEvent::Exited { code: Some(0) },
+            ] if text == "first"
+        ));
+    }
+
+    #[test]
+    fn interrupt_suppresses_the_trailing_error_result() {
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "first".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection {
+                        model: None,
+                        effort: None,
+                        permission_mode: PermissionMode::Ask,
+                    },
+                })),
+                Message::Command(DriverCommand::Interrupt),
+                Message::Line(
+                    r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1"}}"#
+                        .into(),
+                ),
+                Message::Line(
+                    r#"{"type":"result","is_error":true,"subtype":"error_during_execution","result":""}"#.into(),
+                ),
+                Message::StdoutClosed,
+            ],
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::UserMessage { .. },
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnInterrupted,
+                SessionEvent::Exited { .. },
+            ]
+        ));
+    }
+
+    #[test]
+    fn malformed_json_and_non_utf8_lines_do_not_stall() {
+        let raw = b"not json\n\xff\xfe\xfd\n   \n{\"type\":\"result\",\"subtype\":\"success\"}\n";
+        let mut cursor = Cursor::new(raw.as_slice());
+        let mut lines = Vec::new();
+        while let Some(line) = read_bounded_line(&mut cursor, 64).unwrap() {
+            lines.push(Message::Line(line));
+        }
+        lines.push(Message::StdoutClosed);
+
+        let (events, _) = run_coordinator(0, Vec::new(), lines);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::Error { .. },
+                SessionEvent::Error { .. },
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::Exited { code: Some(0) },
+            ]
+        ));
+    }
+
+    #[test]
+    fn permission_request_round_trip() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(
+                    r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"call-1","input":{"command":"echo hi"}}}"#
+                        .into(),
+                ),
+                Message::Command(DriverCommand::ResolvePermission {
+                    request_id: "perm-1".into(),
+                    decision: PermissionDecision::Allow,
+                }),
+                Message::StdoutClosed,
+            ],
+        );
+
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["type"], "control_response");
+        assert_eq!(written[0]["response"]["request_id"], "perm-1");
+        assert_eq!(written[0]["response"]["response"]["behavior"], "allow");
+        assert_eq!(
+            written[0]["response"]["response"]["updatedInput"]["command"],
+            "echo hi"
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::PermissionRequested { request_id, .. },
+                SessionEvent::PermissionResolved {
+                    request_id: resolved_id,
+                    decision: PermissionDecision::Allow,
+                },
+                SessionEvent::Exited { code: Some(0) },
+            ] if request_id == "perm-1" && resolved_id == "perm-1"
+        ));
+    }
+
+    #[test]
+    fn permission_probe_decisions() {
+        let mut lines = include_str!("../tests/fixtures/permission.jsonl").lines();
+        let request: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let allow: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        for (decision, expected) in [
+            (PermissionDecision::Allow, allow.clone()),
+            (
+                PermissionDecision::Deny,
+                json!({"type":"control_response","response":{"subtype":"success","request_id":"probe-1","response":{"behavior":"deny","message":"Denied by user"}}}),
+            ),
+            (
+                PermissionDecision::AllowForSession,
+                json!({"type":"control_response","response":{"subtype":"success","request_id":"probe-1","response":{"behavior":"allow","updatedInput":request["request"]["input"],"updatedPermissions":request["request"]["permission_suggestions"]}}}),
+            ),
+        ] {
+            let (events, written) = run_coordinator(
+                0,
+                Vec::new(),
+                vec![
+                    Message::Line(request.to_string()),
+                    Message::Command(DriverCommand::ResolvePermission {
+                        request_id: "probe-1".into(),
+                        decision,
+                    }),
+                    Message::StdoutClosed,
+                ],
+            );
+            assert_eq!(written, vec![expected]);
+            assert!(events.iter().any(|event| matches!(event, SessionEvent::PermissionResolved { request_id, decision: resolved } if request_id == "probe-1" && *resolved == decision)));
+        }
+
+        let mut request = request;
+        request["request"]["permission_suggestions"] = json!([]);
+        let (_, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(request.to_string()),
+                Message::Command(DriverCommand::ResolvePermission {
+                    request_id: "probe-1".into(),
+                    decision: PermissionDecision::AllowForSession,
+                }),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written, vec![allow]);
+    }
+
+    #[test]
+    fn process_exit_emits_exited_and_error_on_nonzero_with_stderr() {
+        let (events, _) = run_coordinator(1, vec!["fatal crash"], vec![Message::StdoutClosed]);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::Error { message },
+                SessionEvent::Exited { code: Some(1) },
+            ] if message.contains("fatal crash")
+        ));
+    }
+
+    #[test]
+    fn bounded_line_reader_truncates_oversized_lines_and_drains_remainder() {
+        let mut cursor = Cursor::new(b"abcdefghij\nnext\n".as_slice());
+        assert_eq!(
+            read_bounded_line(&mut cursor, 4).unwrap(),
+            Some("abcd".into())
+        );
+        assert_eq!(
+            read_bounded_line(&mut cursor, 4).unwrap(),
+            Some("next".into())
+        );
+        assert_eq!(read_bounded_line(&mut cursor, 4).unwrap(), None);
+    }
+
+    #[test]
+    fn tail_slice_respects_utf8_boundaries() {
+        assert_eq!(tail_slice("hello", 10), "hello");
+        assert_eq!(tail_slice("aéé", 3), "é");
+    }
+
+    fn input_with_model(text: &str, model: Option<&str>) -> chat_session::UserInput {
+        chat_session::UserInput {
+            text: text.to_string(),
+            images: Vec::new(),
+            selection: chat_session::TurnSelection {
+                model: model.map(str::to_string),
+                effort: None,
+                permission_mode: PermissionMode::Ask,
+            },
+        }
+    }
+
+    #[test]
+    fn prompt_sent_only_after_model_ack() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(input_with_model("hello", Some("model-b")))),
+                Message::Line(
+                    r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1"}}"#
+                        .into(),
+                ),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        let set_model_idx = written
+            .iter()
+            .position(|v| v["request"]["subtype"] == "set_model")
+            .expect("set_model not sent");
+        let prompt_idx = written
+            .iter()
+            .position(|v| v["type"] == "user")
+            .expect("prompt not sent");
+        assert!(
+            set_model_idx < prompt_idx,
+            "prompt sent before set_model ack"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SessionEvent::TurnCompleted { .. }))
+        );
+    }
+
+    #[test]
+    fn error_ack_emits_error_and_does_not_send_prompt() {
+        let writer = SharedWriter::default();
+        let (events_tx, events_rx) = mpsc::channel();
+        let mut coordinator = ClaudeCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            events_tx,
+        );
+        coordinator.model = Some("model-a".into());
+        assert!(
+            coordinator.handle_command(DriverCommand::Send(input_with_model(
+                "hello",
+                Some("model-b")
+            )))
+        );
+        assert!(coordinator.maybe_send_next_turn());
+        assert!(coordinator.handle_line(
+            r#"{"type":"control_response","response":{"request_id":"req_1","subtype":"error","error":"model not found"}}"#
+        ));
+        let events: Vec<_> = events_rx.try_iter().collect();
+        assert!(
+            events.iter().any(|e| matches!(e, SessionEvent::Error { message } if message.contains("model not found"))),
+            "expected error event, got: {events:?}"
+        );
+        let sent = writer.lines();
+        assert!(
+            !sent.iter().any(|v| v["type"] == "user"),
+            "prompt must not be sent after error ack"
+        );
+        assert_eq!(
+            coordinator.model.as_deref(),
+            Some("model-a"),
+            "cache must not update on error"
+        );
+    }
+}

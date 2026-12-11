@@ -1,0 +1,334 @@
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+
+  &:hover .copyBtn {
+    opacity: 0.8;
+  }
+}
+
+.selected {
+  background: var(--hover-soft);
+
+  .copyBtn {
+    opacity: 1;
+  }
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+
+.userPrefix {
+  color: var(--accent);
+  margin-right: 4px;
+}
+
+.userText {
+  color: var(--text-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: inline;
+}
+
+.markdown {
+  overflow-wrap: anywhere;
+
+  p {
+    margin: 0 0 8px;
+  }
+
+  ul,
+  ol {
+    margin: 0 0 8px;
+    padding-left: 24px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    margin: 8px 0 4px;
+    color: var(--text-strong);
+  }
+
+  a {
+    color: var(--accent);
+  }
+
+  code {
+    font-family: var(--font-mono);
+    background: var(--hover-1);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+
+  blockquote {
+    margin: 0 0 8px;
+    padding-left: 8px;
+    border-left: 2px solid var(--border-2);
+    color: var(--text-muted);
+  }
+}
+
+.mdImage {
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+.reasoning,
+.turnFooter,
+.dimLine {
+  color: var(--text-dim);
+}
+
+.tool {
+  flex: 1;
+  min-width: 0;
+}
+
+.toolHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+
+  &:hover {
+    background: var(--hover-soft);
+  }
+}
+
+.chevron {
+  color: var(--text-dim);
+  width: 8px;
+  flex-shrink: 0;
+}
+
+.glyph {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.toolTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusRunning {
+  color: var(--accent);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.statusOk {
+  color: var(--chat-success);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.statusError {
+  color: var(--danger);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.toolBody {
+  margin: 2px 0 4px 12px;
+  padding: 4px 8px;
+  border-left: 1px solid var(--border-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.toolInput {
+  margin: 0;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
+.toolOutput {
+  margin: 0;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
+.toolOutputError {
+  composes: toolOutput;
+  color: var(--danger);
+}
+
+.toolToggle {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-strong);
+  }
+}
+
+.diff {
+  display: flex;
+  flex-direction: column;
+}
+
+.diffPath {
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.diffAdd {
+  color: var(--chat-success);
+  white-space: pre-wrap;
+}
+
+.diffDel {
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.diffHunk {
+  color: var(--accent);
+  white-space: pre-wrap;
+}
+
+.diffCtx {
+  color: var(--text-dim);
+  white-space: pre-wrap;
+}
+
+.permission {
+  flex: 1;
+  min-width: 0;
+  margin: 2px 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-1);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.permissionPending {
+  border-color: var(--chat-warning);
+  background: color-mix(in srgb, var(--chat-warning) 12%, transparent);
+}
+
+.permissionHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.permissionGlyph {
+  color: var(--text-dim);
+}
+
+.permissionGlyphPending {
+  color: var(--chat-warning);
+}
+
+.permissionTitle {
+  color: var(--text-strong);
+}
+
+.permissionDetail {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.permissionButtons {
+  display: flex;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.permissionButton {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover-2);
+  }
+}
+
+.allow {
+  color: var(--chat-success);
+}
+
+.allowSession {
+  color: var(--accent);
+}
+
+.deny {
+  color: var(--danger);
+}
+
+.permissionDecision {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.errorLine {
+  flex: 1;
+  min-width: 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.copyBtn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-dim);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.1s;
+
+  &:hover {
+    opacity: 1;
+    background: var(--hover-2);
+    color: var(--text-1);
+  }
+}

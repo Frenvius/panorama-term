@@ -13,6 +13,8 @@ import { KEYBINDINGS, getBinding, formatCombo, type CommandId } from '~/usecase/
 const BAR_COMMANDS = new Set<CommandId>([
   'tile.new',
   'note.new',
+  'chat.new',
+  'chat.open',
   'tile.close',
   'tile.focus',
   'tile.reopen',
