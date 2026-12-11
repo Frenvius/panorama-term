@@ -13,7 +13,7 @@ import { reportUiError } from '~/usecase/util/uiErrors';
 import CrashNotice from '~/components/commons/CrashNotice';
 import ErrorBoundary from '~/components/commons/ErrorBoundary';
 import NotificationOverlay from '~/components/commons/Notifications';
-import { TabsProvider } from '~/usecase/context/TabsContext';
+import { SpacesProvider } from '~/usecase/context/SpacesContext';
 import { initSidecar } from '~/adapter/pty/sidecar.client';
 
 import '@fontsource/jetbrains-mono/400.css';
@@ -34,9 +34,9 @@ const appCrash = () => <CrashNotice title="Panorama hit an error" action="Reload
 const mountApp = () =>
   root().render(
     <ErrorBoundary fallback={appCrash}>
-      <TabsProvider>
+      <SpacesProvider>
         <App />
-      </TabsProvider>
+      </SpacesProvider>
     </ErrorBoundary>
   );
 

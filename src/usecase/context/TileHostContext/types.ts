@@ -5,7 +5,7 @@ import React from 'react';
 import type { FsBox } from '~/domain/interfaces/canvas.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
-import type { TabMeta } from '~/domain/interfaces/tab.interface';
+import type { SpaceMeta } from '~/domain/interfaces/space.interface';
 import type { BoardProject } from '~/usecase/util/boardProject';
 
 export interface TileStatus {
@@ -60,7 +60,7 @@ export interface TileActions {
   onWake: (id: string) => void;
   onMove: (id: string, dx: number, dy: number) => void;
   onFocusTile: (id: string, zoomToMax?: boolean) => void;
-  onMoveToTab: (id: string, targetTabId: string) => void;
+  onMoveToSpace: (id: string, targetSpaceId: string) => void;
   onCwd: (id: string, cwd: string, branch?: string) => void;
   onNoteEditor: (id: string, editor: EditorView | null) => void;
   onAgentState: (id: string, live: boolean, busy: boolean) => void;
@@ -71,11 +71,11 @@ export interface TileActions {
 
 export interface TileHostValue {
   fsBox: FsBox;
-  tabs: TabMeta[];
+  spaces: SpaceMeta[];
   exiting: boolean;
   actions: TileActions;
   boards: BoardActions;
-  activeTabId: string | null;
+  activeSpaceId: string | null;
 }
 
 export interface TileHostProviderProps {

@@ -72,7 +72,10 @@ export const hostCommands = new Set([
 ]);
 const hostStore = (name: unknown): boolean =>
   typeof name === 'string' &&
-  (name === 'tabs.json' ||
+  (name === 'spaces.json' ||
+    name === 'spaces' ||
+    name.startsWith('spaces/') ||
+    name === 'tabs.json' ||
     name === 'tabs' ||
     name.startsWith('tabs/') ||
     name === 'workspaces.json' ||

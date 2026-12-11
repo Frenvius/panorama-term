@@ -21,10 +21,10 @@ interface NotifyDetail {
 
 interface BridgeArgs {
   tiles: Tile[];
-  tabId: string | null;
+  spaceId: string | null;
   activeTile: string | null;
   onOpen: (target: NotifyTarget) => void;
-  onAlert: (tileId: string, kind: NotifyKind, tabId: string | null) => void;
+  onAlert: (tileId: string, kind: NotifyKind, spaceId: string | null) => void;
   onClear: (tileId: string) => void;
 }
 
@@ -52,12 +52,12 @@ const tileTitle = (tile: Tile | undefined): string => {
   return 'Terminal';
 };
 
-export const useNotifyBridge = ({ tiles, tabId, activeTile, onOpen, onAlert, onClear }: BridgeArgs): void => {
+export const useNotifyBridge = ({ tiles, spaceId, activeTile, onOpen, onAlert, onClear }: BridgeArgs): void => {
   const tilesRef = React.useRef(tiles);
   tilesRef.current = tiles;
 
-  const scopeRef = React.useRef({ tabId });
-  scopeRef.current = { tabId };
+  const scopeRef = React.useRef({ spaceId });
+  scopeRef.current = { spaceId };
 
   const onOpenRef = React.useRef(onOpen);
   onOpenRef.current = onOpen;
@@ -77,7 +77,7 @@ export const useNotifyBridge = ({ tiles, tabId, activeTile, onOpen, onAlert, onC
       const payload: NotifyPayload = {
         id: ++seq,
         tileId: detail.tileId,
-        tabId: target.tabId,
+        spaceId: target.spaceId,
         runId: target.runId,
         kind: detail.kind,
         title: detail.title || tileTitle(tile),
@@ -85,7 +85,7 @@ export const useNotifyBridge = ({ tiles, tabId, activeTile, onOpen, onAlert, onC
       };
       if (getNotifToasts()) void emit('notif:show', payload);
       if (!target.runId || detail.tileId !== `orch:${target.runId}`) {
-        onAlertRef.current(detail.tileId, detail.kind, target.tabId);
+        onAlertRef.current(detail.tileId, detail.kind, target.spaceId);
       }
     };
     const onNotifyClear = (e: Event) => {

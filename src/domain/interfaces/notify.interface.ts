@@ -3,7 +3,7 @@ export type NotifyKind = 'finished' | 'attention' | 'permission' | 'idle' | 'gen
 export interface NotifyPayload {
   id: number;
   tileId: string;
-  tabId: string | null;
+  spaceId: string | null;
   kind: NotifyKind;
   title: string;
   text?: string;
@@ -12,6 +12,6 @@ export interface NotifyPayload {
 
 export interface NotifyTarget {
   tileId: string;
-  tabId: string | null;
+  spaceId: string | null;
   runId?: string;
 }

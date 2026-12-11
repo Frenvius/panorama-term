@@ -32,7 +32,7 @@ const TILE_ICON: Record<TileType, { Icon: LucideIcon; color: string }> = {
 };
 
 const KIND_ICON: Record<Exclude<CommandBarKind, 'tile'>, LucideIcon> = {
-  tab: PanelTop,
+  space: PanelTop,
   command: Zap,
   setting: Settings,
   frame: SquareDashed

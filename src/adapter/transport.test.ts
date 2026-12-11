@@ -18,6 +18,7 @@ describe('transport', () => {
     await call('store_read', { name: 'config.json' });
     await call('store_read', { name: 'ui-state.json' });
     await call('store_read', { name: 'tabs.json' });
+    await call('store_read', { name: 'spaces.json' });
     expect(calls[0]).toEqual(['git_status', { path: '/repo' }]);
     expect(calls[1]).toEqual(['remote_invoke', { command: 'git_status', args: { path: '/repo' } }]);
     expect(calls.slice(2, 9).map((c) => c[0])).toEqual([
@@ -30,6 +31,7 @@ describe('transport', () => {
       'store_read'
     ]);
     expect(calls[9]).toEqual(['remote_invoke', { command: 'store_read', args: { name: 'tabs.json' } }]);
+    expect(calls[10]).toEqual(['remote_invoke', { command: 'store_read', args: { name: 'spaces.json' } }]);
   });
   test('returns raw remote bytes and splits mixed store writes', async () => {
     const calls: unknown[][] = [];
@@ -43,13 +45,13 @@ describe('transport', () => {
     await call('store_write_many', {
       entries: [
         { name: 'config.json', value: 1 },
-        { name: 'tabs/a', value: 2 }
+        { name: 'spaces/a', value: 2 }
       ]
     });
     expect(calls[1]).toEqual(['store_write_many', { entries: [{ name: 'config.json', value: 1 }] }]);
     expect(calls[2]).toEqual([
       'remote_invoke',
-      { command: 'store_write_many', args: { entries: [{ name: 'tabs/a', value: 2 }] } }
+      { command: 'store_write_many', args: { entries: [{ name: 'spaces/a', value: 2 }] } }
     ]);
   });
 });

@@ -61,7 +61,7 @@ export const KEYBINDINGS: Command[] = [
   { id: 'view.resetZoom', label: 'Reset zoom', group: 'View', defaultCombo: 'mod+0' },
   { id: 'view.navigator', label: 'Toggle left sidebar', group: 'View', defaultCombo: 'mod+b' },
   { id: 'view.palette', label: 'Command bar', group: 'View', defaultCombo: 'shift shift' },
-  { id: 'view.toggleMode', label: 'Switch tab mode', group: 'View', defaultCombo: 'mod+shift+m' },
+  { id: 'view.toggleMode', label: 'Switch space mode', group: 'View', defaultCombo: 'mod+shift+m' },
   { id: 'panel.splitRight', label: 'Split panel right', group: 'Project view', defaultCombo: 'mod+\\' },
   { id: 'panel.splitDown', label: 'Split panel down', group: 'Project view', defaultCombo: 'mod+shift+\\' },
   { id: 'view.inspector', label: 'Toggle right sidebar', group: 'Project view', defaultCombo: 'mod+alt+b' },

@@ -200,7 +200,7 @@ async fn remote_data_and_events_through_sidecar() {
     assert_eq!(event["payload"]["root"], "test");
     service_bridge::dispatch(
         "store_write",
-        &json!({"name":"tabs/local.json","value":{"tiles":[1]},"origin":"provider"}),
+        &json!({"name":"spaces/local.json","value":{"tiles":[1]},"origin":"provider"}),
     )
     .await
     .unwrap();
@@ -210,12 +210,12 @@ async fn remote_data_and_events_through_sidecar() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(local["payload"]["name"], "tabs/local.json");
+    assert_eq!(local["payload"]["name"], "spaces/local.json");
     assert_eq!(local["payload"]["origin"], "provider");
     session
         .call(
             "store_write",
-            json!({"name":"tabs/remote.json","value":{"tiles":[2]},"origin":"client"}),
+            json!({"name":"spaces/remote.json","value":{"tiles":[2]},"origin":"client"}),
         )
         .await
         .unwrap();
@@ -224,19 +224,19 @@ async fn remote_data_and_events_through_sidecar() {
         .unwrap()
         .unwrap();
     assert_eq!(provider_remote["origin"], "client");
-    assert_eq!(provider_remote["name"], "tabs/remote.json");
+    assert_eq!(provider_remote["name"], "spaces/remote.json");
     let remote = tokio::time::timeout(Duration::from_secs(5), events.next_event())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(remote["payload"]["name"], "tabs/remote.json");
+    assert_eq!(remote["payload"]["name"], "spaces/remote.json");
     assert_eq!(remote["payload"]["origin"], "client");
     assert!(
         remote["payload"]["revision"].as_i64().unwrap()
             > local["payload"]["revision"].as_i64().unwrap()
     );
     assert_eq!(
-        service_bridge::dispatch("store_read", &json!({"name":"tabs/remote.json"}))
+        service_bridge::dispatch("store_read", &json!({"name":"spaces/remote.json"}))
             .await
             .unwrap(),
         json!({"tiles":[2]})

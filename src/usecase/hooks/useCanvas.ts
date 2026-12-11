@@ -27,7 +27,7 @@ import { linkNote, unlinkNote, deleteNote, linkTerm, unlinkTerm } from '~/adapte
 import { settleRect, settleOffset, computeDragSnap, computeResizeSnap } from '~/usecase/util/magneticSnap';
 import { termName, noteLinkTitle } from '~/usecase/util/noteLink';
 import { NOTE_DEFAULT_COLOR } from '~/usecase/util/note';
-import { toStored, toRuntime, type RuntimeCanvas } from '~/usecase/util/tabCanvas';
+import { toStored, toRuntime, type RuntimeCanvas } from '~/usecase/util/spaceCanvas';
 import { shouldPersist, listenPointerInteraction } from '~/usecase/util/storeSync';
 import { planFrameReorder, planCanvasCluster, planCanvasReorder } from '~/usecase/util/reorderLayout';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
@@ -110,12 +110,12 @@ const EMPTY: RuntimeCanvas = { tiles: [], frames: [], view: { x: 0, y: 0, k: 1 }
 
 interface UseCanvasArgs {
   seed: CanvasState | null;
-  tabId: string | null;
+  spaceId: string | null;
   onPersist: (state: CanvasState) => void;
 }
 
-export const useCanvas = ({ seed, tabId, onPersist }: UseCanvasArgs) => {
-  const viewKey = `panorama:view:${tabId}`;
+export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
+  const viewKey = `panorama:view:${spaceId}`;
   const initial = React.useRef(seed ? toRuntime(seed) : EMPTY);
   const savedView = React.useRef(false);
   if (isRemote() && !savedView.current) {
@@ -185,9 +185,9 @@ export const useCanvas = ({ seed, tabId, onPersist }: UseCanvasArgs) => {
     [animateLayout]
   );
 
-  const history = useLayoutHistory({ tiles, frames, interacting, scope: tabId ?? '', apply: restoreLayout });
+  const history = useLayoutHistory({ tiles, frames, interacting, scope: spaceId ?? '', apply: restoreLayout });
 
-  useFrameLinks({ scope: tabId ?? '', tiles, frames, paused: interacting });
+  useFrameLinks({ scope: spaceId ?? '', tiles, frames, paused: interacting });
 
   const applied = React.useRef({ tiles, frames });
   React.useEffect(() => {

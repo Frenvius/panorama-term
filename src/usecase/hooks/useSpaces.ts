@@ -1,0 +1,197 @@
+import type { CanvasState } from '~/domain/interfaces/canvas.interface';
+import type { SpaceMeta, SpaceMode } from '~/domain/interfaces/space.interface';
+
+import React from 'react';
+import { listen } from '@tauri-apps/api/event';
+import { storeOrigin } from '~/adapter/store/store.client';
+import { isRemote } from '~/adapter/transport';
+import { remoteStatus } from '~/adapter/remote/remote.client';
+import { createDeferredReload, listenPointerInteraction, shouldReload, type StoreChange } from '~/usecase/util/storeSync';
+
+import { clearSpaceAlerts } from '~/usecase/util/alerts';
+import { stripTileFromProjectView } from '~/usecase/util/spaceMove';
+import { spacesService } from '~/usecase/service/spaces.service';
+import { toStored, type RuntimeCanvas } from '~/usecase/util/spaceCanvas';
+
+export const useSpaces = () => {
+  const [spaces, setSpaces] = React.useState<SpaceMeta[]>([]);
+  const [activeSpaceId, setActiveSpaceId] = React.useState<string | null>(null);
+  const [activeState, setActiveState] = React.useState<CanvasState | null>(null);
+
+  const loadSpaces = React.useCallback(async (spaceId?: string) => {
+    const res = await spacesService.load();
+    const target = spaceId ?? res.activeSpaceId;
+    const state = target ? await spacesService.loadSpaceState(target) : null;
+    setSpaces(res.spaces);
+    setActiveSpaceId(target);
+    setActiveState(state);
+  }, []);
+
+  React.useEffect(() => {
+    void loadSpaces();
+  }, [loadSpaces]);
+
+  const current = React.useRef({ activeSpaceId });
+  current.current = { activeSpaceId };
+  React.useEffect(() => {
+    let alive = true;
+    let queue = Promise.resolve();
+    const deferred = createDeferredReload((names) => {
+      queue = queue
+        .then(async () => {
+          await spacesService.invalidate(names);
+          const res = await spacesService.load();
+          if (!alive) return;
+          setSpaces(res.spaces);
+          const { activeSpaceId: active } = current.current;
+          const target = active && res.spaces.some((t) => t.id === active) ? active : res.activeSpaceId;
+          if (target !== active) setActiveSpaceId(target);
+          if (target && (target !== active || names.includes('*') || names.includes(`spaces/${target}.json`))) {
+            const state = await spacesService.loadSpaceState(target);
+            if (!alive) return;
+            setActiveState(state);
+          }
+        })
+        .catch(console.error);
+    });
+    const stopPointer = listenPointerInteraction(
+      window,
+      () => deferred.start(),
+      () => deferred.end()
+    );
+    const off = listen<StoreChange>('store:changed', ({ payload }) => {
+      if (shouldReload(payload, storeOrigin)) deferred.change(payload.name);
+    });
+    const offResync = listen('resync', () => {
+      deferred.change('*');
+    });
+    if (isRemote()) {
+      void offResync.then(async () => {
+        if (alive && (await remoteStatus()).status === 'connected') deferred.change('*');
+      });
+    }
+    return () => {
+      alive = false;
+      stopPointer();
+      void off.then((unlisten) => unlisten());
+      void offResync.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  const refreshMeta = React.useCallback(async () => {
+    const res = await spacesService.load();
+    setSpaces(res.spaces);
+  }, []);
+
+  const switchSpace = React.useCallback(
+    async (spaceId: string) => {
+      await Promise.all([spacesService.setActiveSpace(spaceId), loadSpaces(spaceId)]);
+    },
+    [loadSpaces]
+  );
+
+  const createSpace = React.useCallback(
+    async (mode: SpaceMode = 'canvas', name?: string) => {
+      const space = await spacesService.createSpace(name, mode);
+      if (!space) return;
+      await spacesService.setActiveSpace(space.id);
+      await loadSpaces(space.id);
+    },
+    [loadSpaces]
+  );
+
+  const setSpaceMode = React.useCallback(
+    async (spaceId: string, mode: SpaceMode) => {
+      await spacesService.setSpaceMode(spaceId, mode);
+      if (spaceId === activeSpaceId) {
+        await loadSpaces(spaceId);
+      } else {
+        await refreshMeta();
+      }
+    },
+    [activeSpaceId, loadSpaces, refreshMeta]
+  );
+
+  const deleteSpace = React.useCallback(
+    async (spaceId: string) => {
+      const res = await spacesService.deleteSpace(spaceId);
+      if (!res.deleted) return;
+      clearSpaceAlerts(spaceId);
+      await loadSpaces(res.activeSpaceId ?? undefined);
+    },
+    [loadSpaces]
+  );
+
+  const renameSpace = React.useCallback(
+    async (spaceId: string, name: string) => {
+      await spacesService.renameSpace(spaceId, name);
+      await refreshMeta();
+    },
+    [refreshMeta]
+  );
+
+  const moveTileToSpace = React.useCallback(
+    async (tileId: string, currentCanvas: RuntimeCanvas, targetSpaceId: string) => {
+      if (!activeSpaceId || targetSpaceId === activeSpaceId) return;
+      const tile = currentCanvas.tiles.find((t) => t.id === tileId);
+      if (!tile) return;
+      const stored = await spacesService.loadSpaceState(activeSpaceId);
+      const projectView = stripTileFromProjectView(currentCanvas.projectView ?? stored?.projectView, tileId);
+      const source = toStored({ ...currentCanvas, tiles: currentCanvas.tiles.filter((t) => t.id !== tileId), projectView });
+      if (stored?.rev !== undefined) source.rev = stored.rev;
+      await spacesService.saveSpaceState(activeSpaceId, source);
+      const target = await spacesService.loadSpaceState(targetSpaceId);
+      if (!target) return;
+      const zIndex = Math.max(0, ...target.tiles.map((t) => t.zIndex)) + 1;
+      target.tiles = [...target.tiles, { ...tile, zIndex }];
+      await spacesService.saveSpaceState(targetSpaceId, target);
+      await spacesService.setActiveSpace(targetSpaceId);
+      await loadSpaces(targetSpaceId);
+    },
+    [activeSpaceId, loadSpaces]
+  );
+
+  const saveActiveState = React.useCallback(
+    (state: CanvasState) => {
+      if (activeSpaceId) void spacesService.saveSpaceState(activeSpaceId, state);
+    },
+    [activeSpaceId]
+  );
+
+  const spaceKey = activeSpaceId ?? 'none';
+  const activeSpaceMode: SpaceMode = React.useMemo(
+    () => spaces.find((t) => t.id === activeSpaceId)?.mode ?? 'canvas',
+    [spaces, activeSpaceId]
+  );
+
+  return React.useMemo(
+    () => ({
+      spaces,
+      spaceKey,
+      activeSpaceId,
+      activeSpaceMode,
+      activeState,
+      switchSpace,
+      createSpace,
+      deleteSpace,
+      renameSpace,
+      setSpaceMode,
+      moveTileToSpace,
+      saveActiveState
+    }),
+    [
+      spaces,
+      spaceKey,
+      activeSpaceId,
+      activeSpaceMode,
+      activeState,
+      switchSpace,
+      createSpace,
+      deleteSpace,
+      renameSpace,
+      setSpaceMode,
+      moveTileToSpace,
+      saveActiveState
+    ]
+  );
+};

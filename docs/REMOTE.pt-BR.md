@@ -3,8 +3,8 @@
 *Read in [English](REMOTE.md).*
 
 O desktop remoto permite que outro computador mostre e controle o host do
-Panorama pela rede local, pelo Tailscale ou pelo relay público. O host executa os terminais e mantém as
-abas, os arquivos e os repositórios Git. Mantenha o Panorama aberto no host.
+Panorama pela rede local, pelo Tailscale ou pelo relay público. O host executa os terminais e mantém os
+espaços, os arquivos e os repositórios Git. Mantenha o Panorama aberto no host.
 
 ## Parear um desktop
 
@@ -18,9 +18,9 @@ revogar um desktop, remova-o em **Settings → Mobile → Paired devices** no ho
 
 ## Como funciona
 
-As abas, os terminais, os arquivos e as operações Git pertencem ao host. Cada tela
+Os espaços, os terminais, os arquivos e as operações Git pertencem ao host. Cada tela
 mantém sua própria posição da câmera do canvas; configurações de aparência e plugins
-também são locais. Em alterações simultâneas das abas, vale o último snapshot salvo.
+também são locais. Em alterações simultâneas dos espaços, vale o último snapshot salvo.
 
 As conexões usam criptografia X25519 e XSalsa20-Poly1305. A chave pública do host é
 fixada no pareamento e verificada na conexão. Um desktop pareado tem controle total:

@@ -9,10 +9,10 @@ export const COMMAND_PREFIX = '>';
 
 const SECTION_CAP = 12;
 
-const SECTION_ORDER: CommandBarKind[] = ['tile', 'frame', 'tab', 'command', 'setting'];
+const SECTION_ORDER: CommandBarKind[] = ['tile', 'frame', 'space', 'command', 'setting'];
 
 const SECTION_TITLES: Record<CommandBarKind, string> = {
-  tab: 'Tabs',
+  space: 'Spaces',
   tile: 'Tiles',
   frame: 'Frames',
   setting: 'Settings',

@@ -74,14 +74,14 @@ const commitCount = (n: number): string => (n > 99 ? '99+' : String(n));
 const tileCrash = (retry: () => void) => <CrashNotice title="This tile hit an error" action="Reload tile" onAction={retry} />;
 
 const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
-  const { actions, tabs, activeTabId, fsBox, exiting, boards } = useTileHost();
+  const { actions, spaces, activeSpaceId, fsBox, exiting, boards } = useTileHost();
   const { live, active, hidden, visible, selected, fullscreen, alert } = status;
   const { active: linkActive, target: linkTarget, linkedTerms } = link;
   const unlink = tile.type === 'term' ? actions.unlinkTerm : actions.unlinkNote;
   const {
     onSnap, onClose, onReveal, onLink, onCwd, onMove, onRename, onResize, onActivate,
     onSleep, onWake, onCopyNote, onCopyPath, onPasteNote, onNoteTitle, onOscTitle, onDuplicate, onFocusTile,
-    onTogglePin, onToggleRaw, onMoveToTab, onPatchOrchTile, onNoteChange, onNoteEditor,
+    onTogglePin, onToggleRaw, onMoveToSpace, onPatchOrchTile, onNoteChange, onNoteEditor,
     onAgentState, onLinkDragStart, onOpenRunOutput, onToggleSelect, onToggleFullscreen,
     onCopyNoteSelection
   } = actions;
@@ -591,14 +591,14 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     { label: 'Stop and close', icon: <X size={15} strokeWidth={1.75} />, danger: true, onSelect: killRun }
   ];
 
-  const otherTabs = tabs.filter((t) => t.id !== activeTabId);
-  if (otherTabs.length > 0) {
+  const otherSpaces = spaces.filter((t) => t.id !== activeSpaceId);
+  if (otherSpaces.length > 0) {
     const moveItem: ContextMenuEntry = {
-      label: 'Move to Tab',
+      label: 'Move to Space',
       icon: <ArrowLeftRight size={15} strokeWidth={1.75} />,
-      submenu: otherTabs.map((t) => ({
+      submenu: otherSpaces.map((t) => ({
         label: t.name,
-        onSelect: () => onMoveToTab(tile.id, t.id)
+        onSelect: () => onMoveToSpace(tile.id, t.id)
       }))
     };
     const noteCloseIndex = noteMenuItems.findIndex((item) => typeof item !== 'string' && item.label === 'Close');
@@ -661,13 +661,13 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
         closeItem
       ];
 
-  if (otherTabs.length > 0 && !note) {
+  if (otherSpaces.length > 0 && !note) {
     const moveItem: ContextMenuEntry = {
-      label: 'Move to Tab',
+      label: 'Move to Space',
       icon: <ArrowLeftRight size={15} strokeWidth={1.75} />,
-      submenu: otherTabs.map((t) => ({
+      submenu: otherSpaces.map((t) => ({
         label: t.name,
-        onSelect: () => onMoveToTab(tile.id, t.id)
+        onSelect: () => onMoveToSpace(tile.id, t.id)
       }))
     };
     const termCloseIndex = menuItems.findIndex((item) => typeof item !== 'string' && item.label === 'Close');

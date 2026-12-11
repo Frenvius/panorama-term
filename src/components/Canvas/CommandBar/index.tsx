@@ -87,7 +87,7 @@ const CommandBar = ({ sources, onClose }: CommandBarProps) => {
   const stop = (e: React.MouseEvent) => e.stopPropagation();
 
   const actionsOnly = query.startsWith(COMMAND_PREFIX);
-  const empty = query.trim() ? 'No results' : 'No tiles in this tab';
+  const empty = query.trim() ? 'No results' : 'No tiles in this space';
 
   return (
     <div className={styles.backdrop} onMouseDown={onBackdrop}>
@@ -101,7 +101,7 @@ const CommandBar = ({ sources, onClose }: CommandBarProps) => {
             aria-expanded
             aria-controls="command-bar-results"
             className={styles.input}
-            placeholder={actionsOnly ? 'Run a command...' : 'Search tiles, tabs, commands...'}
+            placeholder={actionsOnly ? 'Run a command...' : 'Search tiles, spaces, commands...'}
             onChange={onQuery}
             onKeyDown={onKeyDown}
           />

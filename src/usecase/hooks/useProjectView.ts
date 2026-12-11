@@ -1,6 +1,6 @@
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import type { MoveTileOpts } from '~/usecase/util/projectLayout';
-import type { RuntimeCanvas } from '~/usecase/util/tabCanvas';
+import type { RuntimeCanvas } from '~/usecase/util/spaceCanvas';
 import type { Tile, View, Frame, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { SplitDirection, ProjectViewState, ProjectPanelState } from '~/domain/interfaces/projectView.interface';
 
@@ -20,9 +20,9 @@ import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { isHeadlessTile } from '~/usecase/util/agents';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
-import { toStored, toRuntime } from '~/usecase/util/tabCanvas';
+import { toStored, toRuntime } from '~/usecase/util/spaceCanvas';
 import { keepLocalSelection } from '~/usecase/util/projectSelection';
-import { tabsService } from '~/usecase/service/tabs.service';
+import { spacesService } from '~/usecase/service/spaces.service';
 import { registerPendingSave } from '~/usecase/util/pendingSaves';
 import { unlinkNote, deleteNote, unlinkTerm } from '~/adapter/notes/notes.client';
 import { withFrameCreated, withFramePatched } from '~/usecase/util/frame';
@@ -219,11 +219,11 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     let cancelled = false;
     const discover = async () => {
       try {
-        const tabs = await tabsService.allTabs();
+        const spaces = await spacesService.allSpaces();
         const found: string[] = [];
-        for (const tab of tabs) {
-          for (const p of tab.state.projectView?.projects ?? []) found.push(p);
-          for (const t of tab.state.tiles ?? []) {
+        for (const space of spaces) {
+          for (const p of space.state.projectView?.projects ?? []) found.push(p);
+          for (const t of space.state.tiles ?? []) {
             const candidate = t.workspacePath ?? t.folderPath ?? t.cwd;
             if (candidate) found.push(candidate);
           }

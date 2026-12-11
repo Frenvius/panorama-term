@@ -649,10 +649,10 @@ struct CanvasTileInfo {
     title: Option<String>,
     user_title: Option<String>,
     branch: Option<String>,
-    tab_id: String,
-    tab_name: String,
+    space_id: String,
+    space_name: String,
     group_info: Option<groups::TileGroupInfo>,
-    tab_order: usize,
+    space_order: usize,
 }
 
 struct SessionView {
@@ -669,36 +669,46 @@ struct SessionView {
     last_activity: Option<u64>,
 }
 
+async fn read_space_index(index_name: &str, dir: &str) -> Option<Vec<CanvasTileInfo>> {
+    let v = match crate::service_bridge::call("store_read", json!({"name": index_name})).await {
+        Ok(v) if v.is_object() => v,
+        _ => return None,
+    };
+    let order: Vec<String> = v["order"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    if order.is_empty() { return None; }
+    let mut result = Vec::new();
+    for (space_order, space_id) in order.iter().enumerate() {
+        let space_data = match crate::service_bridge::call(
+            "store_read",
+            json!({"name": format!("{dir}/{space_id}.json")}),
+        ).await {
+            Ok(v) if v.is_object() => v,
+            _ => continue,
+        };
+        let space_name = space_data["name"].as_str().unwrap_or("").to_string();
+        result.extend(canvas_tiles_for_space(space_id, &space_name, &space_data["state"], space_order));
+    }
+    Some(result)
+}
+
 async fn canvas_all_tiles() -> Vec<CanvasTileInfo> {
-    match crate::service_bridge::call("store_read", json!({"name": "tabs.json"})).await {
-        Ok(v) if v.is_object() => {
-            let order: Vec<String> = v["order"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            let mut result = Vec::new();
-            for (tab_order, tab_id) in order.iter().enumerate() {
-                let tab_data = match crate::service_bridge::call(
-                    "store_read",
-                    json!({"name": format!("tabs/{tab_id}.json")}),
-                ).await {
-                    Ok(v) if v.is_object() => v,
-                    _ => continue,
-                };
-                let tab_name = tab_data["name"].as_str().unwrap_or("").to_string();
-                result.extend(canvas_tiles_for_tab(tab_id, &tab_name, &tab_data["state"], tab_order));
-            }
-            result
-        }
-        Ok(_) => canvas_tiles_from_workspaces().await,
-        Err(e) => {
-            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !LOGGED.swap(true, Ordering::Relaxed) {
-                eprintln!("[mobile] canvas read failed: {e}");
-            }
-            vec![]
+    if let Some(tiles) = read_space_index("spaces.json", "spaces").await {
+        return tiles;
+    }
+    if let Some(tiles) = read_space_index("tabs.json", "tabs").await {
+        return tiles;
+    }
+    let fallback = canvas_tiles_from_workspaces().await;
+    if fallback.is_empty() {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, Ordering::Relaxed) {
+            eprintln!("[mobile] canvas: no spaces, tabs, or workspaces found");
         }
     }
+    fallback
 }
 
 async fn canvas_tiles_from_workspaces() -> Vec<CanvasTileInfo> {
@@ -718,7 +728,7 @@ async fn canvas_tiles_from_workspaces() -> Vec<CanvasTileInfo> {
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
     let mut result = Vec::new();
-    let mut tab_order = 0usize;
+    let mut space_order = 0usize;
     for ws_id in &order {
         let ws_data = match crate::service_bridge::call(
             "store_read",
@@ -730,21 +740,21 @@ async fn canvas_tiles_from_workspaces() -> Vec<CanvasTileInfo> {
         let ws_name = ws_data["meta"]["name"].as_str().unwrap_or("").to_string();
         let Some(tabs) = ws_data["tabs"].as_array() else { continue };
         for tab in tabs {
-            let tab_id = tab["id"].as_str().unwrap_or("").to_string();
+            let space_id = tab["id"].as_str().unwrap_or("").to_string();
             let name = tab["name"].as_str().unwrap_or("");
-            let tab_name = match (order.len() > 1, tabs.len() > 1) {
+            let space_name = match (order.len() > 1, tabs.len() > 1) {
                 (false, _) => name.to_string(),
                 (true, true) => format!("{ws_name} / {name}"),
                 (true, false) => ws_name.clone(),
             };
-            result.extend(canvas_tiles_for_tab(&tab_id, &tab_name, &tab["state"], tab_order));
-            tab_order += 1;
+            result.extend(canvas_tiles_for_space(&space_id, &space_name, &tab["state"], space_order));
+            space_order += 1;
         }
     }
     result
 }
 
-fn canvas_tiles_for_tab(tab_id: &str, tab_name: &str, state: &Value, tab_order: usize) -> Vec<CanvasTileInfo> {
+fn canvas_tiles_for_space(space_id: &str, space_name: &str, state: &Value, space_order: usize) -> Vec<CanvasTileInfo> {
     let Some(raw_tiles) = state["tiles"].as_array() else { return vec![] };
     let all_tiles: Vec<Value> = raw_tiles.iter().cloned().collect();
     let frames: Vec<Value> = state["frames"]
@@ -799,10 +809,10 @@ fn canvas_tiles_for_tab(tab_id: &str, tab_name: &str, state: &Value, tab_order: 
             title,
             user_title,
             branch: tile["branch"].as_str().map(str::to_string),
-            tab_id: tab_id.to_string(),
-            tab_name: tab_name.to_string(),
+            space_id: space_id.to_string(),
+            space_name: space_name.to_string(),
             group_info: group_map.get(id).cloned(),
-            tab_order,
+            space_order,
         });
     }
     result
@@ -851,7 +861,7 @@ fn merge_tiles(
             .group_info
             .as_ref()
             .map_or((usize::MAX, usize::MAX), |g| (g.index, g.order));
-        (c.tab_order, gi, ti)
+        (c.space_order, gi, ti)
     });
 
     let mut result: Vec<Value> = Vec::new();
@@ -863,9 +873,9 @@ fn merge_tiles(
             "taskTitle": w.task_title,
             "status": w.status,
         }));
-        let tab = json!({
-            "id": c.tab_id,
-            "name": c.tab_name,
+        let space = json!({
+            "id": c.space_id,
+            "name": c.space_name,
         });
         let group = c.group_info.as_ref().map(|g| json!({
             "key": g.key,
@@ -904,7 +914,7 @@ fn merge_tiles(
                     "filePath": c.file_path,
                     "group": group,
                     "order": order,
-                    "tab": tab,
+                    "space": space,
                     "worker": worker,
                     "account": account,
                 }));
@@ -936,7 +946,7 @@ fn merge_tiles(
                     "filePath": c.file_path,
                     "group": group,
                     "order": order,
-                    "tab": tab,
+                    "space": space,
                     "worker": Value::Null,
                     "account": account,
                 }));
@@ -959,7 +969,7 @@ fn merge_tiles(
                 "filePath": c.file_path,
                 "group": group,
                 "order": order,
-                "tab": tab,
+                "space": space,
                 "worker": Value::Null,
             }));
         }
@@ -1000,7 +1010,7 @@ fn merge_tiles(
             "filePath": Value::Null,
             "group": Value::Null,
             "order": Value::Null,
-            "tab": Value::Null,
+            "space": Value::Null,
             "worker": worker,
             "account": account,
         }));
@@ -2249,10 +2259,10 @@ mod tests {
             title: Some("My Canvas Tile".into()),
             user_title: None,
             branch: None,
-            tab_id: "tab1".into(),
-            tab_name: "Main".into(),
+            space_id: "tab1".into(),
+            space_name: "Main".into(),
             group_info: None,
-            tab_order: 0,
+            space_order: 0,
         }];
         let result = merge_tiles(&[], &canvas, &HashMap::new());
         assert_eq!(result.len(), 1);
@@ -2271,10 +2281,10 @@ mod tests {
             title: None,
             user_title: None,
             branch: None,
-            tab_id: "tab2".into(),
-            tab_name: "Frontend".into(),
+            space_id: "tab2".into(),
+            space_name: "Frontend".into(),
             group_info: None,
-            tab_order: 0,
+            space_order: 0,
         }];
         let sessions = vec![SessionView {
             tile_id: "tile2".into(),
@@ -2290,8 +2300,8 @@ mod tests {
             last_activity: None,
         }];
         let result = merge_tiles(&sessions, &canvas, &HashMap::new());
-        assert_eq!(result[0]["tab"]["id"], "tab2");
-        assert_eq!(result[0]["tab"]["name"], "Frontend");
+        assert_eq!(result[0]["space"]["id"], "tab2");
+        assert_eq!(result[0]["space"]["name"], "Frontend");
     }
 
     #[test]

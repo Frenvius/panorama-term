@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { X, Copy, Minus, Square, Settings as SettingsIcon, Maximize2, Minimize2 } from 'lucide-react';
 
 import { IS_MAC } from '~/usecase/util/platform';
-import TabsBar from '~/components/commons/TabsBar';
+import SpacesBar from '~/components/commons/SpacesBar';
 import Settings from '~/components/commons/Settings';
 import ModeSwitch from '~/components/commons/ModeSwitch';
 import { flushPendingSaves } from '~/usecase/util/pendingSaves';
@@ -124,7 +124,7 @@ const Titlebar = () => {
     <>
       <div className={barClass} onMouseDown={onDragStart}>
         {!IS_MAC && settingsButton}
-        <TabsBar />
+        <SpacesBar />
         <div className={IS_MAC ? `${styles.controls} ${styles.macControls}` : styles.controls}>
           <UpdateIndicator />
           <ModeSwitch />

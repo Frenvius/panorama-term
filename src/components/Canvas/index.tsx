@@ -29,7 +29,7 @@ import { writeNote } from '~/adapter/notes/notes.client';
 import { fileKey, splitKey } from '~/usecase/util/fileTree';
 import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import { adjacentTerm, termName, flowPath } from '~/usecase/util/noteLink';
-import { useTabsContext } from '~/usecase/context/TabsContext';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
@@ -94,7 +94,7 @@ interface Menu {
 }
 
 const Canvas = () => {
-  const { tabs, switchTab, setTabMode, activeState, activeTabId, moveTileToTab, saveActiveState } = useTabsContext();
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState } = useSpacesContext();
   const {
     view,
     tiles,
@@ -165,7 +165,7 @@ const Canvas = () => {
     onBgPointerMove,
     onBgPointerDown,
     addOrchBoard
-  } = useCanvas({ seed: activeState, tabId: activeTabId, onPersist: saveActiveState });
+  } = useCanvas({ seed: activeState, spaceId: activeSpaceId, onPersist: saveActiveState });
 
   const handleShowWorkerRef = React.useRef<(req: ShowWorkerRequest) => void>(() => {});
   const handleShowAgentRef = React.useRef<(req: ShowAgentRequest) => void>(() => {});
@@ -254,7 +254,7 @@ const Canvas = () => {
     pendingFocusTileId = null;
     activateTile(id);
     if (!centerTile(id)) focusTile(id, false);
-  }, [tiles, activeTabId, focusTile, centerTile, activateTile]);
+  }, [tiles, activeSpaceId, focusTile, centerTile, activateTile]);
 
   const [editorTabs, setEditorTabs] = React.useState<EditorTab[]>([]);
   const [activeEditorTab, setActiveEditorTab] = React.useState<string | null>(null);
@@ -433,8 +433,8 @@ const Canvas = () => {
       return true;
     }
     if (cmd === 'view.toggleMode') {
-      if (!activeTabId) return false;
-      void setTabMode(activeTabId, 'project');
+      if (!activeSpaceId) return false;
+      void setSpaceMode(activeSpaceId, 'project');
       return true;
     }
     if (cmd === 'orch.toggleMode') {
@@ -715,8 +715,8 @@ const Canvas = () => {
     [alerts]
   );
 
-  const addAlert = React.useCallback((id: string, kind: NotifyKind, tabId: string | null) => {
-    setAlert(id, kind, tabId ?? '');
+  const addAlert = React.useCallback((id: string, kind: NotifyKind, spaceId: string | null) => {
+    setAlert(id, kind, spaceId ?? '');
   }, []);
 
   const setAgentState = React.useCallback((id: string, live: boolean, busy: boolean) => {
@@ -738,7 +738,7 @@ const Canvas = () => {
   );
 
   const openNotified = React.useCallback(
-    ({ tileId, tabId, runId }: NotifyTarget) => {
+    ({ tileId, spaceId, runId }: NotifyTarget) => {
       if (runId && tileId === `orch:${runId}`) {
         const id = addOrchBoard(runId);
         clearAlert(tileId);
@@ -750,11 +750,11 @@ const Canvas = () => {
         focusTile(tileId, true);
         return;
       }
-      if (!tabId || !tabs.some((t) => t.id === tabId)) return;
+      if (!spaceId || !spaces.some((t) => t.id === spaceId)) return;
       pendingFocusTileId = tileId;
-      void switchTab(tabId);
+      void switchSpace(spaceId);
     },
-    [tiles, tabs, activateAndClear, focusTile, switchTab, addOrchBoard]
+    [tiles, spaces, activateAndClear, focusTile, switchSpace, addOrchBoard]
   );
 
   const navFocus = React.useCallback(
@@ -788,10 +788,10 @@ const Canvas = () => {
   const commandBarSources: CommandBarSources = {
     tiles,
     frames,
-    activeTabId,
+    activeSpaceId,
     alerts: alertKinds,
     actions: {
-      openTab: (tabId) => void switchTab(tabId),
+      openSpace: (spaceId) => void switchSpace(spaceId),
       openTile: openNotified,
       focusFrame: commandBarFrame,
       focusTile: (id) => focusLeavingFs(id, true),
@@ -928,12 +928,12 @@ const Canvas = () => {
   const activeDiffTab = editorTabs.find((t) => t.key === activeEditorTab && t.kind === 'diff');
   const activeDiffFile = activeDiffTab ? fileKey(activeDiffTab.root, activeDiffTab.path) : null;
 
-  const moveTileToTabWrapper = React.useCallback(
-    (tileId: string, targetTabId: string) => {
+  const moveTileToSpaceWrapper = React.useCallback(
+    (tileId: string, targetSpaceId: string) => {
       pendingFocusTileId = tileId;
-      void moveTileToTab(tileId, { tiles, frames, view }, targetTabId);
+      void moveTileToSpace(tileId, { tiles, frames, view }, targetSpaceId);
     },
-    [moveTileToTab, tiles, frames, view]
+    [moveTileToSpace, tiles, frames, view]
   );
 
   const baseDockHandlers = {
@@ -1187,7 +1187,7 @@ const Canvas = () => {
 
   useNotifyBridge({
     tiles,
-    tabId: activeTabId,
+    spaceId: activeSpaceId,
     activeTile,
     onOpen: openNotified,
     onAlert: addAlert,
@@ -1195,7 +1195,7 @@ const Canvas = () => {
   });
 
   useOrchNotifications({
-    tiles, tabId: activeTabId,
+    tiles, spaceId: activeSpaceId,
     suppressed: (tile) => document.hasFocus() && tile.id === activeTile &&
       (fsId === tile.id || (!fsId && (tile.x + inset) * view.k + view.x < size.w &&
         (tile.x + tile.width - inset) * view.k + view.x > 0 &&
@@ -1224,7 +1224,7 @@ const Canvas = () => {
       onFocusTile: focusTile,
       onTogglePin: togglePin,
       onToggleRaw: toggleNoteRaw,
-      onMoveToTab: moveTileToTabWrapper,
+      onMoveToSpace: moveTileToSpaceWrapper,
       onPatchOrchTile: patchOrchTile,
       onNoteChange: setNoteContent,
       onNoteEditor: registerEditor,
@@ -1241,15 +1241,15 @@ const Canvas = () => {
       snapTile, requestCloseTile, sleepTile, wakeTile, revealTilePath, linkNoteTo, setTileCwd, moveTile,
       setTileTitle, resizeTile, activateAndClear, copyNote, copyTilePath, pasteNote,
       setNoteTitle, setTileOscTitle, duplicateTile, focusTile, togglePin, toggleNoteRaw,
-      moveTileToTabWrapper, patchOrchTile, setNoteContent, registerEditor, setAgentState,
+      moveTileToSpaceWrapper, patchOrchTile, setNoteContent, registerEditor, setAgentState,
       startLinkDrag, addRunView, toggleSelect, toggleFs, copyNoteSelection,
       unlinkTermFrom, unlinkNoteFrom
     ]
   );
 
   const tileHostValue = React.useMemo(
-    () => ({ fsBox, tabs, exiting: fsExit, actions, activeTabId, boards }),
-    [fsBox, tabs, fsExit, actions, activeTabId, boards]
+    () => ({ fsBox, spaces, exiting: fsExit, actions, activeSpaceId, boards }),
+    [fsBox, spaces, fsExit, actions, activeSpaceId, boards]
   );
 
   return (

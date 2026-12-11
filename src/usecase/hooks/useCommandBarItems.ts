@@ -6,7 +6,7 @@ import React from 'react';
 
 import { tileLabel } from '~/usecase/util/title';
 import { byRecency } from '~/usecase/util/tileRecency';
-import { tabsService } from '~/usecase/service/tabs.service';
+import { spacesService } from '~/usecase/service/spaces.service';
 import { SETTINGS_SECTIONS, requestSettings } from '~/usecase/util/settingsNav';
 import { KEYBINDINGS, getBinding, formatCombo, type CommandId } from '~/usecase/util/keybindings';
 
@@ -31,7 +31,7 @@ export interface CommandBarActions {
   focusFrame: (id: string) => void;
   runCommand: (id: CommandId) => void;
   openTile: (target: NotifyTarget) => void;
-  openTab: (tabId: string) => void;
+  openSpace: (spaceId: string) => void;
 }
 
 export interface CommandBarSources {
@@ -39,7 +39,7 @@ export interface CommandBarSources {
   frames: Frame[];
   alerts: Map<string, NotifyKind>;
   actions: CommandBarActions;
-  activeTabId: string | null;
+  activeSpaceId: string | null;
 }
 
 const tilePath = (tile: Tile): string => tile.filePath ?? tile.folderPath ?? tile.cwd ?? tile.url ?? '';
@@ -76,20 +76,20 @@ const settingItems = (): CommandBarItem[] =>
   }));
 
 const remoteItems = async (sources: CommandBarSources): Promise<CommandBarItem[]> => {
-  const { activeTabId, alerts, actions } = sources;
-  const allTabs = await tabsService.allTabs();
+  const { activeSpaceId, alerts, actions } = sources;
+  const allSpaces = await spacesService.allSpaces();
   const items: CommandBarItem[] = [];
-  for (const tab of allTabs) {
-    if (tab.id === activeTabId) continue;
+  for (const space of allSpaces) {
+    if (space.id === activeSpaceId) continue;
     items.push({
-      id: `tab:${tab.id}`,
-      kind: 'tab',
-      label: tab.name,
-      run: () => actions.openTab(tab.id)
+      id: `space:${space.id}`,
+      kind: 'space',
+      label: space.name,
+      run: () => actions.openSpace(space.id)
     });
-    for (const tile of tab.state.tiles) {
-      const target = { tileId: tile.id, tabId: tab.id };
-      items.push({ ...tileItem(tile, alerts, () => actions.openTile(target)), scope: tab.name });
+    for (const tile of space.state.tiles) {
+      const target = { tileId: tile.id, spaceId: space.id };
+      items.push({ ...tileItem(tile, alerts, () => actions.openTile(target)), scope: space.name });
     }
   }
   return items;
@@ -102,7 +102,7 @@ export const useCommandBarItems = (sources: CommandBarSources): CommandBarItem[]
     let alive = true;
     remoteItems(sources)
       .then((items) => alive && setRemote(items))
-      .catch((err) => console.error('command bar: failed to read other tabs', err));
+      .catch((err) => console.error('command bar: failed to read other spaces', err));
     return () => {
       alive = false;
     };

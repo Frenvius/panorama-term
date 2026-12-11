@@ -1,6 +1,6 @@
 import type { TileType } from '~/domain/interfaces/canvas.interface';
 
-export type CommandBarKind = 'tile' | 'frame' | 'tab' | 'command' | 'setting';
+export type CommandBarKind = 'tile' | 'frame' | 'space' | 'command' | 'setting';
 
 export interface CommandBarItem {
   id: string;

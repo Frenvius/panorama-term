@@ -5,7 +5,7 @@ import { getPref, setPref } from '~/usecase/util/prefs';
 
 export interface TileAlert {
   kind: NotifyKind;
-  tabId: string;
+  spaceId: string;
 }
 
 const ALERTS_KEY = 'panorama:alerts';
@@ -16,10 +16,11 @@ const load = (): Map<string, TileAlert> => {
   try {
     const raw = getPref(ALERTS_KEY);
     if (!raw) return new Map();
-    const parsed = JSON.parse(raw) as Record<string, NotifyKind | TileAlert>;
-    const entries = Object.entries(parsed).map<[string, TileAlert]>(([id, value]) =>
-      typeof value === 'string' ? [id, { kind: value, tabId: '' }] : [id, value]
-    );
+    const parsed = JSON.parse(raw) as Record<string, NotifyKind | { kind: NotifyKind; spaceId?: string; tabId?: string }>;
+    const entries = Object.entries(parsed).map<[string, TileAlert]>(([id, value]) => {
+      if (typeof value === 'string') return [id, { kind: value, spaceId: '' }];
+      return [id, { kind: value.kind, spaceId: value.spaceId ?? value.tabId ?? '' }];
+    });
     return new Map(entries);
   } catch {
     return new Map();
@@ -48,10 +49,10 @@ export const subscribeAlerts = (fn: () => void): (() => void) => {
   return () => listeners.delete(fn);
 };
 
-export const setAlert = (tileId: string, kind: NotifyKind, tabId: string): void => {
+export const setAlert = (tileId: string, kind: NotifyKind, spaceId: string): void => {
   const current = alerts.get(tileId);
-  if (current?.kind === kind && current.tabId === tabId) return;
-  commit(new Map(alerts).set(tileId, { kind, tabId }));
+  if (current?.kind === kind && current.spaceId === spaceId) return;
+  commit(new Map(alerts).set(tileId, { kind, spaceId }));
 };
 
 export const clearAlert = (tileId: string): void => {
@@ -61,13 +62,13 @@ export const clearAlert = (tileId: string): void => {
   commit(next);
 };
 
-export const clearTabAlerts = (tabId: string): void => {
-  const next = new Map([...alerts].filter(([, alert]) => alert.tabId !== tabId));
+export const clearSpaceAlerts = (spaceId: string): void => {
+  const next = new Map([...alerts].filter(([, alert]) => alert.spaceId !== spaceId));
   if (next.size === alerts.size) return;
   commit(next);
 };
 
-export const hasTabAlert = (tabId: string): boolean => {
-  for (const alert of alerts.values()) if (alert.tabId === tabId) return true;
+export const hasSpaceAlert = (spaceId: string): boolean => {
+  for (const alert of alerts.values()) if (alert.spaceId === spaceId) return true;
   return false;
 };

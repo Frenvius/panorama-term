@@ -36,7 +36,7 @@ import { useProjectView } from '~/usecase/hooks/useProjectView';
 import { useRemoteTiles } from '~/usecase/hooks/useRemoteTiles';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { visiblePanels } from '~/usecase/util/dockLayout';
-import { useTabsContext } from '~/usecase/context/TabsContext';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { dockerAvailable } from '~/adapter/docker/docker.client';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
@@ -65,7 +65,7 @@ import NewBoardDialog from '~/components/commons/NewBoardDialog';
 let pendingFocusTileId: string | null = null;
 
 const ProjectView = () => {
-  const { tabs, switchTab, setTabMode, activeState, activeTabId, saveActiveState } = useTabsContext();
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, saveActiveState } = useSpacesContext();
 
   const {
     tiles,
@@ -187,7 +187,7 @@ const ProjectView = () => {
     pendingFocusTileId = null;
     clearAlert(id);
     activateTile(id);
-  }, [tiles, activeTabId, activateTile]);
+  }, [tiles, activeSpaceId, activateTile]);
 
   const openRemote = React.useCallback(
     (id: string, cwd: string, group?: { id: string; title: string }, orchWorker?: boolean) => {
@@ -415,12 +415,12 @@ const ProjectView = () => {
     [resizeSplit]
   );
 
-  const addAlert = React.useCallback((id: string, kind: NotifyKind, tabId: string | null) => {
-    setAlert(id, kind, tabId ?? '');
+  const addAlert = React.useCallback((id: string, kind: NotifyKind, spaceId: string | null) => {
+    setAlert(id, kind, spaceId ?? '');
   }, []);
 
   const openNotified = React.useCallback(
-    ({ tileId, tabId, runId }: NotifyTarget) => {
+    ({ tileId, spaceId, runId }: NotifyTarget) => {
       if (runId && tileId === `orch:${runId}`) {
         clearAlert(tileId);
         addOrchBoard(runId);
@@ -431,16 +431,16 @@ const ProjectView = () => {
         activateTile(tileId);
         return;
       }
-      if (!tabId || !tabs.some((t) => t.id === tabId)) return;
+      if (!spaceId || !spaces.some((t) => t.id === spaceId)) return;
       pendingFocusTileId = tileId;
-      void switchTab(tabId);
+      void switchSpace(spaceId);
     },
-    [tiles, tabs, activateTile, switchTab, addOrchBoard]
+    [tiles, spaces, activateTile, switchSpace, addOrchBoard]
   );
 
   useNotifyBridge({
     tiles,
-    tabId: activeTabId,
+    spaceId: activeSpaceId,
     activeTile: activeTileId,
     onOpen: openNotified,
     onAlert: addAlert,
@@ -448,14 +448,14 @@ const ProjectView = () => {
   });
 
   useOrchNotifications({
-    tiles, tabId: activeTabId,
+    tiles, spaceId: activeSpaceId,
     suppressed: (tile) => !!panelState && document.hasFocus() && tile.id === activeTileId &&
       (!panelState.maximizedGroupId || panelState.maximizedGroupId === panelState.activeGroupId)
   });
 
   const switchToCanvasMode = React.useCallback(() => {
-    if (activeTabId) void setTabMode(activeTabId, 'canvas');
-  }, [activeTabId, setTabMode]);
+    if (activeSpaceId) void setSpaceMode(activeSpaceId, 'canvas');
+  }, [activeSpaceId, setSpaceMode]);
 
   const tidyTriggerRef = React.useRef<() => void>(() => {});
 
@@ -516,8 +516,8 @@ const ProjectView = () => {
       return true;
     }
     if (cmd === 'view.toggleMode') {
-      if (!activeTabId) return false;
-      void setTabMode(activeTabId, 'canvas');
+      if (!activeSpaceId) return false;
+      void setSpaceMode(activeSpaceId, 'canvas');
       return true;
     }
     if (cmd === 'orch.toggleMode') {
@@ -590,10 +590,10 @@ const ProjectView = () => {
   const commandBarSources: CommandBarSources = {
     tiles,
     frames,
-    activeTabId,
+    activeSpaceId,
     alerts: alertKinds,
     actions: {
-      openTab: (tabId) => void switchTab(tabId),
+      openSpace: (spaceId) => void switchSpace(spaceId),
       openTile: openNotified,
       focusFrame: () => {},
       focusTile: (id) => {
@@ -666,8 +666,8 @@ const ProjectView = () => {
   const bodyStyle = { '--dock-slack': `${gridSlack}px` } as React.CSSProperties;
 
   const sharedGroupState: PanelSplitTreeProps['sharedState'] = {
-    tabs,
-    activeTabId,
+    spaces,
+    activeSpaceId,
     tileMap,
     alerts: alertKinds,
     agents,
@@ -974,7 +974,7 @@ const ProjectView = () => {
                         <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('view.inspector'))}</kbd>
                       </div>
                       <div className={styles.shortcutRow}>
-                        <span>Switch tab mode</span>
+                        <span>Switch space mode</span>
                         <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('view.toggleMode'))}</kbd>
                       </div>
                       <div className={styles.shortcutRow}>

@@ -3,7 +3,7 @@
 *Leia em [português](REMOTE.pt-BR.md).*
 
 Remote desktop lets another computer show and control a Panorama host over the
-local network, Tailscale or the public relay. The host runs the terminals and holds the tabs,
+local network, Tailscale or the public relay. The host runs the terminals and holds the spaces,
 files and Git repositories. Keep Panorama open on the host.
 
 ## Pair a desktop
@@ -18,9 +18,9 @@ remove it from **Settings → Mobile → Paired devices** on the host.
 
 ## How it works
 
-The tabs, terminals, files and Git operations belong to the host. Each screen
+The spaces, terminals, files and Git operations belong to the host. Each screen
 keeps its own canvas camera position; appearance settings and plugins are local too.
-Concurrent tab changes use the last saved snapshot.
+Concurrent space changes use the last saved snapshot.
 
 Connections use X25519 and XSalsa20-Poly1305 encryption. The host's public key is
 pinned during pairing and checked on connection. A paired desktop has full control:

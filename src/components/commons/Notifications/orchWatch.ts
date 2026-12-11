@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { watchOrchNotifications } from '~/adapter/ui/ui.client';
-import { tabsService } from '~/usecase/service/tabs.service';
+import { spacesService } from '~/usecase/service/spaces.service';
 import { orchNotificationText } from '~/usecase/util/orchNotify';
 import { getNotifToasts } from '~/usecase/util/notifPlacement';
 import { notifyBackground } from '~/components/commons/Notifications/bridge';
@@ -10,7 +10,7 @@ import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 interface WatchArgs {
   tiles: Tile[];
-  tabId: string | null;
+  spaceId: string | null;
   suppressed: (tile: Tile) => boolean;
 }
 
@@ -28,17 +28,17 @@ export const useOrchNotifications = (args: WatchArgs): void => {
     void (async () => {
       const state = current.current;
       let tile = state.tiles.find((item) => item.type === 'orch' && item.runId === event.runId);
-      let tabId = state.tabId;
+      let spaceId = state.spaceId;
       if (tile && state.suppressed(tile)) return;
       if (!tile) {
-        const all = await tabsService.allTabs();
-        for (const tab of all) {
-          if (tab.id === state.tabId) continue;
-          tile = tab.state.tiles.find((item) => item.type === 'orch' && item.runId === event.runId);
-          if (tile) { tabId = tab.id; break; }
+        const all = await spacesService.allSpaces();
+        for (const space of all) {
+          if (space.id === state.spaceId) continue;
+          tile = space.state.tiles.find((item) => item.type === 'orch' && item.runId === event.runId);
+          if (tile) { spaceId = space.id; break; }
         }
       }
-      notifyBackground({ tileId: tile?.id ?? `orch:${event.runId}`, tabId, runId: event.runId }, 'attention', orchNotificationText(event), event.runTitle);
+      notifyBackground({ tileId: tile?.id ?? `orch:${event.runId}`, spaceId, runId: event.runId }, 'attention', orchNotificationText(event), event.runTitle);
     })().catch(() => {});
   }), []);
 };

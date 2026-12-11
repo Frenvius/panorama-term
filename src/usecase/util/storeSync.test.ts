@@ -1,24 +1,26 @@
 import { expect, test } from 'bun:test';
 import { createDeferredReload, shouldReload, shouldPersist, listenPointerInteraction } from './storeSync';
 
-test('only changes from another screen affecting tabs trigger reload', () => {
-  expect(shouldReload({ name: 'tabs/a.json', revision: 1, origin: 'other' }, 'self')).toBe(true);
-  expect(shouldReload({ name: 'tabs.json', revision: 2, origin: null }, 'self')).toBe(true);
-  expect(shouldReload({ name: 'tabs/a.json', revision: 3, origin: 'self' }, 'self')).toBe(false);
-  expect(shouldReload({ name: 'config.json', revision: 4, origin: 'other' }, 'self')).toBe(false);
+test('only changes from another screen affecting spaces trigger reload', () => {
+  expect(shouldReload({ name: 'spaces/a.json', revision: 1, origin: 'other' }, 'self')).toBe(true);
+  expect(shouldReload({ name: 'spaces.json', revision: 2, origin: null }, 'self')).toBe(true);
+  expect(shouldReload({ name: 'spaces/a.json', revision: 3, origin: 'self' }, 'self')).toBe(false);
+  expect(shouldReload({ name: 'tabs/a.json', revision: 4, origin: 'other' }, 'self')).toBe(false);
+  expect(shouldReload({ name: 'tabs.json', revision: 5, origin: null }, 'self')).toBe(false);
+  expect(shouldReload({ name: 'config.json', revision: 6, origin: 'other' }, 'self')).toBe(false);
 });
 
 test('coalesces changes during interaction and applies them on release', () => {
   const calls: string[][] = [];
   const sync = createDeferredReload((names) => calls.push(names));
   sync.start();
-  sync.change('tabs/a.json');
-  sync.change('tabs/a.json');
-  sync.change('tabs.json');
+  sync.change('spaces/a.json');
+  sync.change('spaces/a.json');
+  sync.change('spaces.json');
   sync.change('*');
   expect(calls).toEqual([]);
   sync.end();
-  expect(calls).toEqual([['tabs/a.json', 'tabs.json', '*']]);
+  expect(calls).toEqual([['spaces/a.json', 'spaces.json', '*']]);
   sync.end();
   expect(calls).toHaveLength(1);
 });

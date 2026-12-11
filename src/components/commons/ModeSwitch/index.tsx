@@ -1,25 +1,25 @@
-import type { TabMode } from '~/domain/interfaces/tab.interface';
+import type { SpaceMode } from '~/domain/interfaces/space.interface';
 
 import { Columns3, LayoutGrid } from 'lucide-react';
 
 import styles from './styles.module.scss';
 import { formatCombo, getBinding } from '~/usecase/util/keybindings';
-import { useTabsContext } from '~/usecase/context/TabsContext';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 
 const ModeSwitch = () => {
-  const { activeTabId, activeTabMode, setTabMode } = useTabsContext();
+  const { activeSpaceId, activeSpaceMode, setSpaceMode } = useSpacesContext();
 
-  if (!activeTabId) return null;
+  if (!activeSpaceId) return null;
 
-  const selectMode = (mode: TabMode) => {
-    if (mode !== activeTabMode) void setTabMode(activeTabId, mode);
+  const selectMode = (mode: SpaceMode) => {
+    if (mode !== activeSpaceMode) void setSpaceMode(activeSpaceId, mode);
   };
   const selectCanvas = () => selectMode('canvas');
   const selectProject = () => selectMode('project');
   const shortcut = formatCombo(getBinding('view.toggleMode'));
 
   return (
-    <div className={styles.switch} role="radiogroup" aria-label="Tab mode" data-no-drag>
+    <div className={styles.switch} role="radiogroup" aria-label="Space mode" data-no-drag>
       <button
         type="button"
         role="radio"
@@ -28,7 +28,7 @@ const ModeSwitch = () => {
         data-shortcut={shortcut}
         data-tooltip-place="bottom"
         data-tooltip="Canvas mode"
-        aria-checked={activeTabMode === 'canvas'}
+        aria-checked={activeSpaceMode === 'canvas'}
       >
         <LayoutGrid size={13} strokeWidth={1.75} />
         <span>Canvas</span>
@@ -41,7 +41,7 @@ const ModeSwitch = () => {
         data-shortcut={shortcut}
         data-tooltip-place="bottom"
         data-tooltip="Project mode"
-        aria-checked={activeTabMode === 'project'}
+        aria-checked={activeSpaceMode === 'project'}
       >
         <Columns3 size={13} strokeWidth={1.75} />
         <span>Project</span>

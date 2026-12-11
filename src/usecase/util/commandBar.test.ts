@@ -11,7 +11,7 @@ const item = (over: Partial<CommandBarItem> & Pick<CommandBarItem, 'id' | 'kind'
 
 const ITEMS: CommandBarItem[] = [
   item({ id: 't1', kind: 'tile', label: 'api server' }),
-  item({ id: 't2', kind: 'tile', label: 'web', scope: 'Tab 2' }),
+  item({ id: 't2', kind: 'tile', label: 'web', scope: 'Space 2' }),
   item({ id: 'c1', kind: 'command', label: 'New terminal' }),
   item({ id: 's1', kind: 'setting', label: 'Terminal' })
 ];
@@ -42,7 +42,7 @@ test('typed query searches every kind and puts the best section first', () => {
 });
 
 test('scope is searchable but not highlighted', () => {
-  const [section] = buildSections(ITEMS, 'tab 2');
+  const [section] = buildSections(ITEMS, 'space 2');
   expect(section.rows[0].item.id).toBe('t2');
   expect(section.rows[0].hits).toEqual([]);
 });

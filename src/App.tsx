@@ -4,13 +4,13 @@ import ProjectView from '~/components/ProjectView';
 import Tooltip from '~/components/commons/Tooltip';
 import Titlebar from '~/components/commons/Titlebar';
 import StatusBar from '~/components/commons/StatusBar';
-import { useTabsContext } from '~/usecase/context/TabsContext';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { useBackgroundNotify } from '~/components/commons/Notifications/backgroundWatch';
 import { useRemoteUpdate } from '~/usecase/hooks/useUpdater';
 import { useRemoteAccountEvents } from '~/usecase/hooks/useRemoteAccountEvents';
 
 const App = () => {
-  const { tabKey, activeTabId, activeTabMode } = useTabsContext();
+  const { spaceKey, activeSpaceId, activeSpaceMode } = useSpacesContext();
 
   useBackgroundNotify();
   useRemoteUpdate();
@@ -29,7 +29,7 @@ const App = () => {
   return (
     <>
       <Titlebar />
-      {activeTabId && (activeTabMode === 'project' ? <ProjectView key={tabKey} /> : <Canvas key={tabKey} />)}
+      {activeSpaceId && (activeSpaceMode === 'project' ? <ProjectView key={spaceKey} /> : <Canvas key={spaceKey} />)}
       <StatusBar />
       <Tooltip />
     </>

@@ -2,7 +2,7 @@ import type { ProjectViewState } from '~/domain/interfaces/projectView.interface
 
 import { describe, expect, test } from 'bun:test';
 
-import { stripTileFromProjectView } from '~/usecase/util/tabMove';
+import { stripTileFromProjectView } from '~/usecase/util/spaceMove';
 
 const makeProjectView = (): ProjectViewState => ({
   projects: ['/work/app', '/work/other'],

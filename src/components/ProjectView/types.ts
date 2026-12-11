@@ -2,7 +2,7 @@ import type { EditorView } from '@codemirror/view';
 
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
-import type { TabMeta } from '~/domain/interfaces/tab.interface';
+import type { SpaceMeta } from '~/domain/interfaces/space.interface';
 import type {
   DropZone,
   PanelGroup,
@@ -67,8 +67,8 @@ export interface PanelGroupViewState {
   isFocused: boolean;
   isMaximized: boolean;
   canCloseGroup: boolean;
-  tabs: TabMeta[];
-  activeTabId: string | null;
+  spaces: SpaceMeta[];
+  activeSpaceId: string | null;
   tileMap: Map<string, Tile>;
   alerts: Map<string, NotifyKind>;
   agents: Map<string, 'idle' | 'busy'>;

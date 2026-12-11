@@ -4,7 +4,7 @@ import { openPtyConnection } from '~/adapter/pty/pty.client';
 import { setAgentStatus, toAgentStatus } from '~/usecase/util/agentStatus';
 import { createAgentNotifier, muteWorkerNotifications } from '~/usecase/util/agentNotify';
 import { clearAlert } from '~/usecase/util/alerts';
-import { tabsService, getTabsVersion, subscribeTabs } from '~/usecase/service/tabs.service';
+import { spacesService, getSpacesVersion, subscribeSpaces } from '~/usecase/service/spaces.service';
 import { backgroundTargets } from '~/usecase/util/backgroundTargets';
 import { clearNotify, notifyBackground } from '~/components/commons/Notifications/bridge';
 import { isTerminalLive, getLiveVersion, subscribeLiveTerminals } from '~/usecase/util/liveTerminals';
@@ -14,8 +14,8 @@ import type { WatchTarget } from '~/usecase/util/backgroundTargets';
 const SETTLE_MS = 1000;
 
 const collectTargets = async (): Promise<WatchTarget[]> => {
-  const all = await tabsService.allTabs();
-  for (const tab of all) for (const tile of tab.state.tiles) {
+  const all = await spacesService.allSpaces();
+  for (const space of all) for (const tile of space.state.tiles) {
     if (muteWorkerNotifications(tile)) clearAlert(tile.id);
   }
   return backgroundTargets(all, () => false);
@@ -26,7 +26,7 @@ const openWatch = (target: WatchTarget): WebSocket => {
   const notifier = createAgentNotifier({
     tileId,
     suppressed: () => false,
-    notify: (kind, text, label) => notifyBackground({ tileId, tabId: target.tabId }, kind, text, label || target.title),
+    notify: (kind, text, label) => notifyBackground({ tileId, spaceId: target.spaceId }, kind, text, label || target.title),
     clear: () => clearNotify(tileId)
   });
 
@@ -71,7 +71,7 @@ export const useBackgroundNotify = (): void => {
   const [targets, setTargets] = React.useState<WatchTarget[]>([]);
   const watchers = React.useRef(new Map<string, { ws: WebSocket; target: WatchTarget }>());
   const liveVersion = React.useSyncExternalStore(subscribeLiveTerminals, getLiveVersion);
-  const tabsVersion = React.useSyncExternalStore(subscribeTabs, getTabsVersion);
+  const spacesVersion = React.useSyncExternalStore(subscribeSpaces, getSpacesVersion);
 
   React.useEffect(() => {
     let stale = false;
@@ -81,7 +81,7 @@ export const useBackgroundNotify = (): void => {
     return () => {
       stale = true;
     };
-  }, [tabsVersion]);
+  }, [spacesVersion]);
 
   React.useEffect(() => {
     const wanted = new Map(targets.filter((t) => !isTerminalLive(t.tileId)).map((t) => [t.tileId, t]));

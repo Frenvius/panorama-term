@@ -1,4 +1,4 @@
-import type { TabMeta } from '~/domain/interfaces/tab.interface';
+import type { SpaceMeta } from '~/domain/interfaces/space.interface';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
 import React from 'react';
@@ -6,26 +6,26 @@ import { X, Plus, Columns3, LayoutGrid } from 'lucide-react';
 
 import styles from './styles.module.scss';
 import ContextMenu from '~/components/commons/ContextMenu';
-import { useTabsContext } from '~/usecase/context/TabsContext';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { getAlerts, subscribeAlerts } from '~/usecase/util/alerts';
 
-interface TabContextState {
+interface SpaceContextState {
   x: number;
   y: number;
-  tab: TabMeta;
+  space: SpaceMeta;
 }
 
-const TabsBar = () => {
-  const { tabs, activeTabId, switchTab, createTab, deleteTab, renameTab, setTabMode } = useTabsContext();
+const SpacesBar = () => {
+  const { spaces, activeSpaceId, switchSpace, createSpace, deleteSpace, renameSpace, setSpaceMode } = useSpacesContext();
   const alerts = React.useSyncExternalStore(subscribeAlerts, getAlerts);
   const [addMenuOpen, setAddMenuOpen] = React.useState(false);
-  const [ctxMenu, setCtxMenu] = React.useState<TabContextState | null>(null);
+  const [ctxMenu, setCtxMenu] = React.useState<SpaceContextState | null>(null);
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState('');
   const addWrapRef = React.useRef<HTMLDivElement>(null);
   const renameRef = React.useRef<HTMLInputElement>(null);
 
-  const alerted = React.useMemo(() => new Set([...alerts.values()].map((alert) => alert.tabId)), [alerts]);
+  const alerted = React.useMemo(() => new Set([...alerts.values()].map((alert) => alert.spaceId)), [alerts]);
 
   React.useEffect(() => {
     if (!addMenuOpen) return;
@@ -45,31 +45,31 @@ const TabsBar = () => {
 
   const toggleAddMenu = () => setAddMenuOpen((open) => !open);
 
-  const handleCreateCanvasTab = () => {
+  const handleCreateCanvasSpace = () => {
     setAddMenuOpen(false);
-    void createTab('canvas');
+    void createSpace('canvas');
   };
 
-  const handleCreateProjectTab = () => {
+  const handleCreateProjectSpace = () => {
     setAddMenuOpen(false);
-    void createTab('project');
+    void createSpace('project');
   };
 
   const closeCtxMenu = () => setCtxMenu(null);
 
   const stopPropagation = (e: React.MouseEvent) => e.stopPropagation();
 
-  const startRename = (tab: TabMeta) => {
-    setDraft(tab.name);
-    setRenamingId(tab.id);
+  const startRename = (space: SpaceMeta) => {
+    setDraft(space.name);
+    setRenamingId(space.id);
   };
 
   const commitRename = () => {
     if (!renamingId) return;
     const next = draft.trim();
-    const current = tabs.find((tab) => tab.id === renamingId);
+    const current = spaces.find((space) => space.id === renamingId);
     setRenamingId(null);
-    if (next && next !== current?.name) void renameTab(renamingId, next);
+    if (next && next !== current?.name) void renameSpace(renamingId, next);
   };
 
   const onRenameKey = (e: React.KeyboardEvent) => {
@@ -83,78 +83,78 @@ const TabsBar = () => {
 
   const ctxItems: ContextMenuEntry[] = React.useMemo(() => {
     if (!ctxMenu) return [];
-    const { tab } = ctxMenu;
-    const mode = tab.mode ?? 'canvas';
+    const { space } = ctxMenu;
+    const mode = space.mode ?? 'canvas';
     const isProject = mode === 'project';
     const nextMode = isProject ? 'canvas' : 'project';
     const items: ContextMenuEntry[] = [
       {
         label: isProject ? 'Switch to Canvas' : 'Switch to Project panels',
         icon: isProject ? <LayoutGrid size={14} /> : <Columns3 size={14} />,
-        onSelect: () => void setTabMode(tab.id, nextMode)
+        onSelect: () => void setSpaceMode(space.id, nextMode)
       },
       {
-        label: 'Rename tab',
-        onSelect: () => startRename(tab)
+        label: 'Rename space',
+        onSelect: () => startRename(space)
       },
       'separator',
       {
-        label: 'New Canvas tab',
+        label: 'New Canvas space',
         icon: <LayoutGrid size={14} />,
-        onSelect: () => void createTab('canvas')
+        onSelect: () => void createSpace('canvas')
       },
       {
-        label: 'New Project tab',
+        label: 'New Project space',
         icon: <Columns3 size={14} />,
-        onSelect: () => void createTab('project')
+        onSelect: () => void createSpace('project')
       }
     ];
-    if (tabs.length > 1) {
+    if (spaces.length > 1) {
       items.push('separator', {
-        label: 'Close tab',
+        label: 'Close space',
         danger: true,
-        onSelect: () => void deleteTab(tab.id)
+        onSelect: () => void deleteSpace(space.id)
       });
     }
     return items;
-  }, [ctxMenu, tabs.length, setTabMode, createTab, deleteTab]);
+  }, [ctxMenu, spaces.length, setSpaceMode, createSpace, deleteSpace]);
 
   return (
     <div data-no-drag className={styles.bar}>
-      {tabs.map((tab) => {
-        const mode = tab.mode ?? 'canvas';
-        const select = () => void switchTab(tab.id);
-        const rename = () => startRename(tab);
+      {spaces.map((space) => {
+        const mode = space.mode ?? 'canvas';
+        const select = () => void switchSpace(space.id);
+        const rename = () => startRename(space);
         const close = (e: React.MouseEvent) => {
           e.stopPropagation();
-          void deleteTab(tab.id);
+          void deleteSpace(space.id);
         };
         const openContext = (e: React.MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
           setAddMenuOpen(false);
-          setCtxMenu({ x: e.clientX, y: e.clientY, tab });
+          setCtxMenu({ x: e.clientX, y: e.clientY, space });
         };
 
         return (
           <div
-            key={tab.id}
-            className={styles.tab}
+            key={space.id}
+            className={styles.space}
             onClick={select}
             onDoubleClick={rename}
             onContextMenu={openContext}
-            data-active={tab.id === activeTabId}
+            data-active={space.id === activeSpaceId}
           >
-            {alerted.has(tab.id) && tab.id !== activeTabId && <span className={styles.dot} />}
+            {alerted.has(space.id) && space.id !== activeSpaceId && <span className={styles.dot} />}
             <span className={styles.modeIcon}>
               {mode === 'project' ? <Columns3 size={12} /> : <LayoutGrid size={12} />}
             </span>
-            {renamingId === tab.id ? (
+            {renamingId === space.id ? (
               <input
                 ref={renameRef}
                 className={styles.renameInput}
                 value={draft}
-                aria-label="Tab name"
+                aria-label="Space name"
                 onBlur={commitRename}
                 onKeyDown={onRenameKey}
                 onClick={stopPropagation}
@@ -163,13 +163,13 @@ const TabsBar = () => {
                 autoFocus
               />
             ) : (
-              <span className={styles.name}>{tab.name}</span>
+              <span className={styles.name}>{space.name}</span>
             )}
             <button
               className={styles.close}
               onClick={close}
-              aria-label="Close tab"
-              data-hidden={tabs.length <= 1}
+              aria-label="Close space"
+              data-hidden={spaces.length <= 1}
             >
               <X size={13} strokeWidth={2} />
             </button>
@@ -180,14 +180,14 @@ const TabsBar = () => {
         <button
           className={styles.add}
           onClick={toggleAddMenu}
-          aria-label="New tab"
+          aria-label="New space"
           data-open={addMenuOpen}
         >
           <Plus size={16} strokeWidth={2} />
         </button>
         {addMenuOpen && (
           <div className={styles.popover}>
-            <button className={styles.popoverOption} onClick={handleCreateCanvasTab}>
+            <button className={styles.popoverOption} onClick={handleCreateCanvasSpace}>
               <span className={styles.popoverIcon}>
                 <LayoutGrid size={14} />
               </span>
@@ -196,7 +196,7 @@ const TabsBar = () => {
                 <span className={styles.popoverDesc}>Infinite spatial canvas</span>
               </span>
             </button>
-            <button className={styles.popoverOption} onClick={handleCreateProjectTab}>
+            <button className={styles.popoverOption} onClick={handleCreateProjectSpace}>
               <span className={styles.popoverIcon}>
                 <Columns3 size={14} />
               </span>
@@ -215,4 +215,4 @@ const TabsBar = () => {
   );
 };
 
-export default TabsBar;
+export default SpacesBar;

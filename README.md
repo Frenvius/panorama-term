@@ -52,11 +52,11 @@ Early stage, moving fast.
   highlighting, find and Markdown preview.
 - **Git built in** - the sidebar has the file tree, branches, staging, commit and history.
 - **Diff viewer** - side-by-side or unified, word-level highlights, walk changes with `Alt+Arrow`.
-- **Tabs** - separate canvases side by side, all saved locally.
+- **Spaces** - separate canvases side by side, all saved locally.
 - **Rebindable shortcuts** - every command lives in Settings > Shortcuts.
 - **Plugins** - add themes, fonts and language coloring by dropping a folder with a
   `plugin.json` into the plugins folder. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **Remote desktop** - control a host's tabs and terminals over the local network, Tailscale or the public relay.
+- **Remote desktop** - control a host's spaces and terminals over the local network, Tailscale or the public relay.
   See [docs/REMOTE.md](docs/REMOTE.md) ([português](docs/REMOTE.pt-BR.md)).
 - **Mobile companion** - pair your phone to watch terminals live, send keys and prompts to agents,
   and get notified when they finish, end-to-end encrypted. See
@@ -147,4 +147,4 @@ Built with Tauri 2, React 19, Vite, SCSS Modules, and bun. Everything is written
   - out: `{t:"ready",cols,rows,reused}` / `{t:"exit"}`, plus binary grid frames
 
 One session per `tileId`, keyed by the daemon, so a reconnect replays the current screen. Spawns are
-throttled by a semaphore so opening a tab with 30 tiles does not fork 30 shells at once.
+throttled by a semaphore so opening a space with 30 tiles does not fork 30 shells at once.

@@ -5,7 +5,7 @@ export interface StoreChange {
 }
 
 export const shouldReload = (event: StoreChange, origin: string): boolean =>
-  event.origin !== origin && (event.name === 'tabs.json' || /^tabs\/[^/]+\.json$/.test(event.name));
+  event.origin !== origin && (event.name === 'spaces.json' || /^spaces\/[^/]+\.json$/.test(event.name));
 
 export const createDeferredReload = (reload: (names: string[]) => void) => {
   let down = false;
