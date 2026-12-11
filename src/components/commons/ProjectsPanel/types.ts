@@ -22,6 +22,7 @@ export interface ProjectsPanelActions {
   onSelectGroup: (group: ProjectGroup) => void;
   onNewTerminal: (group: ProjectGroup | null) => void;
   onNewNote: (group: ProjectGroup) => void;
+  onNewChat: (group: ProjectGroup) => void;
   onStopTerminals: (group: ProjectGroup) => void;
   onTerminateTerminals: (group: ProjectGroup) => void;
   onAddProject: () => void;

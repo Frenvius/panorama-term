@@ -44,9 +44,11 @@ import {
   SNAP_DELAY,
   TILE_WIDTH,
   NOTE_WIDTH,
+  CHAT_WIDTH,
   FRAME_COLOR,
   FRAME_WIDTH,
   NOTE_HEIGHT,
+  CHAT_HEIGHT,
   MAX_ZOOM_KEY,
   MAX_ZOOM_FLOOR,
   TILE_HEIGHT,
@@ -513,8 +515,8 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
         const cx = at ? at.x : (window.innerWidth / 2 - v.x) / v.k;
         const cy = at ? at.y : ((window.innerHeight - TOOLBAR_HEIGHT) / 2 - v.y) / v.k;
         setTiles((prev) => {
-          const width = 640;
-          const height = 520;
+          const width = CHAT_WIDTH;
+          const height = CHAT_HEIGHT;
           const tile: Tile = {
             id: createId(),
             type: 'chat',

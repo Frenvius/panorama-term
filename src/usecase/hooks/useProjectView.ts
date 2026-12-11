@@ -26,7 +26,7 @@ import { spacesService } from '~/usecase/service/spaces.service';
 import { registerPendingSave } from '~/usecase/util/pendingSaves';
 import { unlinkNote, deleteNote, unlinkTerm } from '~/adapter/notes/notes.client';
 import { withFrameCreated, withFramePatched } from '~/usecase/util/frame';
-import { CELL, TILE_WIDTH, NOTE_WIDTH, NOTE_HEIGHT, TILE_HEIGHT, PREVIEW_TABS_KEY } from '~/usecase/util/constants';
+import { CELL, TILE_WIDTH, NOTE_WIDTH, NOTE_HEIGHT, TILE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, PREVIEW_TABS_KEY } from '~/usecase/util/constants';
 import {
   GLOBAL_PANEL,
   closePanelGroup,
@@ -844,6 +844,52 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     return id;
   }, [projectSlot]);
 
+  const addChat = React.useCallback((projectPath?: string, groupId?: string): string => {
+    const rawTarget = projectPath ?? projectViewRef.current.activeProject ?? undefined;
+    const startDir = rawTarget ? normalizeProjectPath(rawTarget) : '';
+    const targetProject = rawTarget ? projectRootPath(rawTarget) : DEFAULT_PROJECT;
+    const realPath = targetProject === DEFAULT_PROJECT ? undefined : targetProject;
+    const id = createId();
+    const prevTiles = tilesRef.current;
+    const slot = projectSlot(realPath, CHAT_WIDTH, CHAT_HEIGHT);
+    const zIndex = prevTiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
+    const tile: Tile = {
+      id,
+      type: 'chat',
+      x: slot.x,
+      y: slot.y,
+      width: CHAT_WIDTH,
+      height: CHAT_HEIGHT,
+      zIndex,
+      ...(realPath ? { cwd: startDir, folderPath: realPath, workspacePath: realPath } : {})
+    };
+    const nextTiles = [...prevTiles, tile];
+    tilesRef.current = nextTiles;
+    setTiles(nextTiles);
+    setFallbackActiveTileId(id);
+
+    setProjectView((prev) => {
+      const existing = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase());
+      const canonical = existing ?? targetProject;
+      const projects = existing ? prev.projects : [...prev.projects, canonical];
+      const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState([id], groupId);
+      const nextPanel = activateTileInProject(basePanel, { tileId: id, groupId });
+      const next: ProjectViewState = {
+        ...prev,
+        projects,
+        activeProject: canonical,
+        byProject: {
+          ...prev.byProject,
+          [panelKey(canonical)]: nextPanel
+        }
+      };
+      projectViewRef.current = next;
+      return next;
+    });
+
+    return id;
+  }, [projectSlot]);
+
   const addOrchBoard = React.useCallback((runId: string, cwd?: string): string => {
     const existing = tilesRef.current.find((t) => t.type === 'orch' && runId && t.runId === runId);
     if (existing) {
@@ -1402,6 +1448,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     placeTiles,
     addTerminal,
     addNote,
+    addChat,
     addOrchBoard,
     openFile,
     openDiff,

@@ -624,6 +624,11 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
         label: 'New note',
         icon: <StickyNote size={15} strokeWidth={1.75} />,
         onSelect: () => actions.onNewNote(group)
+      },
+      {
+        label: 'New chat',
+        icon: <MessageSquare size={15} strokeWidth={1.75} />,
+        onSelect: () => actions.onNewChat(group)
       }
     ];
 

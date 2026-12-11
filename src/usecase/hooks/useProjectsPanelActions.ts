@@ -23,6 +23,7 @@ export interface UseProjectsPanelActionsOpts {
   renameTileOp: (id: string, title: string) => void;
   spawnTerminal: (group: ProjectGroup | null) => void;
   spawnNote: (group: ProjectGroup) => void;
+  spawnChat: (group: ProjectGroup) => void;
   selectGroupOp: (group: ProjectGroup) => void;
   onAddProject: () => void;
   openFolderPicker: () => Promise<string | null>;
@@ -56,6 +57,8 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
   const onNewTerminal = React.useCallback((group: ProjectGroup | null) => ref.current.spawnTerminal(group), []);
 
   const onNewNote = React.useCallback((group: ProjectGroup) => ref.current.spawnNote(group), []);
+
+  const onNewChat = React.useCallback((group: ProjectGroup) => ref.current.spawnChat(group), []);
 
   const onAddProject = React.useCallback(() => ref.current.onAddProject(), []);
 
@@ -144,6 +147,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onSelectGroup,
       onNewTerminal,
       onNewNote,
+      onNewChat,
       onAddProject,
       onNewFrame,
       onFixFrame,
@@ -170,6 +174,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onMoveTileIntoFrame,
       onMoveTileToGroup,
       onNewAgent,
+      onNewChat,
       onNewFrame,
       onNewNote,
       onNewTerminal,

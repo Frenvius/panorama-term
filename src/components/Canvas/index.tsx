@@ -35,7 +35,7 @@ import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
-import { TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, TOOLBAR_HEIGHT } from '~/usecase/util/constants';
+import { TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT } from '~/usecase/util/constants';
 import { showToast } from '~/usecase/util/toasts';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
 import { projectsInUse, buildProjectGroups } from '~/usecase/util/projectGroups';
@@ -1076,6 +1076,20 @@ const Canvas = () => {
     }
   }, [canvasGroupOps, addNote]);
 
+  const canvasSpawnChat = React.useCallback((group: ProjectGroup) => {
+    if (group.kind === 'frame' && group.frameId) {
+      const result = spawnInGroup({ ops: canvasGroupOps, group, width: CHAT_WIDTH, height: CHAT_HEIGHT });
+      if (result) {
+        addChatTile({ x: result.x + CHAT_WIDTH / 2, y: result.y + CHAT_HEIGHT / 2 }, group.path ?? undefined);
+        if (!result.fitted) showToast({ kind: 'info', message: 'No room in frame' });
+      } else {
+        addChatTile(undefined, group.path ?? undefined);
+      }
+    } else {
+      addChatTile(undefined, group.path ?? undefined);
+    }
+  }, [canvasGroupOps, addChatTile]);
+
   const canvasSelectGroupOp = React.useCallback((group: ProjectGroup) => {
     if (group.kind === 'frame' && group.frameId) {
       focusFrame(group.frameId);
@@ -1130,6 +1144,7 @@ const Canvas = () => {
     renameTileOp: setTileTitle,
     spawnTerminal: canvasSpawnTerminal,
     spawnNote: canvasSpawnNote,
+    spawnChat: canvasSpawnChat,
     selectGroupOp: canvasSelectGroupOp,
     onAddProject: canvasOnAddProject,
     openFolderPicker,

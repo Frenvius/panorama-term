@@ -95,6 +95,7 @@ const ProjectView = () => {
     placeTiles,
     addTerminal,
     addNote,
+    addChat,
     openFile,
     openDiff,
     openRunOutput,
@@ -736,6 +737,13 @@ const ProjectView = () => {
     [addNote]
   );
 
+  const pvSpawnChat = React.useCallback(
+    (group: ProjectGroup) => {
+      addChat(group.path ?? undefined);
+    },
+    [addChat]
+  );
+
   const pvSelectGroupOp = React.useCallback(
     (group: ProjectGroup) => {
       if (group.path) selectProject(group.path);
@@ -761,6 +769,7 @@ const ProjectView = () => {
     renameTileOp: handleRenameTile,
     spawnTerminal: pvSpawnTerminal,
     spawnNote: pvSpawnNote,
+    spawnChat: pvSpawnChat,
     selectGroupOp: pvSelectGroupOp,
     onAddProject: openAddProjectModal,
     openFolderPicker,
