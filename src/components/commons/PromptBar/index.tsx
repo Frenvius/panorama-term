@@ -359,7 +359,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
                       <span className={styles.chipLabel}>{permissionLabel}</span>
                     </button>
                     {permissionMenu && (
-                      <div className={styles.menu}>
+                      <div className={`${styles.menu} ${styles.menuStart}`}>
                         {state.permissionOptions.map((o) => (
                           <button
                             key={o.value}

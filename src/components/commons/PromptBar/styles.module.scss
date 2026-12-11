@@ -200,6 +200,11 @@ $accent: #d97757;
   box-shadow: var(--shadow-pop);
 }
 
+.menuStart {
+  right: auto;
+  left: 0;
+}
+
 .menuScroll {
   max-height: 240px;
   overflow-y: auto;
