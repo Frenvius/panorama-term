@@ -10,6 +10,11 @@ import { NO_MATCH, slashScore } from '~/components/commons/PromptBar/suggestMatc
 
 export const CHAT_HISTORY_KEY = 'chat:prompthistory';
 
+const CYCLED_PERMISSION_MODES: ChatPermissionMode[] = ['ask', 'accept_edits', 'auto'];
+
+const nextPermissionMode = (mode: ChatPermissionMode): ChatPermissionMode =>
+  CYCLED_PERMISSION_MODES[(CYCLED_PERMISSION_MODES.indexOf(mode) + 1) % CYCLED_PERMISSION_MODES.length];
+
 const IMAGE_MARKER_RE = /\[Image #\d+\]/g;
 
 const LOCAL_COMMANDS: ChatSlashCommand[] = [
@@ -197,6 +202,7 @@ export const useChatPromptSource = ({
       escape,
       setEffort: (id: string) => changeSelection({ effort: id as ChatEffort }),
       setPermissionMode: (mode: string) => changeSelection({ permissionMode: mode as ChatPermissionMode }),
+      cyclePermission: () => changeSelection({ permissionMode: nextPermissionMode(selection.permissionMode) }),
       setAccount: (id: string) => changeSelection({ account: id })
     }
   };

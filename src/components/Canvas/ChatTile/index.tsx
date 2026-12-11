@@ -21,7 +21,7 @@ const DEFAULT_SELECTION: ChatAgentSelection = {
   account: null,
   model: null,
   effort: null,
-  permissionMode: 'ask'
+  permissionMode: 'auto'
 };
 
 const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider): string | null =>
