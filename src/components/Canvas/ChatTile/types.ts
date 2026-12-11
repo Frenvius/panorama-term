@@ -1,6 +1,7 @@
 import type {
   ChatAgentSelection,
   ChatCatalog,
+  ChatProvider,
   ChatSession
 } from '~/domain/interfaces/chatSession.interface';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
@@ -15,6 +16,16 @@ export interface ChatTileProps {
 
 export type ChatPermissionWireDecision = 'allow' | 'allowForSession' | 'deny';
 
+export interface ChatHandoffSide {
+  model: string;
+  provider: ChatProvider;
+}
+
+export interface ChatHandoff {
+  to: ChatHandoffSide;
+  from: ChatHandoffSide;
+}
+
 export interface ChatTileContext {
   rows: ChatLogRow[];
   session: ChatSession | null;
@@ -25,6 +36,7 @@ export interface ChatTileContext {
   catalog: ChatCatalog | null;
   favorites: string[];
   selection: ChatAgentSelection;
+  handoff: ChatHandoff | null;
   selectedRowId: string | null;
   expandedIds: Set<string>;
   lastCost: number | null;

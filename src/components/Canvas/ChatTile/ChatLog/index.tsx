@@ -5,6 +5,7 @@ import React from 'react';
 
 import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 import LogRow from './LogRow';
+import HandoffNotice from './HandoffNotice';
 import styles from './styles.module.scss';
 
 interface ChatLogProps {
@@ -59,6 +60,7 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   const { rows, selectedRowId, expandedIds, session } = chat;
   const cwd = session?.cwd ?? '';
   const isRunning = session?.status === 'running';
+  const hasHandoff = chat.handoff !== null;
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const followRef = React.useRef(true);
@@ -90,7 +92,7 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     const el = scrollRef.current;
     if (!el || !followRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [rows, isRunning]);
+  }, [rows, isRunning, hasHandoff]);
 
   const toggleGroup = React.useCallback((groupId: string) => {
     setExpandedGroupIds((prev) => {
@@ -156,6 +158,7 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   return (
     <div ref={scrollRef} className={styles.log} onScroll={onScroll}>
       {displayItems.map((item) => renderItem(item))}
+      {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
       {!atBottom && (
         <button type="button" className={styles.jumpPill} onClick={scrollToBottom}>
           {'↓'} Jump to bottom

@@ -13,7 +13,7 @@ import ChatLog from './ChatLog';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
-import type { ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
+import type { ChatHandoff, ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
 import styles from './styles.module.scss';
 
 const DEFAULT_SELECTION: ChatAgentSelection = {
@@ -275,9 +275,18 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     if (!active) onActivate(tile.id);
   };
 
-  const handoffLabel =
+  const modelLabel = (provider: ChatProvider, model: string | null | undefined) => {
+    const entry = catalog?.providers.find((p) => p.provider === provider);
+    const id = model ?? entry?.defaultModel ?? null;
+    if (!id) return PROVIDER_LABEL[provider];
+    return entry?.models.find((m) => m.id === id)?.label ?? id;
+  };
+  const handoff: ChatHandoff | null =
     session && selection.provider !== session.provider && rows.length > 0
-      ? `next message hands off to ${PROVIDER_LABEL[selection.provider]}`
+      ? {
+          to: { provider: selection.provider, model: modelLabel(selection.provider, selection.model) },
+          from: { provider: session.provider, model: modelLabel(session.provider, session.model) }
+        }
       : null;
   const accountLabel =
     selection.account !== null && selection.account !== undefined
@@ -296,6 +305,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     catalog,
     favorites,
     selection,
+    handoff,
     selectedRowId,
     expandedIds,
     lastCost,
@@ -312,7 +322,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
   return (
     <div className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onPointerDown={onPointerDown}>
       <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} scrollToBottomRef={scrollToBottomRef} />
-      <ChatStatus chat={context} accountLabel={accountLabel} handoffLabel={handoffLabel} />
+      <ChatStatus chat={context} accountLabel={accountLabel} />
       {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}
       <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
     </div>
