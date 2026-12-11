@@ -9,6 +9,27 @@ pub struct Translator {
     message_id: String,
     subagents: Vec<SubagentInfo>,
     shells: Vec<ShellInfo>,
+    last_call: Option<CallContext>,
+}
+
+struct CallContext {
+    used_tokens: u64,
+    model: Option<String>,
+}
+
+fn context_tokens(usage: &Value) -> u64 {
+    ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+        .iter()
+        .map(|key| usage[*key].as_u64().unwrap_or(0))
+        .sum()
+}
+
+fn context_window(model_usage: &Value, model: Option<&str>) -> Option<u64> {
+    let models = model_usage.as_object()?;
+    model
+        .and_then(|name| models.get(name))
+        .and_then(|entry| entry["contextWindow"].as_u64())
+        .or_else(|| models.values().filter_map(|entry| entry["contextWindow"].as_u64()).max())
 }
 
 fn task_status(status: &str) -> Option<ShellStatus> {
@@ -115,6 +136,9 @@ impl Translator {
                 let event = &value["event"];
                 if event["type"] == "message_start" {
                     self.message_id = string(&event["message"]["id"]);
+                    if value["parent_tool_use_id"].is_null() {
+                        self.record_call(&event["message"]);
+                    }
                 }
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
@@ -135,6 +159,9 @@ impl Translator {
             }
             "assistant" => {
                 let message = &value["message"];
+                if value["parent_tool_use_id"].is_null() {
+                    self.record_call(message);
+                }
                 let id = message["id"].as_str().unwrap_or(&self.message_id);
                 if let Some(blocks) = message["content"].as_array() {
                     for block in blocks {
@@ -261,16 +288,14 @@ impl Translator {
                         cache_write_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
                     }
                 });
-                if let Some(usage) = &usage {
-                    let window = value["modelUsage"]
-                        .as_object()
-                        .and_then(|models| models.values().next())
-                        .and_then(|model| model["contextWindow"].as_u64());
+                let call = self.last_call.take().or_else(|| {
+                    Some(CallContext { used_tokens: context_tokens(&value["usage"]), model: None })
+                        .filter(|call| call.used_tokens > 0)
+                });
+                if let Some(call) = call {
                     events.push(SessionEvent::ContextUsage {
-                        used_tokens: usage.input_tokens
-                            + usage.cache_read_tokens
-                            + usage.cache_write_tokens,
-                        window_tokens: window,
+                        used_tokens: call.used_tokens,
+                        window_tokens: context_window(&value["modelUsage"], call.model.as_deref()),
                     });
                 }
                 events.push(SessionEvent::TurnCompleted {
@@ -291,6 +316,17 @@ impl Translator {
             });
         }
         events
+    }
+
+    fn record_call(&mut self, message: &Value) {
+        let used_tokens = context_tokens(&message["usage"]);
+        if used_tokens == 0 {
+            return;
+        }
+        self.last_call = Some(CallContext {
+            used_tokens,
+            model: message["model"].as_str().map(str::to_owned),
+        });
     }
 
     fn apply_task_update(&mut self, value: &Value) -> bool {
@@ -361,6 +397,20 @@ mod tests {
         assert!(
             matches!(&events[..], [SessionEvent::ToolCall { kind: ToolKind::Command, .. }, SessionEvent::ToolResult { call_id, output, is_error: false }, SessionEvent::TurnInterrupted] if call_id == "toolu_01Uvcd..." && output == "hello")
         );
+    }
+
+    #[test]
+    fn context_usage_uses_last_main_call_and_its_model_window() {
+        let mut translator = Translator::default();
+        let contexts: Vec<_> = include_str!("../tests/fixtures/multi-call-usage.jsonl")
+            .lines()
+            .flat_map(|line| translator.translate(line))
+            .filter_map(|event| match event {
+                SessionEvent::ContextUsage { used_tokens, window_tokens } => Some((used_tokens, window_tokens)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(contexts, vec![(46558, Some(1_000_000))]);
     }
 
     #[test]
