@@ -7,19 +7,21 @@ import { Copy } from 'lucide-react';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
+import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
+import { toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
 import {
   DECISION_LABEL,
   fileEditDiffs,
   formatTokens,
-  rateLimitText,
-  toolGlyph,
-  toolInputText,
-  turnFooterText
+  interruptedFooterLabel,
+  turnFooterLabel,
+  turnFooterTooltip
 } from '../../constants';
 import styles from './styles.module.scss';
 
 interface LogRowProps {
   row: ChatLogRow;
+  cwd: string;
   selected: boolean;
   expanded: boolean;
   onSelect: () => void;
@@ -43,21 +45,29 @@ const SLOTS = {
   )
 };
 
-const diffClass = (line: string): string => {
-  if (line.startsWith('+') && !line.startsWith('+++')) return styles.diffAdd;
-  if (line.startsWith('-') && !line.startsWith('---')) return styles.diffDel;
-  if (line.startsWith('@@')) return styles.diffHunk;
-  return styles.diffCtx;
-};
-
-const PREVIEW_LINES = 12;
-
 const MarkdownText = ({ text }: { text: string }) => {
   const nodes = React.useMemo(() => renderMarkdown(text, SLOTS), [text]);
   return <div className={styles.markdown}>{nodes}</div>;
 };
 
-const LogRow = ({ row, selected, expanded, onSelect, onToggleExpand, onCopy, onResolve }: LogRowProps) => {
+interface InlineDiffProps {
+  lines: Array<{ kind: '+' | '-'; text: string }>;
+  overflow: number;
+}
+
+const InlineDiff = ({ lines, overflow }: InlineDiffProps) => (
+  <div className={styles.diff}>
+    {lines.map((line, i) => (
+      <div key={i} className={line.kind === '+' ? styles.diffAdd : styles.diffDel}>
+        <span className={styles.diffMarker}>{line.kind}</span>
+        <span className={styles.diffText}>{line.text}</span>
+      </div>
+    ))}
+    {overflow > 0 && <div className={styles.diffOverflow}>... {overflow} more line{overflow === 1 ? '' : 's'}</div>}
+  </div>
+);
+
+const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy, onResolve }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
 
   const copyClick = (e: React.MouseEvent) => {
@@ -100,67 +110,119 @@ const LogRow = ({ row, selected, expanded, onSelect, onToggleExpand, onCopy, onR
   let shellClass = styles.row;
 
   if (row.kind === 'user') {
+    shellClass = `${styles.row} ${styles.userRow}`;
     content = (
-      <div className={styles.body}>
-        <span className={styles.userPrefix}>&gt;</span>
+      <div className={styles.userBody}>
+        <span className={styles.userPrompt}>❯</span>
         <div className={styles.userText}>{row.text}</div>
       </div>
     );
   } else if (row.kind === 'assistant') {
     content = (
-      <div className={styles.body}>
-        <MarkdownText text={row.text} />
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletAssistant}>●</span>
+        <div className={styles.gutterContent}>
+          <MarkdownText text={row.text} />
+        </div>
       </div>
     );
   } else if (row.kind === 'reasoning') {
+    const hasText = row.text !== null && row.text.trim().length > 0;
+    const label = row.tokens !== null ? `Thinking (${formatTokens(row.tokens)} tokens)` : 'Thinking';
     content = (
-      <div className={styles.body}>
-        <div className={styles.reasoning}>
-          {row.tokens !== null ? `reasoning (${formatTokens(row.tokens)} tokens)` : 'reasoning'}
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletDim}>∴</span>
+        <div className={styles.gutterContent}>
+          {hasText ? (
+            <button type="button" className={styles.thinkingToggle} onClick={toggleExpandClick}>
+              <span className={styles.thinkingLabel}>{label}</span>
+            </button>
+          ) : (
+            <span className={styles.thinkingLabel}>{label}</span>
+          )}
+          {expanded && hasText && <div className={styles.thinkingBody}>{row.text}</div>}
         </div>
       </div>
     );
   } else if (row.kind === 'tool') {
-    const statusClass = row.status === 'running' ? styles.statusRunning : row.status === 'ok' ? styles.statusOk : styles.statusError;
-    const inputText = toolInputText(row.input);
-    const diffs = row.toolKind === 'file_edit' ? fileEditDiffs(row.input) : [];
-    const lines = row.output.split('\n');
-    const hidden = Math.max(0, lines.length - PREVIEW_LINES);
-    const visible = showAll ? lines : lines.slice(0, PREVIEW_LINES);
+    const isRunning = row.status === 'running';
+    const isError = row.status === 'error';
+    const bulletClass = isRunning ? styles.bulletRunning : isError ? styles.bulletError : styles.bulletOk;
+    const mainArg = toolMainArg(row.input, row.toolKind, cwd);
+    const summary = row.status !== 'running' ? toolResultSummary(row.title, row.toolKind, row.input, row.output, isError) : '';
+    const inp = (row.input && typeof row.input === 'object' ? row.input : {}) as Record<string, unknown>;
+    const isEditTool = row.title === 'Edit' || (row.toolKind === 'file_edit' && 'old_string' in inp);
+    const isWriteTool = row.title === 'Write' || (row.toolKind === 'file_edit' && 'content' in inp && !('old_string' in inp));
+    const isMultiEdit = row.toolKind === 'file_edit' && Array.isArray((inp as { changes?: unknown }).changes);
+    const legacyDiffs = isMultiEdit ? fileEditDiffs(row.input) : [];
+    let editDiff: ReturnType<typeof computeEditDiff> | null = null;
+    let writeDiff: ReturnType<typeof computeWriteDiff> | null = null;
+    if (isEditTool && row.status !== 'running') {
+      editDiff = computeEditDiff(
+        typeof inp.old_string === 'string' ? inp.old_string : '',
+        typeof inp.new_string === 'string' ? inp.new_string : ''
+      );
+    }
+    if (isWriteTool && row.status !== 'running') {
+      writeDiff = computeWriteDiff(typeof inp.content === 'string' ? inp.content : '');
+    }
+    const hasInlineDiff = editDiff !== null || writeDiff !== null || legacyDiffs.length > 0;
+    const outputLines = row.output.split('\n');
+    const hiddenLines = showAll ? 0 : Math.max(0, outputLines.length - 12);
+    const visibleOutput = showAll ? outputLines : outputLines.slice(0, 12);
     content = (
-      <div className={styles.tool}>
-        <button type="button" className={styles.toolHeader} onClick={toggleExpandClick}>
-          <span className={styles.chevron}>{expanded ? 'v' : '>'}</span>
-          <span className={styles.glyph}>{toolGlyph(row.toolKind)}</span>
-          <span className={styles.toolTitle}>{row.title}</span>
-          <span className={statusClass}>{row.status}</span>
+      <div className={styles.gutterRow}>
+        <button type="button" className={bulletClass} onClick={toggleExpandClick} title={row.status}>
+          ●
         </button>
-        {expanded && (
-          <div className={styles.toolBody}>
-            {diffs.length > 0 &&
-              diffs.map((entry, i) => (
-                <div key={i} className={styles.diff}>
+        <div className={styles.gutterContent}>
+          <div className={styles.toolHeader}>
+            <span className={styles.toolName}>{row.title}</span>
+            {mainArg && <span className={styles.toolArg}>({mainArg})</span>}
+          </div>
+          {summary && (
+            <div className={isError ? styles.toolSummaryError : styles.toolSummary}>
+              <span className={styles.summaryTree}>{'└ '}</span>
+              {summary}
+            </div>
+          )}
+          {hasInlineDiff && (
+            <div className={styles.toolDiffBlock}>
+              {editDiff && <InlineDiff lines={editDiff.lines} overflow={editDiff.overflow} />}
+              {writeDiff && <InlineDiff lines={writeDiff.lines} overflow={writeDiff.overflow} />}
+              {legacyDiffs.map((entry, i) => (
+                <div key={i} className={styles.legacyDiff}>
                   {entry.path && <div className={styles.diffPath}>{entry.path}</div>}
                   {entry.diff.split('\n').map((line, j) => (
-                    <div key={j} className={diffClass(line)}>
-                      {line || ' '}
+                    <div
+                      key={j}
+                      className={
+                        line.startsWith('+') && !line.startsWith('+++')
+                          ? styles.diffAdd
+                          : line.startsWith('-') && !line.startsWith('---')
+                            ? styles.diffDel
+                            : styles.diffCtx
+                      }
+                    >
+                      <span className={styles.diffMarker}>{line[0] ?? ' '}</span>
+                      <span className={styles.diffText}>{line.slice(1)}</span>
                     </div>
                   ))}
                 </div>
               ))}
-            {diffs.length === 0 && inputText && <pre className={styles.toolInput}>{inputText}</pre>}
-            {row.output && (
-              <pre className={row.status === 'error' ? styles.toolOutputError : styles.toolOutput}>
-                {visible.join('\n')}
-              </pre>
-            )}
-            {(hidden > 0 || showAll) && (
-              <button type="button" className={styles.toolToggle} onClick={showAll ? showLessClick : showMoreClick}>
-                {showAll ? 'show less' : `show more (${hidden} more lines)`}
-              </button>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+          {expanded && !hasInlineDiff && row.output && (
+            <div className={styles.toolOutputBlock}>
+              <pre className={isError ? styles.toolOutputError : styles.toolOutput}>{visibleOutput.join('\n')}</pre>
+              {(hiddenLines > 0 || showAll) && (
+                <button type="button" className={styles.toolToggle} onClick={showAll ? showLessClick : showMoreClick}>
+                  {showAll ? 'show less' : `show more (${hiddenLines} more lines)`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     );
   } else if (row.kind === 'permission') {
@@ -169,7 +231,7 @@ const LogRow = ({ row, selected, expanded, onSelect, onToggleExpand, onCopy, onR
     content = (
       <div className={styles.permission}>
         <div className={styles.permissionHeader}>
-          <span className={pending ? styles.permissionGlyphPending : styles.permissionGlyph}>{toolGlyph(row.toolKind)}</span>
+          <span className={pending ? styles.permissionGlyphPending : styles.permissionGlyph}>●</span>
           <span className={styles.permissionTitle}>{row.title}</span>
         </div>
         {row.detail && <div className={styles.permissionDetail}>{row.detail}</div>}
@@ -191,29 +253,35 @@ const LogRow = ({ row, selected, expanded, onSelect, onToggleExpand, onCopy, onR
       </div>
     );
   } else if (row.kind === 'turn') {
-    const footer = turnFooterText(row);
-    if (!footer) return null;
+    const label = turnFooterLabel(row);
+    const tooltip = turnFooterTooltip(row);
     content = (
-      <div className={styles.body}>
-        <div className={styles.turnFooter}>{footer}</div>
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletDim}></span>
+        <div className={styles.gutterContent}>
+          <div className={styles.turnFooter} title={tooltip || undefined}>
+            {'✻'} {label}
+          </div>
+        </div>
       </div>
     );
   } else if (row.kind === 'interrupted') {
+    const label = interruptedFooterLabel(row);
     content = (
-      <div className={styles.body}>
-        <div className={styles.dimLine}>interrupted</div>
-      </div>
-    );
-  } else if (row.kind === 'rateLimit') {
-    content = (
-      <div className={styles.body}>
-        <div className={styles.dimLine}>{rateLimitText(row)}</div>
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletDim}></span>
+        <div className={styles.gutterContent}>
+          <div className={styles.turnInterrupted}>
+            {'✻'} {label}
+          </div>
+        </div>
       </div>
     );
   } else if (row.kind === 'error') {
     content = (
-      <div className={styles.errorLine}>
-        ! {row.message}
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletError}>●</span>
+        <div className={`${styles.gutterContent} ${styles.errorText}`}>{row.message}</div>
       </div>
     );
   }

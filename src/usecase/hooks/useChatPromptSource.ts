@@ -1,4 +1,4 @@
-import type { ChatAgentSelection, ChatCatalog, ChatEffort, ChatPermissionMode, ChatProvider, ChatSession } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatCatalog, ChatCatalogModel, ChatEffort, ChatPermissionMode, ChatProvider, ChatSession, ChatSlashCommand } from '~/domain/interfaces/chatSession.interface';
 import type { PromptBarSource, PromptBarSuggestion } from '~/domain/interfaces/promptBar.interface';
 import type { ChatStateFold } from '~/usecase/converter/chatSession.converter';
 
@@ -12,6 +12,23 @@ export const CHAT_HISTORY_KEY = 'chat:prompthistory';
 
 const IMAGE_MARKER_RE = /\[Image #\d+\]/g;
 
+const LOCAL_COMMANDS: ChatSlashCommand[] = [
+  { name: '/new', description: 'Start a new conversation', argument_hint: null },
+  { name: '/clear', description: 'Clear the conversation and start fresh', argument_hint: null }
+];
+
+const LOCAL_COMMAND_NAMES = new Set(LOCAL_COMMANDS.map((c) => c.name));
+
+const TERMINAL_ONLY_COMMANDS = new Set(
+  [
+    'add-dir', 'agents', 'autocompact', 'bashes', 'bug', 'color', 'config', 'doctor', 'effort', 'exit', 'export', 'fast',
+    'feedback', 'focus', 'heapdump', 'help', 'hooks', 'ide', 'import', 'install-github-app', 'keybindings', 'login',
+    'logout', 'mcp', 'memory', 'migrate-installer', 'mobile', 'model', 'output-style', 'permissions', 'plugin',
+    'privacy-settings', 'quit', 'release-notes', 'rename', 'resume', 'rewind', 'sandbox', 'status', 'statusline',
+    'stickers', 'tasks', 'terminal-setup', 'theme', 'todos', 'upgrade', 'vim'
+  ].map((name) => `/${name}`)
+);
+
 interface UseChatPromptSourceParams {
   tileId: string;
   catalog: ChatCatalog | null;
@@ -24,15 +41,16 @@ interface UseChatPromptSourceParams {
   queued: number;
   pendingPermissionId: string | null;
   lastCost: number | null;
-  send: (text: string, images: string[]) => void;
+  send: (text: string, images: string[]) => boolean;
+  newChat: () => void;
   interrupt: () => void;
 }
 
-const modelEffortsFor = (catalog: ChatCatalog | null, selection: ChatAgentSelection): ChatEffort[] | null => {
-  const provider = catalog?.providers.find((p) => p.provider === selection.provider);
-  const model = provider?.models.find((m) => m.id === selection.model);
-  return model?.efforts ?? null;
-};
+
+const contextWindowLabel = (tokens: number): string =>
+  tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`;
+
+const moreRank = (model: ChatCatalogModel): number => (model.section === 'more' ? 1 : 0);
 
 export const useChatPromptSource = ({
   tileId,
@@ -47,16 +65,37 @@ export const useChatPromptSource = ({
   pendingPermissionId,
   lastCost,
   send,
+  newChat,
   interrupt
 }: UseChatPromptSourceParams): PromptBarSource => {
   const provider = catalog?.providers.find((p) => p.provider === selection.provider);
-  const model = provider?.models.find((m) => m.id === selection.model);
+  const modelId = selection.model ?? provider?.defaultModel ?? null;
+  const knownModel = provider?.models.some((m) => m.id === selection.model) ?? true;
+
+  React.useEffect(() => {
+    if (!provider?.defaultModel) return;
+    if (selection.model !== null && knownModel) return;
+    changeSelection({ model: provider.defaultModel });
+  }, [provider?.defaultModel, selection.model, knownModel]);
+  const model = provider?.models.find((m) => m.id === modelId);
   const accounts = provider?.accounts ?? [];
   const running = session?.status === 'running';
-  const commands = chatState.commands;
+  const providerCommands = chatState.commands.length ? chatState.commands : session?.commands ?? [];
+  const commands = React.useMemo(
+    () => [
+      ...LOCAL_COMMANDS,
+      ...providerCommands.filter((c) => !LOCAL_COMMAND_NAMES.has(c.name) && !TERMINAL_ONLY_COMMANDS.has(c.name))
+    ],
+    [providerCommands]
+  );
 
-  const submit = (text: string, images: string[]) => {
-    send(text.replace(IMAGE_MARKER_RE, '').trim(), images);
+  const submit = async (text: string, images: string[]) => {
+    const message = text.replace(IMAGE_MARKER_RE, '').trim();
+    if (LOCAL_COMMAND_NAMES.has(message)) {
+      newChat();
+      return;
+    }
+    if (!send(message, images)) throw new Error('chat session not connected');
   };
 
   const escape = () => {
@@ -77,17 +116,17 @@ export const useChatPromptSource = ({
           display: c.name,
           subtext: [c.description, c.argument_hint].filter(Boolean).join(' · ') || undefined,
           icon: 'cmd',
-          takesArg: true
+          takesArg: !LOCAL_COMMAND_NAMES.has(c.name)
         }));
     },
     [commands]
   );
 
-  const allowedEfforts = modelEffortsFor(catalog, selection);
+  const allowedEfforts = model?.efforts?.length ? model.efforts : null;
+  const effort = selection.effort ?? model?.defaultEffort ?? '';
   const effortOptions = (allowedEfforts ? EFFORTS.filter((e) => allowedEfforts.includes(e.value)) : EFFORTS).map((e) => ({
     id: e.value,
     label: e.label,
-    tone: e.tone,
     color: EFFORT_LEVELS.find((l) => l.id === e.value)?.color
   }));
 
@@ -97,6 +136,9 @@ export const useChatPromptSource = ({
 
   const context = chatState.context;
   const progress = context?.window_tokens ? Math.min(100, Math.round((context.used_tokens / context.window_tokens) * 100)) : undefined;
+  const windowTokens = context?.window_tokens ?? model?.contextWindow ?? null;
+  const windowLabel = windowTokens ? contextWindowLabel(windowTokens) : undefined;
+  const modelName = model?.label ?? modelId ?? 'Model';
 
   const pickModel = (providerId: string, modelId: string | null) => {
     changeSelection({ provider: providerId as ChatProvider, model: modelId });
@@ -115,31 +157,30 @@ export const useChatPromptSource = ({
   return {
     identity: { tileId, kind: selection.provider },
     state: {
-      placeholder: `Tell ${PROVIDER_LABEL[selection.provider]} what to do... (up-arrow history)`,
+      placeholder: `Tell ${PROVIDER_LABEL[selection.provider]} what to do... (/ commands, up-arrow history)`,
       hint,
       queued,
       draftKey: `chat:draft:${tileId}`,
       historyKey: CHAT_HISTORY_KEY,
       suggest: commands.length ? { slash: fetchSlash } : undefined,
       effortOptions,
-      currentEffort: selection.effort ?? '',
-      modelButtonLabel: selection.model === null ? 'Default' : model?.label ?? selection.model,
+      currentEffort: effort,
+      modelButtonLabel: windowLabel ? `${modelName} · ${windowLabel}` : modelName,
+      statusModel: windowLabel ? { label: modelName, context: windowLabel } : { label: modelName },
       modelPicker: {
         providers: providers.map((p) => ({
           provider: p.provider,
           label: p.label,
-          models: p.models.map((m) => ({ id: m.id, label: m.label }))
+          models: [...p.models].sort((a, b) => moreRank(a) - moreRank(b)).map((m) => ({ id: m.id, label: m.label })),
+          defaultModel: 'defaultModel' in p ? p.defaultModel : null
         })),
         favorites,
         selectedProvider: selection.provider,
-        selectedModel: selection.model ?? null,
-        selectedEffort: selection.effort ?? null,
-        efforts: effortOptions,
+        selectedModel: modelId,
         fast: selection.fast ?? false,
         fastAvailable: Boolean(model?.fast),
         onToggleFast: () => changeSelection({ fast: !(selection.fast ?? false) }),
         pickModel,
-        pickEffort: (effortId: string) => changeSelection({ effort: effortId as ChatEffort }),
         toggleFavorite
       },
       permissionOptions: PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label })),

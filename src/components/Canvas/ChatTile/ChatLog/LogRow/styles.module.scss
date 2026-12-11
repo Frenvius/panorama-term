@@ -2,7 +2,7 @@
   display: flex;
   align-items: flex-start;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 1px 8px;
   cursor: pointer;
 
   &:hover .copyBtn {
@@ -18,21 +18,120 @@
   }
 }
 
-.body {
+.userRow {
+  margin-top: 4px;
+  background: var(--hover-1);
+  padding: 2px 8px;
+
+  &:hover {
+    background: var(--hover-2);
+  }
+}
+
+.permissionPending {
+  border-radius: 4px;
+}
+
+.permissionResolved {
+  opacity: 0.7;
+}
+
+.userBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.userPrompt {
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
+  line-height: 1.5;
+}
+
+.userText {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-strong);
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gutterRow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.gutterContent {
   flex: 1;
   min-width: 0;
 }
 
-.userPrefix {
-  color: var(--accent);
-  margin-right: 4px;
+.bulletAssistant {
+  color: var(--text-1);
+  flex-shrink: 0;
+  width: 2ch;
+  line-height: 1.5;
+  font-size: 10px;
 }
 
-.userText {
-  color: var(--text-strong);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  display: inline;
+.bulletDim {
+  color: var(--text-dim);
+  flex-shrink: 0;
+  width: 2ch;
+  line-height: 1.5;
+  font-size: 10px;
+}
+
+.bulletOk {
+  color: var(--chat-success);
+  flex-shrink: 0;
+  width: 2ch;
+  line-height: 1.5;
+  font-size: 10px;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.bulletRunning {
+  color: var(--text-dim);
+  flex-shrink: 0;
+  width: 2ch;
+  line-height: 1.5;
+  font-size: 10px;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.bulletError {
+  color: var(--danger);
+  flex-shrink: 0;
+  width: 2ch;
+  line-height: 1.5;
+  font-size: 10px;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
 }
 
 .markdown {
@@ -41,6 +140,10 @@
   p {
     margin: 0 0 8px;
     white-space: pre-line;
+  }
+
+  > :last-child {
+    margin-bottom: 0;
   }
 
   ul,
@@ -81,89 +184,53 @@
   border-radius: 4px;
 }
 
-.reasoning,
-.turnFooter,
-.dimLine {
-  color: var(--text-dim);
-}
-
-.tool {
-  flex: 1;
-  min-width: 0;
-}
-
 .toolHeader {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 2px 0;
-  background: none;
-  border: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 4px;
-
-  &:hover {
-    background: var(--hover-soft);
-  }
-}
-
-.chevron {
-  color: var(--text-dim);
-  width: 8px;
-  flex-shrink: 0;
-}
-
-.glyph {
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.toolTitle {
-  flex: 1;
-  min-width: 0;
+  align-items: baseline;
+  gap: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.statusRunning {
-  color: var(--accent);
-  font-size: 12px;
+.toolName {
+  font-weight: 600;
+  color: var(--text-strong);
   flex-shrink: 0;
 }
 
-.statusOk {
-  color: var(--chat-success);
-  font-size: 12px;
-  flex-shrink: 0;
+.toolArg {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
 }
 
-.statusError {
+.toolSummary {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 1px;
+}
+
+.toolSummaryError {
   color: var(--danger);
   font-size: 12px;
-  flex-shrink: 0;
+  margin-top: 1px;
 }
 
-.toolBody {
-  margin: 2px 0 4px 12px;
-  padding: 4px 8px;
-  border-left: 1px solid var(--border-2);
+.summaryTree {
+  color: var(--text-dim);
+}
+
+.toolDiffBlock {
+  margin-top: 4px;
+}
+
+.toolOutputBlock {
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
-}
-
-.toolInput {
-  margin: 0;
-  color: var(--text-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
 }
 
 .toolOutput {
@@ -172,6 +239,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .toolOutputError {
@@ -197,6 +265,48 @@
 .diff {
   display: flex;
   flex-direction: column;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.legacyDiff {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.diffAdd {
+  display: flex;
+  background: color-mix(in srgb, var(--chat-success) 14%, transparent);
+  color: var(--chat-success);
+  white-space: pre;
+}
+
+.diffDel {
+  display: flex;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  white-space: pre;
+}
+
+.diffCtx {
+  color: var(--text-dim);
+  white-space: pre-wrap;
+}
+
+.diffMarker {
+  flex-shrink: 0;
+  width: 1ch;
+  user-select: none;
+}
+
+.diffText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .diffPath {
@@ -204,24 +314,51 @@
   margin-bottom: 2px;
 }
 
-.diffAdd {
-  color: var(--chat-success);
-  white-space: pre-wrap;
-}
-
-.diffDel {
-  color: var(--danger);
-  white-space: pre-wrap;
-}
-
-.diffHunk {
-  color: var(--accent);
-  white-space: pre-wrap;
-}
-
-.diffCtx {
+.diffOverflow {
   color: var(--text-dim);
+  font-style: italic;
+  font-size: 11px;
+  padding: 2px 0;
+}
+
+.thinkingToggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.thinkingLabel {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.thinkingBody {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-style: italic;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.turnFooter {
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.turnInterrupted {
+  color: var(--chat-warning);
+  cursor: default;
+}
+
+.errorText {
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 .permission {
@@ -237,23 +374,20 @@
   gap: 4px;
 }
 
-.permissionPending {
-  border-color: var(--chat-warning);
-  background: color-mix(in srgb, var(--chat-warning) 12%, transparent);
-}
-
 .permissionHeader {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .permissionGlyph {
   color: var(--text-dim);
+  font-size: 10px;
 }
 
 .permissionGlyphPending {
   color: var(--chat-warning);
+  font-size: 10px;
 }
 
 .permissionTitle {
@@ -302,13 +436,6 @@
 .permissionDecision {
   font-size: 12px;
   color: var(--text-dim);
-}
-
-.errorLine {
-  flex: 1;
-  min-width: 0;
-  color: var(--danger);
-  overflow-wrap: anywhere;
 }
 
 .copyBtn {

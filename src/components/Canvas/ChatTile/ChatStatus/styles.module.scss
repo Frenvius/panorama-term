@@ -8,14 +8,15 @@
   background: var(--surface-3);
   font-size: 12px;
   line-height: 1.5;
+  min-height: 0;
+
+  &:empty {
+    display: none;
+  }
 }
 
 .dim {
   color: var(--text-dim);
-}
-
-.running {
-  color: var(--accent);
 }
 
 .warning {

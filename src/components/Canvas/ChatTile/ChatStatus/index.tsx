@@ -1,7 +1,5 @@
 import type { ChatTileContext } from '../types';
 
-import React from 'react';
-
 import styles from './styles.module.scss';
 
 interface ChatStatusProps {
@@ -12,34 +10,17 @@ interface ChatStatusProps {
 
 const ChatStatus = ({ chat, accountLabel, handoffLabel }: ChatStatusProps) => {
   const status = chat.session?.status ?? null;
-  const running = status === 'running';
-  const [now, setNow] = React.useState(() => Date.now());
-
-  React.useEffect(() => {
-    if (!running) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [running]);
-
-  let label = 'idle';
-  let stateClass = styles.dim;
-  if (running) {
-    const secs = chat.runningSince !== null ? Math.max(0, Math.floor((now - chat.runningSince) / 1000)) : 0;
-    label = `running ${secs}s`;
-    stateClass = styles.running;
-  } else if (status === 'awaiting_permission') {
-    label = 'awaiting permission';
-    stateClass = styles.warning;
-  } else if (status && typeof status === 'object') {
-    label = `failed: ${status.failed}`;
-    stateClass = styles.danger;
-  } else if (status === 'exited') {
-    label = 'exited';
-  }
+  const isFailed = status !== null && typeof status === 'object';
+  const isExited = status === 'exited';
+  const isAwaitingPermission = status === 'awaiting_permission';
+  const hasInfo = accountLabel !== null || handoffLabel !== null || isFailed || isExited || isAwaitingPermission;
+  if (!hasInfo) return null;
 
   return (
     <div className={styles.status}>
-      <span className={stateClass}>{label}</span>
+      {isAwaitingPermission && <span className={styles.warning}>awaiting permission</span>}
+      {isFailed && <span className={styles.danger}>failed: {(status as { failed: string }).failed}</span>}
+      {isExited && <span className={styles.dim}>exited</span>}
       {accountLabel && <span className={styles.muted}>{accountLabel}</span>}
       {handoffLabel && <span className={styles.warning}>{handoffLabel}</span>}
     </div>

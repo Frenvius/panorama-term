@@ -11,6 +11,7 @@ import { useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
 import ChatLog from './ChatLog';
 import ChatStatus from './ChatStatus';
+import ChatSpinner from './ChatSpinner';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
 import type { ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
 import styles from './styles.module.scss';
@@ -27,7 +28,7 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
-  const { rows, session, chatState, queued, connected, error, runningSince, open, send, interrupt, resolvePermission, close } =
+  const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, close } =
     useChatSession();
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
@@ -38,12 +39,17 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
   const [prefsReady, setPrefsReady] = React.useState(false);
 
   const controllerRef = React.useRef<PromptEditorController | null>(null);
+  const scrollToBottomRef = React.useRef<(() => void) | null>(null);
   const openedRef = React.useRef(false);
 
   React.useEffect(() => {
+    if (!connected) return;
     getChatCatalog()
       .then(setCatalog)
       .catch(() => undefined);
+  }, [connected]);
+
+  React.useEffect(() => {
     getChatPrefs()
       .then((prefs) => {
         setFavorites(prefs.favorites);
@@ -65,7 +71,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
           : undefined,
       selection: DEFAULT_SELECTION
     });
-    return close;
+    return () => {
+      openedRef.current = false;
+      close();
+    };
   }, []);
 
   React.useEffect(() => {
@@ -177,11 +186,14 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
   }, [rows]);
 
   const sendMessage = React.useCallback(
-    (text: string, images: string[]) => {
-      send(text, images, selection);
-    },
+    (text: string, images: string[]) => send(text, images, selection),
     [send, selection]
   );
+
+  const newChat = React.useCallback(() => {
+    onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
+    restart({ cwd: tile.cwd ?? '', selection });
+  }, [onPatchTile, restart, tile.cwd, selection]);
 
   const source = useChatPromptSource({
     tileId: tile.id,
@@ -196,6 +208,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     pendingPermissionId,
     lastCost,
     send: sendMessage,
+    newChat,
     interrupt
   });
 
@@ -243,6 +256,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
         e.preventDefault();
         interrupt();
       }
+      return;
+    }
+    if (e.ctrlKey && key === 'End') {
+      e.preventDefault();
+      scrollToBottomRef.current?.();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === 'c') {
@@ -293,8 +311,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
 
   return (
     <div className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onPointerDown={onPointerDown}>
-      <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} />
+      <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} scrollToBottomRef={scrollToBottomRef} />
       <ChatStatus chat={context} accountLabel={accountLabel} handoffLabel={handoffLabel} />
+      {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}
       <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
     </div>
   );

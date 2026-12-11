@@ -47,31 +47,29 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
   const [activeIndex, setActiveIndex] = React.useState(0);
 
   const modelLabel = (provider: string, modelId: string | null): string => {
-    if (modelId === null) return 'Default';
-    return picker.providers
-      .find((p) => p.provider === provider)
-      ?.models.find((m) => m.id === modelId)?.label ?? modelId;
+    const entry = picker.providers.find((p) => p.provider === provider);
+    const id = modelId ?? entry?.defaultModel ?? null;
+    if (id === null) return 'Model';
+    return entry?.models.find((m) => m.id === id)?.label ?? id;
   };
 
   const rows = React.useMemo<PickerRow[]>(() => {
     if (tab === 'favorites') {
       return picker.favorites
-        .map((key) => {
+        .map((key): PickerRow | null => {
           const parsed = parseFavoriteKey(key);
-          if (!parsed) return null;
+          if (!parsed || parsed.modelId === null) return null;
           return { key, provider: parsed.provider, modelId: parsed.modelId, label: modelLabel(parsed.provider, parsed.modelId) };
         })
         .filter((row): row is PickerRow => row !== null);
     }
     const provider = picker.providers.find((p) => p.provider === tab);
-    const defaultRow: PickerRow = { key: `${tab}:`, provider: tab, modelId: null, label: 'Default' };
-    const modelRows = (provider?.models ?? []).map((model) => ({
+    return (provider?.models ?? []).map((model) => ({
       key: `${tab}:${model.id ?? ''}`,
       provider: tab,
       modelId: model.id,
       label: model.label
     }));
-    return [defaultRow, ...modelRows];
   }, [tab, picker]);
 
   const filtered = React.useMemo(() => {
@@ -120,8 +118,6 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
       pick(row);
     }
   };
-
-  const currentModelLabel = modelLabel(picker.selectedProvider, picker.selectedModel ?? null);
 
   return (
     <div className={styles.picker} onKeyDown={onKeyDown} data-chat-popover>
@@ -189,36 +185,21 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
             );
           })}
         </div>
-      </div>
-      <div className={styles.efforts}>
-        <div className={styles.effortHeader}>
-          <span className={styles.effortTitle}>Reasoning</span>
-          <span className={styles.effortModel}>{currentModelLabel}</span>
-        </div>
-        {picker.efforts.map((effort) => (
-          <button
-            type="button"
-            key={effort.id}
-            className={`${styles.effortRow} ${effort.tone ? styles[effort.tone] : ''} ${picker.selectedEffort === effort.id ? styles.effortSelected : ''}`}
-            onClick={() => picker.pickEffort(effort.id)}
-          >
-            {effort.label}
-            {picker.selectedEffort === effort.id && <Check size={12} strokeWidth={2} className={styles.rowCheck} />}
-          </button>
-        ))}
         {picker.fastAvailable && picker.onToggleFast && (
-          <button
-            type="button"
-            className={`${styles.effortRow} ${picker.fast ? styles.effortSelected : ''}`}
-            onClick={picker.onToggleFast}
-            aria-pressed={picker.fast === true}
-          >
-            <span className={styles.effortFast}>
-              <Zap size={12} />
-              Fast mode
-            </span>
-            {picker.fast && <Check size={12} strokeWidth={2} className={styles.rowCheck} />}
-          </button>
+          <div className={styles.fastBar}>
+            <button
+              type="button"
+              className={picker.fast ? `${styles.fastRow} ${styles.fastOn}` : styles.fastRow}
+              onClick={picker.onToggleFast}
+              aria-pressed={picker.fast === true}
+            >
+              <span className={styles.fastLabel}>
+                <Zap size={12} />
+                Fast mode
+              </span>
+              {picker.fast && <Check size={12} strokeWidth={2} className={styles.rowCheck} />}
+            </button>
+          </div>
         )}
       </div>
     </div>

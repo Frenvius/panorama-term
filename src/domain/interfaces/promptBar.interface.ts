@@ -14,7 +14,6 @@ export interface PromptBarEffortOption {
   label: string;
   description?: string;
   color?: string;
-  tone?: string;
 }
 
 export interface PromptBarPermissionOption {
@@ -37,6 +36,7 @@ export interface PromptBarPickerProvider {
   provider: string;
   label: string;
   models: PromptBarPickerModel[];
+  defaultModel?: string | null;
 }
 
 export interface PromptBarModelPicker {
@@ -44,13 +44,10 @@ export interface PromptBarModelPicker {
   favorites: string[];
   selectedProvider: string;
   selectedModel: string | null;
-  selectedEffort: string | null;
-  efforts: PromptBarEffortOption[];
   fast?: boolean;
   fastAvailable?: boolean;
   onToggleFast?: () => void;
   pickModel: (provider: string, modelId: string | null) => void;
-  pickEffort: (effortId: string) => void;
   toggleFavorite: (key: string) => void;
 }
 

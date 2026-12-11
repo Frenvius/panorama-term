@@ -4,7 +4,7 @@ import type {
   ChatSession,
   ChatSessionEvent
 } from '~/domain/interfaces/chatSession.interface';
-import type { ChatLogRow, ChatStateFold } from '~/usecase/converter/chatSession.converter';
+import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/chatSession.converter';
 
 import React from 'react';
 
@@ -27,7 +27,8 @@ export interface UseChatSessionResult {
   error: string | null;
   runningSince: number | null;
   open: (params: ChatOpenParams) => void;
-  send: (text: string, images: string[], selection: ChatAgentSelection) => void;
+  restart: (params: ChatOpenParams) => void;
+  send: (text: string, images: string[], selection: ChatAgentSelection) => boolean;
   interrupt: () => void;
   resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny') => void;
   stop: () => void;
@@ -39,6 +40,7 @@ const MAX_RECONNECT_DELAY = 15000;
 export const useChatSession = (): UseChatSessionResult => {
   const [session, setSession] = React.useState<ChatSession | null>(null);
   const [events, setEvents] = React.useState<ChatSessionEvent[]>([]);
+  const [stamps, setStamps] = React.useState<TurnStamp[]>([]);
   const [queued, setQueued] = React.useState(0);
   const [connected, setConnected] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -51,6 +53,8 @@ export const useChatSession = (): UseChatSessionResult => {
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const closedRef = React.useRef(true);
   const mountedRef = React.useRef(true);
+  const stampsRef = React.useRef<TurnStamp[]>([]);
+  const turnStartTimeRef = React.useRef<number | null>(null);
 
   const connect = React.useCallback(() => {
     const params = paramsRef.current;
@@ -67,13 +71,32 @@ export const useChatSession = (): UseChatSessionResult => {
           setError(null);
           setConnected(true);
           attemptRef.current = 0;
+          const derived: TurnStamp[] = [];
+          let startAt: number | null = null;
+          for (const wire of frame.events) {
+            if (wire.event.type === 'turn_started') startAt = wire.at ?? null;
+            if (wire.event.type === 'turn_completed' || wire.event.type === 'turn_interrupted') {
+              derived.push({ startedAt: startAt, completedAt: wire.at ?? null });
+              startAt = null;
+            }
+          }
+          stampsRef.current = derived;
+          setStamps(derived);
         } else if (frame.type === 'event') {
           setEvents((prev) => {
             const next = appendChatEvent(prev, frame.event);
-            if (frame.event.type === 'turn_started') setRunningSince(Date.now());
-            if (frame.event.type === 'turn_completed' || frame.event.type === 'turn_interrupted' || frame.event.type === 'exited') {
-              setRunningSince(null);
+            if (frame.event.type === 'turn_started') {
+              turnStartTimeRef.current = Date.now();
+              setRunningSince(Date.now());
             }
+            if (frame.event.type === 'turn_completed' || frame.event.type === 'turn_interrupted') {
+              const stamp: TurnStamp = { startedAt: turnStartTimeRef.current, completedAt: Date.now() };
+              stampsRef.current = [...stampsRef.current, stamp];
+              setStamps(stampsRef.current);
+              setRunningSince(null);
+              turnStartTimeRef.current = null;
+            }
+            if (frame.event.type === 'exited') setRunningSince(null);
             return next;
           });
         } else if (frame.type === 'session') {
@@ -118,10 +141,24 @@ export const useChatSession = (): UseChatSessionResult => {
     [connect]
   );
 
-  const send = React.useCallback((text: string, images: string[], selection: ChatAgentSelection) => {
+  const restart = React.useCallback(
+    (params: ChatOpenParams) => {
+      if (wsRef.current) sendChatFrame(wsRef.current, { type: 'stop' });
+      sessionIdRef.current = null;
+      stampsRef.current = [];
+      setStamps([]);
+      setEvents([]);
+      setSession(null);
+      setRunningSince(null);
+      open({ cwd: params.cwd, selection: params.selection });
+    },
+    [open]
+  );
+
+  const send = React.useCallback((text: string, images: string[], selection: ChatAgentSelection): boolean => {
     const ws = wsRef.current;
-    if (!ws) return;
-    sendChatFrame(ws, { type: 'send', text, images, selection });
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'send', text, images, selection });
   }, []);
 
   const interrupt = React.useCallback(() => {
@@ -148,18 +185,18 @@ export const useChatSession = (): UseChatSessionResult => {
     if (wsRef.current) wsRef.current.close();
   }, []);
 
-  React.useEffect(
-    () => () => {
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
       closedRef.current = true;
       if (timerRef.current) clearTimeout(timerRef.current);
       if (wsRef.current) wsRef.current.close();
-    },
-    []
-  );
+    };
+  }, []);
 
-  const rows = React.useMemo(() => buildChatRows(events), [events]);
+  const rows = React.useMemo(() => buildChatRows(events, stamps), [events, stamps]);
   const chatState = React.useMemo(() => foldChatState(events), [events]);
 
-  return { session, rows, chatState, queued, connected, error, runningSince, open, send, interrupt, resolvePermission, stop, close };
+  return { session, rows, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, stop, close };
 };

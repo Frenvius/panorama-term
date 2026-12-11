@@ -351,7 +351,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
                   <div className={styles.chipWrap} ref={permissionRef}>
                     <button
                       type="button"
-                      className={`${styles.chip} ${styles.chipMode} ${MODE_CLASS[modeKey(permissionLabel)]}`}
+                      className={`${styles.chip} ${styles.chipMode} ${MODE_CLASS[modeKey(state.currentPermission ?? permissionLabel)]}`}
                       onClick={togglePermissionMenu}
                       aria-label="Permission mode"
                     >

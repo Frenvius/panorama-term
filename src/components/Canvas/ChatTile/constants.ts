@@ -3,6 +3,7 @@ import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { AntigravityLogo, CodexLogo } from '~/components/commons/AgentIcons';
+import { formatDuration, formatTimeHHMM } from '~/usecase/util/chatFormat';
 
 export const PROVIDER_LABEL: Record<ChatProvider, string> = {
   claude: 'Claude',
@@ -61,7 +62,19 @@ export const toolInputText = (input: unknown): string => {
   return JSON.stringify(input, null, 2);
 };
 
-export const turnFooterText = (row: Extract<ChatLogRow, { kind: 'turn' }>): string => {
+export const turnFooterLabel = (row: Extract<ChatLogRow, { kind: 'turn' }>): string => {
+  if (row.startedAt !== null && row.completedAt !== null) {
+    const duration = formatDuration(row.completedAt - row.startedAt);
+    const time = formatTimeHHMM(row.completedAt);
+    return `Worked for ${duration} · done ${time}`;
+  }
+  if (row.completedAt !== null) {
+    return `Done ${formatTimeHHMM(row.completedAt)}`;
+  }
+  return 'Done';
+};
+
+export const turnFooterTooltip = (row: Extract<ChatLogRow, { kind: 'turn' }>): string => {
   const parts: string[] = [];
   if (row.usage) {
     parts.push(`in ${formatTokens(row.usage.input_tokens)}`);
@@ -69,13 +82,27 @@ export const turnFooterText = (row: Extract<ChatLogRow, { kind: 'turn' }>): stri
     if (row.usage.cache_read_tokens > 0) parts.push(`cache ${formatTokens(row.usage.cache_read_tokens)}`);
   }
   if (row.costUsd !== null) parts.push(`$${row.costUsd.toFixed(4)}`);
+  if (row.rateLimit !== null) {
+    const pct = Math.round(row.rateLimit.utilization * 100);
+    if (row.rateLimit.resetsAt !== null) {
+      const resets = new Date(row.rateLimit.resetsAt * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+      parts.push(`rate limit ${pct}% (resets ${resets})`);
+    } else {
+      parts.push(`rate limit ${pct}%`);
+    }
+  }
   return parts.join(' · ');
 };
 
-export const rateLimitText = (row: Extract<ChatLogRow, { kind: 'rateLimit' }>): string => {
-  const pct = Math.round(row.utilization * 100);
-  if (row.resetsAt === null) return `rate limit ${pct}%`;
-  const resets = new Date(row.resetsAt * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+export const interruptedFooterLabel = (row: Extract<ChatLogRow, { kind: 'interrupted' }>): string => {
+  if (row.completedAt !== null) return `Interrupted · done ${formatTimeHHMM(row.completedAt)}`;
+  return 'Interrupted';
+};
+
+export const rateLimitText = (utilization: number, resetsAt: number | null): string => {
+  const pct = Math.round(utilization * 100);
+  if (resetsAt === null) return `rate limit ${pct}%`;
+  const resets = new Date(resetsAt * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
   return `rate limit ${pct}% (resets ${resets})`;
 };
 
@@ -117,11 +144,9 @@ export const rowCopyText = (row: ChatLogRow): string => {
     case 'permission':
       return row.detail ? `${row.title}\n${row.detail}` : row.title;
     case 'turn':
-      return turnFooterText(row);
+      return turnFooterLabel(row) + (turnFooterTooltip(row) ? '\n' + turnFooterTooltip(row) : '');
     case 'interrupted':
-      return 'interrupted';
-    case 'rateLimit':
-      return rateLimitText(row);
+      return interruptedFooterLabel(row);
     case 'error':
       return row.message;
   }

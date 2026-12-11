@@ -86,6 +86,92 @@ pub fn user_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeCatalogModel {
+    pub id: String,
+    pub name: String,
+    pub main: bool,
+    pub context_window: Option<u64>,
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+    pub fast: bool,
+}
+
+pub struct ClaudeCatalog {
+    pub models: Vec<ClaudeCatalogModel>,
+    pub default_model: Option<String>,
+}
+
+pub fn claude_config_dir(home: &Path) -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".claude"))
+}
+
+fn newest_cc_catalog(config_dir: &Path) -> Option<Value> {
+    let dir = config_dir.join("cache").join("model-catalog");
+    let newest = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with("-cc.json"))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
+    let raw = std::fs::read_to_string(newest.path()).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn str_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+pub fn parse_claude_catalog(doc: &Value, settings_model: Option<&str>) -> ClaudeCatalog {
+    let config = &doc["catalog"]["config"];
+    let models: Vec<ClaudeCatalogModel> = config["models"]
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| {
+            Some(ClaudeCatalogModel {
+                id: m["id"].as_str()?.to_string(),
+                name: m["name"].as_str().unwrap_or_default().to_string(),
+                main: m["section"].as_str() == Some("main"),
+                context_window: m["runtime"]["max_input_tokens"].as_u64(),
+                efforts: str_list(&m["runtime"]["effort_levels"]),
+                default_effort: m["runtime"]["default_effort"].as_str().map(str::to_string),
+                fast: m.get("fast_mode").is_some_and(|f| !f.is_null()),
+            })
+        })
+        .collect();
+    let resolved = settings_model.map(|raw| {
+        let alias = raw.split('[').next().unwrap_or(raw);
+        config["provider_alias_targets"][alias]["default"]
+            .as_str()
+            .unwrap_or(alias)
+            .to_string()
+    });
+    let default_model = resolved
+        .filter(|id| models.iter().any(|m| &m.id == id))
+        .or_else(|| models.iter().find(|m| m.main).map(|m| m.id.clone()));
+    ClaudeCatalog { models, default_model }
+}
+
+pub fn claude_catalog(home: &Path) -> Option<ClaudeCatalog> {
+    let config_dir = claude_config_dir(home);
+    let doc = newest_cc_catalog(&config_dir)?;
+    let settings_model = std::fs::read_to_string(config_dir.join("settings.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v["model"].as_str().map(str::to_string));
+    let catalog = parse_claude_catalog(&doc, settings_model.as_deref());
+    match catalog.models.is_empty() {
+        true => None,
+        false => Some(catalog),
+    }
+}
+
 pub fn claude_model_fast_map(home: &Path) -> HashMap<String, bool> {
     let dir = home.join(".claude").join("cache").join("model-catalog");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -344,6 +430,33 @@ mod tests {
         ]}"#;
         let models = parse_codex_models(json);
         assert_eq!(models, vec!["gpt-6.1-sol", "gpt-6.2-astra"]);
+    }
+
+    #[test]
+    fn claude_catalog_resolves_settings_alias() {
+        let doc: Value = serde_json::from_str(
+            r#"{"catalog":{"config":{
+                "provider_alias_targets":{"opus":{"default":"claude-opus-9"}},
+                "models":[
+                    {"id":"claude-sonnet-9","name":"Sonnet 9","section":"main",
+                     "runtime":{"max_input_tokens":200000,"effort_levels":["low","high"],"default_effort":"high"}},
+                    {"id":"claude-opus-9","name":"Opus 9","section":"main","fast_mode":{"type":"toggle"},
+                     "runtime":{"max_input_tokens":1000000}},
+                    {"id":"claude-old","name":"Old","section":"overflow"}
+                ]}}}"#,
+        )
+        .unwrap();
+        let catalog = parse_claude_catalog(&doc, Some("opus[1m]"));
+        assert_eq!(catalog.default_model.as_deref(), Some("claude-opus-9"));
+        assert_eq!(catalog.models.len(), 3);
+        assert_eq!(catalog.models[0].efforts, vec!["low", "high"]);
+        assert_eq!(catalog.models[0].default_effort.as_deref(), Some("high"));
+        assert!(catalog.models[1].fast);
+        assert_eq!(catalog.models[1].context_window, Some(1_000_000));
+        assert!(!catalog.models[2].main);
+
+        let fallback = parse_claude_catalog(&doc, None);
+        assert_eq!(fallback.default_model.as_deref(), Some("claude-sonnet-9"));
     }
 
     #[test]

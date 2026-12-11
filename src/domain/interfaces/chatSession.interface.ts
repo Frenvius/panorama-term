@@ -181,6 +181,9 @@ export interface ChatCatalogModel {
   id: string;
   label: string;
   efforts?: ChatEffort[];
+  defaultEffort?: ChatEffort | null;
+  contextWindow?: number | null;
+  section?: 'main' | 'more';
   fast?: boolean;
 }
 
@@ -194,6 +197,7 @@ export interface ChatCatalogProvider {
   provider: ChatProvider;
   label: string;
   models: ChatCatalogModel[];
+  defaultModel?: string | null;
   accounts: ChatCatalogAccount[];
 }
 

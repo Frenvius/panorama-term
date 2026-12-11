@@ -338,7 +338,48 @@ async fn catalog() -> String {
     json!({ "providers": providers }).to_string()
 }
 
+fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Vec<Value>) -> Value {
+    let models: Vec<Value> = catalog
+        .models
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "label": m.name,
+                "section": if m.main { "main" } else { "more" },
+                "efforts": m.efforts,
+                "defaultEffort": m.default_effort,
+                "contextWindow": m.context_window,
+                "fast": m.fast,
+            })
+        })
+        .collect();
+    json!({
+        "provider": Provider::Claude,
+        "label": Provider::Claude.label(),
+        "models": models,
+        "defaultModel": catalog.default_model,
+        "accounts": accounts,
+    })
+}
+
+fn account_entries(provider: Provider) -> Vec<Value> {
+    crate::accounts::account_options(manager::provider_agent(provider))
+        .into_iter()
+        .map(|(id, label, is_default)| {
+            json!({ "id": id, "label": label, "isDefault": is_default })
+        })
+        .collect()
+}
+
 fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> Value {
+    if provider == Provider::Claude {
+        let catalog = crate::orch::model_catalog::user_home()
+            .and_then(|home| crate::orch::model_catalog::claude_catalog(&home));
+        if let Some(catalog) = catalog {
+            return claude_entry(catalog, account_entries(provider));
+        }
+    }
     let fast_map = if provider == Provider::Claude {
         crate::orch::model_catalog::user_home()
             .map(|home| crate::orch::model_catalog::claude_model_fast_map(&home))
@@ -362,18 +403,32 @@ fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> 
             entry
         })
         .collect();
-    let accounts: Vec<Value> = crate::accounts::account_options(manager::provider_agent(provider))
-        .into_iter()
-        .map(|(id, label, is_default)| {
-            json!({ "id": id, "label": label, "isDefault": is_default })
-        })
-        .collect();
+    let accounts = account_entries(provider);
+    let configured = match provider {
+        Provider::Codex => crate::orch::model_catalog::user_home()
+            .and_then(|home| codex_configured_model(&home.join(".codex").join("config.toml"))),
+        _ => None,
+    };
+    let default_model = configured
+        .filter(|id| models.iter().any(|m| m["id"] == id.as_str()))
+        .or_else(|| models.first().and_then(|m| m["id"].as_str().map(str::to_string)));
     json!({
         "provider": provider,
         "label": provider.label(),
         "models": models,
+        "defaultModel": default_model,
         "accounts": accounts,
     })
+}
+
+fn codex_configured_model(config: &std::path::Path) -> Option<String> {
+    let raw = std::fs::read_to_string(config).ok()?;
+    raw.lines()
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "model").then(|| value.trim().trim_matches('"').to_string())
+        })
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

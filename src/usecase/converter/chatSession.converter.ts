@@ -33,10 +33,22 @@ export type ChatLogRow =
       detail: string;
       decision: ChatPermissionDecision | null;
     }
-  | { id: string; kind: 'turn'; usage: ChatUsage | null; costUsd: number | null }
-  | { id: string; kind: 'interrupted' }
-  | { id: string; kind: 'rateLimit'; utilization: number; resetsAt: number | null }
+  | {
+      id: string;
+      kind: 'turn';
+      usage: ChatUsage | null;
+      costUsd: number | null;
+      rateLimit: { utilization: number; resetsAt: number | null } | null;
+      startedAt: number | null;
+      completedAt: number | null;
+    }
+  | { id: string; kind: 'interrupted'; startedAt: number | null; completedAt: number | null }
   | { id: string; kind: 'error'; message: string };
+
+export interface TurnStamp {
+  startedAt: number | null;
+  completedAt: number | null;
+}
 
 export const appendChatEvent = (events: ChatSessionEvent[], event: ChatSessionEvent): ChatSessionEvent[] => {
   const last = events[events.length - 1];
@@ -47,11 +59,13 @@ export const appendChatEvent = (events: ChatSessionEvent[], event: ChatSessionEv
   return [...events, event];
 };
 
-export const buildChatRows = (events: ChatSessionEvent[]): ChatLogRow[] => {
+export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): ChatLogRow[] => {
   const rows: ChatLogRow[] = [];
   const byMessage = new Map<string, number>();
   const byCall = new Map<string, number>();
   const byRequest = new Map<string, number>();
+  let pendingRateLimit: { utilization: number; resetsAt: number | null } | null = null;
+  let turnIndex = 0;
 
   for (const event of events) {
     switch (event.type) {
@@ -141,15 +155,49 @@ export const buildChatRows = (events: ChatSessionEvent[]): ChatLogRow[] => {
         }
         break;
       }
-      case 'turn_completed':
-        rows.push({ id: `f${rows.length}`, kind: 'turn', usage: event.usage, costUsd: event.cost_usd });
+      case 'turn_completed': {
+        const stamp = stamps?.[turnIndex] ?? null;
+        const previous = rows[rows.length - 1];
+        if (previous?.kind === 'turn' || previous?.kind === 'interrupted') {
+          turnIndex++;
+          break;
+        }
+        rows.push({
+          id: `f${rows.length}`,
+          kind: 'turn',
+          usage: event.usage,
+          costUsd: event.cost_usd,
+          rateLimit: pendingRateLimit,
+          startedAt: stamp?.startedAt ?? null,
+          completedAt: stamp?.completedAt ?? null
+        });
+        pendingRateLimit = null;
+        turnIndex++;
         break;
-      case 'turn_interrupted':
-        rows.push({ id: `i${rows.length}`, kind: 'interrupted' });
+      }
+      case 'turn_interrupted': {
+        const stamp = stamps?.[turnIndex] ?? null;
+        rows.push({
+          id: `i${rows.length}`,
+          kind: 'interrupted',
+          startedAt: stamp?.startedAt ?? null,
+          completedAt: stamp?.completedAt ?? null
+        });
+        turnIndex++;
         break;
-      case 'rate_limit':
-        rows.push({ id: `l${rows.length}`, kind: 'rateLimit', utilization: event.utilization, resetsAt: event.resets_at });
+      }
+      case 'rate_limit': {
+        pendingRateLimit = { utilization: event.utilization, resetsAt: event.resets_at };
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const r = rows[i];
+          if (r.kind === 'turn') {
+            rows[i] = { ...r, rateLimit: pendingRateLimit };
+            pendingRateLimit = null;
+            break;
+          }
+        }
         break;
+      }
       case 'error':
         rows.push({ id: `e${rows.length}`, kind: 'error', message: event.message });
         break;

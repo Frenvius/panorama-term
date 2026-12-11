@@ -3,7 +3,7 @@
   bottom: calc(100% + 4px);
   right: 0;
   z-index: 30;
-  width: 520px;
+  width: 352px;
   height: 300px;
   display: flex;
   overflow: hidden;
@@ -184,43 +184,18 @@
   color: var(--text-dim);
 }
 
-.efforts {
-  width: 170px;
+.fastBar {
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--border-1);
+  padding: 4px;
+  border-top: 1px solid var(--border-1);
 }
 
-.effortHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border-1);
-}
-
-.effortTitle {
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.effortModel {
-  max-width: 90px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.effortRow {
+.fastRow {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 24px;
-  margin: 2px 4px;
   padding: 2px 8px;
   background: none;
   border: none;
@@ -235,28 +210,12 @@
   }
 }
 
-.effortSelected {
+.fastOn {
   background: var(--hover-2);
 }
 
-.effortFast {
+.fastLabel {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-.success {
-  color: var(--chat-success);
-}
-
-.accent {
-  color: var(--accent);
-}
-
-.warning {
-  color: var(--chat-warning);
-}
-
-.danger {
-  color: var(--danger);
 }
