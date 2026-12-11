@@ -74,7 +74,9 @@ export const turnFooterText = (row: Extract<ChatLogRow, { kind: 'turn' }>): stri
 
 export const rateLimitText = (row: Extract<ChatLogRow, { kind: 'rateLimit' }>): string => {
   const pct = Math.round(row.utilization * 100);
-  return row.resetsAt !== null ? `rate limit ${pct}% (resets ${row.resetsAt})` : `rate limit ${pct}%`;
+  if (row.resetsAt === null) return `rate limit ${pct}%`;
+  const resets = new Date(row.resetsAt * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+  return `rate limit ${pct}% (resets ${resets})`;
 };
 
 export interface ChatDiffEntry {

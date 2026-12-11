@@ -68,11 +68,18 @@ export const buildChatRows = (events: ChatSessionEvent[]): ChatLogRow[] => {
       case 'assistant_message': {
         const existing = byMessage.get(event.message_id);
         const row: ChatLogRow = { id: `a${event.message_id}`, kind: 'assistant', messageId: event.message_id, text: event.text, streaming: false };
-        if (existing !== undefined) rows[existing] = row;
-        else {
-          byMessage.set(event.message_id, rows.length);
-          rows.push(row);
+        if (existing !== undefined) {
+          rows[existing] = row;
+          break;
         }
+        const interruptedAt = rows.length - 1;
+        if (rows[interruptedAt]?.kind === 'interrupted') {
+          byMessage.set(event.message_id, interruptedAt);
+          rows.splice(interruptedAt, 0, row);
+          break;
+        }
+        byMessage.set(event.message_id, rows.length);
+        rows.push(row);
         break;
       }
       case 'reasoning':
