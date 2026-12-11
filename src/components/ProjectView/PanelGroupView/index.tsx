@@ -23,6 +23,7 @@ import {
   StickyNote,
   ClipboardCopy,
   SquareKanban,
+  MessageSquare,
   SquareTerminal
 } from 'lucide-react';
 
@@ -33,6 +34,7 @@ import OrchBoard from '~/components/Canvas/OrchBoard';
 import DiffViewer from '~/components/DiffViewer';
 import { tileLabel } from '~/usecase/util/title';
 import { noteTabs } from '~/usecase/util/noteTabs';
+import ChatTile from '~/components/Canvas/ChatTile';
 import NoteTile from '~/components/Canvas/NoteTile';
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { revealPath } from '~/adapter/shell/shell.client';
@@ -77,6 +79,7 @@ const renderTileTypeIcon = (tile: Tile, agentType: AgentType | null) => {
   if (tile.type === 'code') return <GitCompare size={13} strokeWidth={1.75} />;
   if (tile.type === 'note') return <StickyNote size={13} strokeWidth={1.75} />;
   if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
+  if (tile.type === 'chat') return <MessageSquare size={13} strokeWidth={1.75} />;
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };
 
@@ -369,6 +372,10 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     handlers.onActivateTile(tileId, group.id);
   };
 
+  const onChatPatch = (patch: Partial<Tile>) => {
+    if (activeTile) handlers.onPatchTile(activeTile.id, patch);
+  };
+
   const openCodeTileInEditor = () => {
     if (!activeTile || !activeTile.filePath) return;
     const root = activeTile.cwd ?? '';
@@ -590,6 +597,12 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
                 cwd={activeTile.cwd ?? ''}
                 onPatchOrchTile={(patch) => handlers.onPatchTile(activeTile.id, patch)}
               />
+            </div>
+          )}
+
+          {activeTile?.type === 'chat' && (
+            <div className={styles.contentSlot}>
+              <ChatTile tile={activeTile} active={isFocused} onActivate={onNoteActivate} onPatchTile={onChatPatch} />
             </div>
           )}
 

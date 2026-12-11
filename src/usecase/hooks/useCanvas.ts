@@ -33,7 +33,7 @@ import { shouldPersist, listenPointerInteraction } from '~/usecase/util/storeSyn
 import { planFrameReorder, planCanvasCluster, planCanvasReorder } from '~/usecase/util/reorderLayout';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { moveProject, moveFrameOrder } from '~/usecase/util/projectOrder';
-import { syncProjectViewWithTiles } from '~/usecase/util/projectLayout';
+import { syncProjectViewWithTiles, projectRootPath } from '~/usecase/util/projectLayout';
 import { projectsInUse } from '~/usecase/util/projectGroups';
 import {
   CELL,
@@ -526,7 +526,10 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
             ...(resume ? { chatResumeProvider: resume.provider, chatResumeId: resume.providerSessionId } : {}),
             zIndex: prev.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1
           };
-          return [...prev, tile];
+          const framePath = framesRef.current.find((f) => f.path && tileInFrame(f, tile))?.path;
+          const sibling = cwd ? prev.find((t) => t.cwd === cwd && t.workspacePath)?.workspacePath : undefined;
+          const project = framePath ?? sibling ?? (cwd ? projectRootPath(cwd) : undefined);
+          return [...prev, project ? { ...tile, folderPath: project, workspacePath: project } : tile];
         });
         return v;
       });

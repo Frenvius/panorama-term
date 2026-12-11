@@ -29,6 +29,7 @@ import {
   ClipboardCopy,
   SquareDashed,
   SquareKanban,
+  MessageSquare,
   SquareTerminal,
   TriangleAlert
 } from 'lucide-react';
@@ -77,6 +78,7 @@ const renderTileIcon = (tile: Tile) => {
   if (tile.type === 'code') return <GitCompare size={13} strokeWidth={1.75} />;
   if (tile.type === 'editor') return <FileCode size={13} strokeWidth={1.75} />;
   if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
+  if (tile.type === 'chat') return <MessageSquare size={13} strokeWidth={1.75} />;
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };
 
