@@ -171,9 +171,16 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             },
                             None => None,
                         };
+                        let cwd_path = match cwd.is_empty() {
+                            true => std::env::var_os("USERPROFILE")
+                                .or_else(|| std::env::var_os("HOME"))
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| PathBuf::from(".")),
+                            false => PathBuf::from(cwd),
+                        };
                         let request = OpenRequest {
                             session_id: parsed_id,
-                            cwd: PathBuf::from(cwd),
+                            cwd: cwd_path,
                             selection: parsed_selection,
                             resume: resume.map(|resume| (resume.provider, resume.provider_session_id)),
                         };
