@@ -154,24 +154,15 @@ const PanelSplitTree = (props: PanelSplitTreeProps) => {
     return () => observer.disconnect();
   }, []);
 
-  const firstLeafOf = (n: PanelLayoutNode): string => (n.type === 'leaf' ? n.groupId : firstLeafOf(n.first));
-
   const exactWidth = (w: number) => PANEL_CHROME_W + Math.max(2, fitCells(w, PANEL_CHROME_W, cellW)) * cellW;
-
-  const exactHeight = (h: number, groupId: string) => {
-    const chrome = PANEL_CHROME_H + (hasToolbar(groupId) ? PANEL_TOOLBAR_H : 0);
-    return chrome + Math.max(2, fitCells(h, chrome, TERM_ROW_PX)) * TERM_ROW_PX;
-  };
 
   const rootStyle = (root: PanelLayoutNode): React.CSSProperties | undefined => {
     if (!rootPx) return undefined;
-    const leaf = firstLeafOf(root);
     const sizeW = root.type === 'leaf' || root.direction === 'vertical';
-    const sizeH = root.type === 'leaf' || root.direction === 'horizontal';
     return {
       flex: '0 0 auto',
       width: sizeW ? exactWidth(rootPx.w) : '100%',
-      height: sizeH ? exactHeight(rootPx.h, leaf) : '100%'
+      height: '100%'
     };
   };
 
