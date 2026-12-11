@@ -1,0 +1,49 @@
+.diff {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.add,
+.del {
+  display: flex;
+  color: var(--text-1);
+  white-space: pre-wrap;
+}
+
+.add {
+  background: color-mix(in srgb, var(--chat-success) 14%, transparent);
+
+  .marker {
+    color: var(--chat-success);
+  }
+}
+
+.del {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+
+  .marker {
+    color: var(--danger);
+  }
+}
+
+.marker {
+  flex-shrink: 0;
+  width: 2ch;
+  user-select: none;
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.overflow {
+  padding: 2px 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-style: italic;
+}

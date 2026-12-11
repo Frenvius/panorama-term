@@ -202,6 +202,34 @@
   white-space: nowrap;
 }
 
+.toolHeaderButton {
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+
+  &:hover .toolChevron {
+    opacity: 1;
+  }
+}
+
+.toolChevron {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: 4px;
+  color: var(--text-muted);
+  opacity: 0.6;
+  transition: transform 120ms ease;
+}
+
+.toolChevronOpen {
+  transform: rotate(90deg);
+}
+
 .toolName {
   font-weight: 600;
   color: var(--text-strong);
@@ -272,14 +300,6 @@
   }
 }
 
-.diff {
-  display: flex;
-  flex-direction: column;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  margin-top: 2px;
-}
-
 .legacyDiff {
   display: flex;
   flex-direction: column;
@@ -322,13 +342,6 @@
 .diffPath {
   color: var(--text-muted);
   margin-bottom: 2px;
-}
-
-.diffOverflow {
-  color: var(--text-dim);
-  font-style: italic;
-  font-size: 11px;
-  padding: 2px 0;
 }
 
 .thinkingToggle {

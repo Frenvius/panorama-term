@@ -2,14 +2,16 @@ import type { ChatPermissionWireDecision } from '../../types';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import React from 'react';
-import { Copy } from 'lucide-react';
+import { Copy, ChevronRight } from 'lucide-react';
 
+import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import { toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
 import UserImage from '../UserImage';
+import InlineDiff from '../InlineDiff';
 import {
   DECISION_LABEL,
   fileEditDiffs,
@@ -51,25 +53,9 @@ const MarkdownText = ({ text }: { text: string }) => {
   return <div className={styles.markdown}>{nodes}</div>;
 };
 
-interface InlineDiffProps {
-  lines: Array<{ kind: '+' | '-'; text: string }>;
-  overflow: number;
-}
-
-const InlineDiff = ({ lines, overflow }: InlineDiffProps) => (
-  <div className={styles.diff}>
-    {lines.map((line, i) => (
-      <div key={i} className={line.kind === '+' ? styles.diffAdd : styles.diffDel}>
-        <span className={styles.diffMarker}>{line.kind}</span>
-        <span className={styles.diffText}>{line.text}</span>
-      </div>
-    ))}
-    {overflow > 0 && <div className={styles.diffOverflow}>... {overflow} more line{overflow === 1 ? '' : 's'}</div>}
-  </div>
-);
-
 const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy, onResolve }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
+  const [diffHidden, setDiffHidden] = React.useState(false);
 
   const copyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -95,6 +81,12 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
   const resolveDeny = (e: React.MouseEvent) => {
     e.stopPropagation();
     onResolve('deny');
+  };
+
+  const toggleDiffClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onSelect();
+    setDiffHidden((hidden) => !hidden);
   };
 
   const showMoreClick = (e: React.MouseEvent) => {
@@ -177,6 +169,10 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
       writeDiff = computeWriteDiff(typeof inp.content === 'string' ? inp.content : '');
     }
     const hasInlineDiff = editDiff !== null || writeDiff !== null || legacyDiffs.length > 0;
+    const filePath = typeof inp.file_path === 'string' ? inp.file_path : typeof inp.path === 'string' ? inp.path : '';
+    const lang = langOf(filePath);
+    const collapsible = hasInlineDiff || (!isRunning && row.output.length > 0);
+    const open = hasInlineDiff ? !diffHidden : expanded;
     const outputLines = row.output.split('\n');
     const hiddenLines = showAll ? 0 : Math.max(0, outputLines.length - 12);
     const visibleOutput = showAll ? outputLines : outputLines.slice(0, 12);
@@ -186,20 +182,33 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
           ●
         </button>
         <div className={styles.gutterContent}>
-          <div className={styles.toolHeader}>
-            <span className={styles.toolName}>{row.title}</span>
-            {mainArg && <span className={styles.toolArg}>({mainArg})</span>}
-          </div>
+          {collapsible ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              className={`${styles.toolHeader} ${styles.toolHeaderButton}`}
+              onClick={hasInlineDiff ? toggleDiffClick : toggleExpandClick}
+            >
+              <span className={styles.toolName}>{row.title}</span>
+              {mainArg && <span className={styles.toolArg}>({mainArg})</span>}
+              <ChevronRight size={12} className={open ? `${styles.toolChevron} ${styles.toolChevronOpen}` : styles.toolChevron} />
+            </button>
+          ) : (
+            <div className={styles.toolHeader}>
+              <span className={styles.toolName}>{row.title}</span>
+              {mainArg && <span className={styles.toolArg}>({mainArg})</span>}
+            </div>
+          )}
           {summary && (
             <div className={isError ? styles.toolSummaryError : styles.toolSummary}>
               <span className={styles.summaryTree}>{'└ '}</span>
               {summary}
             </div>
           )}
-          {hasInlineDiff && (
+          {hasInlineDiff && !diffHidden && (
             <div className={styles.toolDiffBlock}>
-              {editDiff && <InlineDiff lines={editDiff.lines} overflow={editDiff.overflow} />}
-              {writeDiff && <InlineDiff lines={writeDiff.lines} overflow={writeDiff.overflow} />}
+              {editDiff && <InlineDiff lang={lang} lines={editDiff.lines} overflow={editDiff.overflow} />}
+              {writeDiff && <InlineDiff lang={lang} lines={writeDiff.lines} overflow={writeDiff.overflow} />}
               {legacyDiffs.map((entry, i) => (
                 <div key={i} className={styles.legacyDiff}>
                   {entry.path && <div className={styles.diffPath}>{entry.path}</div>}
