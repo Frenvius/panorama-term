@@ -63,6 +63,7 @@ export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]):
   const rows: ChatLogRow[] = [];
   const byMessage = new Map<string, number>();
   const byCall = new Map<string, number>();
+  const byReasoning = new Map<string, number>();
   const byRequest = new Map<string, number>();
   let pendingRateLimit: { utilization: number; resetsAt: number | null } | null = null;
   let turnIndex = 0;
@@ -100,9 +101,18 @@ export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]):
         rows.push(row);
         break;
       }
-      case 'reasoning':
+      case 'reasoning': {
+        const existing = byReasoning.get(event.message_id);
+        const row = existing === undefined ? undefined : rows[existing];
+        if (existing !== undefined && row?.kind === 'reasoning') {
+          const text = event.text === null ? row.text : (row.text ?? '') + event.text;
+          rows[existing] = { ...row, text, tokens: event.tokens ?? row.tokens };
+          break;
+        }
+        byReasoning.set(event.message_id, rows.length);
         rows.push({ id: `r${event.message_id}`, kind: 'reasoning', messageId: event.message_id, text: event.text, tokens: event.tokens });
         break;
+      }
       case 'tool_call': {
         byCall.set(event.call_id, rows.length);
         rows.push({
