@@ -540,14 +540,20 @@ fn translate_rate_limits(params: &Value) -> TranslationOutput {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ErrorNotificationParams {
     error: TurnErrorPayload,
+    #[serde(default)]
+    will_retry: bool,
 }
 
 fn translate_error_notification(params: &Value) -> TranslationOutput {
     let Ok(parsed) = serde_json::from_value::<ErrorNotificationParams>(params.clone()) else {
         return TranslationOutput::default();
     };
+    if parsed.will_retry {
+        return TranslationOutput::default();
+    }
     TranslationOutput {
         events: vec![SessionEvent::Error {
             message: parsed.error.message,

@@ -55,6 +55,7 @@ export const useChatSession = (): UseChatSessionResult => {
   const mountedRef = React.useRef(true);
   const stampsRef = React.useRef<TurnStamp[]>([]);
   const turnStartTimeRef = React.useRef<number | null>(null);
+  const lastSeqRef = React.useRef(0);
 
   const connect = React.useCallback(() => {
     const params = paramsRef.current;
@@ -66,6 +67,7 @@ export const useChatSession = (): UseChatSessionResult => {
           setSession(frame.session);
           sessionIdRef.current = frame.session.id;
           setEvents(frame.events.map((wire) => wire.event));
+          lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), 0);
           setQueued(frame.queued);
           setRunningSince(frame.session.status === 'running' ? Date.now() : null);
           setError(null);
@@ -83,6 +85,10 @@ export const useChatSession = (): UseChatSessionResult => {
           stampsRef.current = derived;
           setStamps(derived);
         } else if (frame.type === 'event') {
+          if (frame.seq != null) {
+            if (frame.seq <= lastSeqRef.current) return;
+            lastSeqRef.current = frame.seq;
+          }
           setEvents((prev) => {
             const next = appendChatEvent(prev, frame.event);
             if (frame.event.type === 'turn_started') {
@@ -107,6 +113,7 @@ export const useChatSession = (): UseChatSessionResult => {
         }
       },
       onClose: () => {
+        if (wsRef.current !== ws) return;
         setConnected(false);
         if (closedRef.current || !mountedRef.current) return;
         const delay = Math.min(1000 * 2 ** attemptRef.current, MAX_RECONNECT_DELAY);
@@ -145,6 +152,7 @@ export const useChatSession = (): UseChatSessionResult => {
     (params: ChatOpenParams) => {
       if (wsRef.current) sendChatFrame(wsRef.current, { type: 'stop' });
       sessionIdRef.current = null;
+      lastSeqRef.current = 0;
       stampsRef.current = [];
       setStamps([]);
       setEvents([]);
