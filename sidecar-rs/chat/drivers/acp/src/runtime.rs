@@ -1182,6 +1182,7 @@ mod tests {
             resume,
             effort: None,
             permission_mode,
+            fast: false,
             env: Vec::new(),
             append_system_prompt: None,
         }
@@ -1210,6 +1211,7 @@ mod tests {
                 model: Some("new".into()),
                 effort: None,
                 permission_mode: PermissionMode::Ask,
+                fast: false,
             },
         };
         assert!(coordinator.handle_command(DriverCommand::Send(input())));
@@ -1260,6 +1262,7 @@ mod tests {
                     model: None,
                     effort: None,
                     permission_mode: PermissionMode::AcceptEdits,
+                    fast: false,
                 },
             })))
             .unwrap();
@@ -1650,6 +1653,7 @@ mod tests {
                     model: Some("gpt-4".to_string()),
                     effort: None,
                     permission_mode: PermissionMode::Ask,
+                    fast: false,
                 },
             })))
             .unwrap();
@@ -1711,6 +1715,7 @@ mod tests {
                     model: None,
                     effort: None,
                     permission_mode: PermissionMode::AcceptEdits,
+                    fast: false,
                 },
             })))
             .unwrap();

@@ -441,3 +441,35 @@ fn rejects_missing_or_wrong_jsonrpc_version() {
         Err(AcpProtocolError::UnsupportedJsonRpcVersion)
     ));
 }
+
+#[test]
+fn available_commands_update_becomes_commands_available() {
+    let mut state = TranslatorState::new(std::env::temp_dir());
+    let message = parse_message(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"help","description":"Show help","input":{"hint":"topic"}}]}}}"#,
+    )
+    .unwrap();
+    let output = translate_message(&message, &mut state);
+    assert!(output.events.iter().any(|event| matches!(
+        event,
+        SessionEvent::CommandsAvailable { commands }
+            if commands.len() == 1
+                && commands[0].name == "help"
+                && commands[0].description.as_deref() == Some("Show help")
+                && commands[0].argument_hint.as_deref() == Some("topic")
+    )));
+}
+
+#[test]
+fn usage_update_becomes_context_usage() {
+    let mut state = TranslatorState::new(std::env::temp_dir());
+    let message = parse_message(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","inputTokens":100,"cachedReadTokens":20,"cachedWriteTokens":5,"outputTokens":3}}}"#,
+    )
+    .unwrap();
+    let output = translate_message(&message, &mut state);
+    assert!(output.events.iter().any(|event| matches!(
+        event,
+        SessionEvent::ContextUsage { used_tokens: 125, window_tokens: None }
+    )));
+}

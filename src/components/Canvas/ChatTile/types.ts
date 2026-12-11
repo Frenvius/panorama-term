@@ -13,11 +13,6 @@ export interface ChatTileProps {
   onPatchTile: (patch: { chatSessionId?: string; autoTitle?: string }) => void;
 }
 
-export interface ChatImageChip {
-  path: string;
-  name: string;
-}
-
 export type ChatPermissionWireDecision = 'allow' | 'allowForSession' | 'deny';
 
 export interface ChatTileContext {
@@ -30,18 +25,13 @@ export interface ChatTileContext {
   catalog: ChatCatalog | null;
   favorites: string[];
   selection: ChatAgentSelection;
-  images: ChatImageChip[];
   selectedRowId: string | null;
   expandedIds: Set<string>;
   lastCost: number | null;
   pendingPermissionId: string | null;
-  send: (text: string) => void;
-  interrupt: () => void;
   resolvePending: (decision: ChatPermissionWireDecision) => void;
   changeSelection: (patch: Partial<ChatAgentSelection>) => void;
   toggleFavorite: (key: string) => void;
-  removeImage: (path: string) => void;
-  addImages: (chips: ChatImageChip[]) => void;
   selectRow: (delta: number) => void;
   toggleExpandSelected: () => void;
   copyRow: (row: ChatLogRow) => void;

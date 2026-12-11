@@ -837,6 +837,7 @@ mod tests {
             resume: None,
             effort: None,
             permission_mode: PermissionMode::Ask,
+            fast: false,
             env: Vec::new(),
             append_system_prompt: None,
         }
@@ -920,12 +921,12 @@ mod tests {
             InternalEvent::Command(DriverCommand::Send(UserInput {
                 text: "first".into(),
                 images: Vec::new(),
-                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
             })),
             InternalEvent::Command(DriverCommand::Send(UserInput {
                 text: "second".into(),
                 images: Vec::new(),
-                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
             })),
             InternalEvent::StdoutLine(
                 json!({"method": "turn/started", "params": {"turn": {"id": "t1", "status": "inProgress"}}})
@@ -976,12 +977,12 @@ mod tests {
             InternalEvent::Command(DriverCommand::Send(UserInput {
                 text: "first".into(),
                 images: Vec::new(),
-                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
             })),
             InternalEvent::Command(DriverCommand::Send(UserInput {
                 text: "queued".into(),
                 images: Vec::new(),
-                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
             })),
             InternalEvent::Command(DriverCommand::Interrupt),
             InternalEvent::StdoutLine(

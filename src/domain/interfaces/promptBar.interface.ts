@@ -1,0 +1,131 @@
+import type { BackgroundShell, CatalogModel, Subagent } from './pty.interface';
+
+export interface PromptBarSuggestion {
+  id: string;
+  display: string;
+  color?: string;
+  subtext?: string;
+  takesArg?: boolean;
+  icon: 'cmd' | 'model' | 'effort';
+}
+
+export interface PromptBarEffortOption {
+  id: string;
+  label: string;
+  description?: string;
+  color?: string;
+  tone?: string;
+}
+
+export interface PromptBarPermissionOption {
+  value: string;
+  label: string;
+}
+
+export interface PromptBarAccountOption {
+  id: string;
+  label: string;
+  isDefault?: boolean;
+}
+
+export interface PromptBarPickerModel {
+  id: string | null;
+  label: string;
+}
+
+export interface PromptBarPickerProvider {
+  provider: string;
+  label: string;
+  models: PromptBarPickerModel[];
+}
+
+export interface PromptBarModelPicker {
+  providers: PromptBarPickerProvider[];
+  favorites: string[];
+  selectedProvider: string;
+  selectedModel: string | null;
+  selectedEffort: string | null;
+  efforts: PromptBarEffortOption[];
+  fast?: boolean;
+  fastAvailable?: boolean;
+  onToggleFast?: () => void;
+  pickModel: (provider: string, modelId: string | null) => void;
+  pickEffort: (effortId: string) => void;
+  toggleFavorite: (key: string) => void;
+}
+
+export interface PromptBarSuggestFetchers {
+  slash?: (query: string) => PromptBarSuggestion[];
+  model?: (query: string) => PromptBarSuggestion[];
+  effort?: (query: string) => PromptBarSuggestion[];
+  arg?: (query: string, command: string) => PromptBarSuggestion[];
+}
+
+export interface PromptBarOverlay {
+  gridRows: number;
+  inputTop: number | null;
+}
+
+export interface PromptBarState {
+  placeholder?: string;
+  hint?: string;
+  sendingCount?: number;
+  queued?: number;
+  ghost?: string;
+  hidden?: boolean;
+  restoreAvailable?: boolean;
+  hideActive?: boolean;
+  tabToBar?: boolean;
+  restoreOnEscape?: boolean;
+  suggestInline?: boolean;
+  overlay?: PromptBarOverlay;
+  draftKey?: string | null;
+  historyKey?: string;
+  argCommands?: Record<string, string[]>;
+  suggest?: PromptBarSuggestFetchers;
+  effortOptions?: PromptBarEffortOption[];
+  currentEffort?: string;
+  modelButtonLabel?: string;
+  modelCatalog?: CatalogModel[];
+  currentModelId?: string;
+  modelPicker?: PromptBarModelPicker;
+  permissionOptions?: PromptBarPermissionOption[];
+  currentPermission?: string;
+  statusMode?: string;
+  statusModel?: { label: string; context?: string };
+  statusFocus?: boolean;
+  subagents?: Subagent[];
+  viewingSubagent?: string;
+  shells?: BackgroundShell[];
+  progress?: number;
+  windowProgress?: number;
+  costUsd?: number | null;
+  accounts?: PromptBarAccountOption[];
+  currentAccount?: string | null;
+  extrasVisible?: boolean;
+}
+
+export interface PromptBarActions {
+  submit?: (text: string, images: string[]) => Promise<void> | void;
+  escape?: () => boolean;
+  rewind?: () => boolean;
+  sigint?: () => void;
+  cyclePermission?: () => void;
+  focusOutside?: () => void;
+  hideToggle?: () => void;
+  restore?: () => void;
+  setModel?: (id: string) => void;
+  setFast?: () => void;
+  setEffort?: (id: string) => void;
+  setPermissionMode?: (mode: string) => void;
+  setAccount?: (id: string) => void;
+  viewSubagent?: (id: string) => void;
+  modelSubmitOverride?: (id: string) => void;
+  onShiftPx?: (px: number) => void;
+}
+
+export interface PromptBarSource {
+  identity: { tileId: string; kind: string };
+  state: PromptBarState;
+  actions: PromptBarActions;
+}

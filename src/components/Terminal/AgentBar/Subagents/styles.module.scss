@@ -38,6 +38,14 @@
   }
 }
 
+.rowStatic {
+  cursor: default;
+
+  &:hover {
+    background: transparent;
+  }
+}
+
 .dot {
   flex: none;
   width: 6px;
@@ -59,6 +67,16 @@
 
   &[data-status='waiting'] {
     background: #e0a33e;
+    animation: none;
+  }
+
+  &[data-status='completed'] {
+    background: var(--chat-success);
+    animation: none;
+  }
+
+  &[data-status='failed'] {
+    background: var(--danger);
     animation: none;
   }
 }

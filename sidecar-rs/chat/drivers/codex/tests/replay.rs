@@ -313,6 +313,7 @@ fn permission_policy_and_decision_mappings_match_schema() {
         resume: None,
         effort: None,
         permission_mode: PermissionMode::Bypass,
+        fast: false,
         env: Vec::new(),
         append_system_prompt: None,
     };
@@ -358,6 +359,7 @@ fn turn_start_carries_selection() {
             model: Some("model-a".into()),
             effort: Some(chat_session::Effort::High),
             permission_mode: PermissionMode::Ask,
+            fast: false,
         },
     };
     let request = driver_codex::protocol::turn_start_request(1, "thread", &input);
@@ -365,4 +367,17 @@ fn turn_start_carries_selection() {
     assert_eq!(request["params"]["effort"], "high");
     assert_eq!(request["params"]["sandboxPolicy"]["type"], "readOnly");
     assert_eq!(request["params"]["input"][1]["type"], "localImage");
+}
+
+#[test]
+fn token_usage_update_emits_context_usage() {
+    let mut state = TranslatorState::new(PermissionMode::Ask);
+    let output = translate_line(
+        r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":23129,"outputTokens":5,"cachedInputTokens":7296,"cacheWriteInputTokens":0},"modelContextWindow":475000}}}"#,
+        &mut state,
+    );
+    assert!(output.events.iter().any(|event| matches!(
+        event,
+        SessionEvent::ContextUsage { used_tokens: 23129, window_tokens: Some(475000) }
+    )));
 }

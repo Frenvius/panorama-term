@@ -1,6 +1,10 @@
 import type {
+  ChatContextUsage,
   ChatPermissionDecision,
   ChatSessionEvent,
+  ChatShell,
+  ChatSlashCommand,
+  ChatSubagent,
   ChatToolKind,
   ChatUsage
 } from '~/domain/interfaces/chatSession.interface';
@@ -152,8 +156,45 @@ export const buildChatRows = (events: ChatSessionEvent[]): ChatLogRow[] => {
       case 'session_started':
       case 'turn_started':
       case 'exited':
+      case 'commands_available':
+      case 'context_usage':
+      case 'subagents_changed':
+      case 'shells_changed':
         break;
     }
   }
   return rows;
+};
+
+export interface ChatStateFold {
+  commands: ChatSlashCommand[];
+  context: ChatContextUsage | null;
+  subagents: ChatSubagent[];
+  shells: ChatShell[];
+}
+
+export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
+  let commands: ChatSlashCommand[] = [];
+  let context: ChatContextUsage | null = null;
+  let subagents: ChatSubagent[] = [];
+  let shells: ChatShell[] = [];
+  for (const event of events) {
+    switch (event.type) {
+      case 'commands_available':
+        commands = event.commands;
+        break;
+      case 'context_usage':
+        context = { used_tokens: event.used_tokens, window_tokens: event.window_tokens };
+        break;
+      case 'subagents_changed':
+        subagents = event.subagents;
+        break;
+      case 'shells_changed':
+        shells = event.shells;
+        break;
+      default:
+        break;
+    }
+  }
+  return { commands, context, subagents, shells };
 };

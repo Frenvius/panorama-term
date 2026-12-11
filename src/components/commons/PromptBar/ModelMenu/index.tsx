@@ -7,7 +7,7 @@ import { findModel, baseModelId, contextLabel, hasOptional1M } from '~/component
 
 import type { CatalogModel } from '~/domain/interfaces/pty.interface';
 
-import styles from '~/components/Terminal/AgentBar/styles.module.scss';
+import styles from '../styles.module.scss';
 
 interface ModelMenuProps {
   current: string;

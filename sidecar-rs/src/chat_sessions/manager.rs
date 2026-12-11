@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
-    AgentSelection, ConversationState, Driver, DriverError, DriverSession, EventStore,
-    HANDOFF_TOKEN_BUDGET, ParkedThread, PermissionDecision, PermissionMode, Provider,
+    AgentSelection, ContextUsageInfo, ConversationState, Driver, DriverError, DriverSession,
+    EventStore, HANDOFF_TOKEN_BUDGET, ParkedThread, PermissionDecision, PermissionMode, Provider,
     RequestedTurn, Session, SessionEvent, SessionId, SessionStatus, StartRequest, StoredEvent,
     StoreError, Transition, TurnRequest, TurnSelection, UserInput, build_handoff,
     decide_transition, strip_handoff, with_handoff,
@@ -185,6 +185,11 @@ impl ChatSessions {
                             .as_ref()
                             .map(|selection| selection.permission_mode),
                         parked_threads: Vec::new(),
+                        fast: selection.as_ref().is_some_and(|selection| selection.fast),
+                        commands: Vec::new(),
+                        context: None,
+                        subagents: Vec::new(),
+                        shells: Vec::new(),
                         created_at: unix_timestamp(),
                         status: SessionStatus::Idle,
                     };
@@ -365,6 +370,7 @@ impl ChatSessions {
             permission_mode: session
                 .and_then(|session| session.permission_mode)
                 .unwrap_or(PermissionMode::AcceptEdits),
+            fast: session.is_some_and(|session| session.fast),
         }
     }
 
@@ -393,6 +399,7 @@ impl ChatSessions {
         session.model.clone_from(&request.selection.model);
         session.effort = request.selection.effort;
         session.permission_mode = Some(request.selection.permission_mode);
+        session.fast = request.selection.fast;
         if *session != before {
             let snapshot = session.clone();
             self.send_store(StoreCommand::UpdateSession(snapshot));
@@ -537,6 +544,7 @@ impl ChatSessions {
         session.model.clone_from(&request.selection.model);
         session.effort = request.selection.effort;
         session.permission_mode = Some(request.selection.permission_mode);
+        session.fast = request.selection.fast;
         let snapshot = session.clone();
         self.send_store(StoreCommand::UpdateSession(snapshot));
 
@@ -624,6 +632,7 @@ impl ChatSessions {
             resume: session.provider_session_id.clone(),
             effort: session.effort,
             permission_mode,
+            fast: session.fast,
             env: vec![(
                 OsString::from("PANORAMA_SESSION_ID"),
                 OsString::from(session_id.to_string()),
@@ -1171,6 +1180,28 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         }
         SessionEvent::Error { message } => {
             transition.error_message = Some(message.clone());
+        }
+        SessionEvent::CommandsAvailable { commands } => {
+            session.commands.clone_from(commands);
+            transition.metadata_changed = true;
+        }
+        SessionEvent::ContextUsage {
+            used_tokens,
+            window_tokens,
+        } => {
+            session.context = Some(ContextUsageInfo {
+                used_tokens: *used_tokens,
+                window_tokens: *window_tokens,
+            });
+            transition.metadata_changed = true;
+        }
+        SessionEvent::SubagentsChanged { subagents } => {
+            session.subagents.clone_from(subagents);
+            transition.metadata_changed = true;
+        }
+        SessionEvent::ShellsChanged { shells } => {
+            session.shells.clone_from(shells);
+            transition.metadata_changed = true;
         }
         SessionEvent::AssistantTextDelta { .. }
         | SessionEvent::AssistantMessage { .. }

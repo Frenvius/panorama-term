@@ -185,6 +185,7 @@ fn selection(provider: Provider, account: Option<&str>) -> AgentSelection {
         model: None,
         effort: None,
         permission_mode: PermissionMode::Ask,
+        fast: false,
     }
 }
 
@@ -198,6 +199,7 @@ fn turn(provider: Provider, account: Option<&str>, text: &str) -> TurnRequest {
             model: None,
             effort: None,
             permission_mode: PermissionMode::Ask,
+            fast: false,
         },
     }
 }
@@ -388,6 +390,96 @@ async fn chat_sessions_provider_switch_parks_thread_and_seeds_handoff() {
         .find(|start| start.provider == Provider::Codex)
         .unwrap();
     assert_eq!(codex_start.resume, None);
+
+    mgr.stop(id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn chat_sessions_snapshot_carries_commands_context_subagents_and_shells() {
+    let dir = test_dir("metadata");
+    let state = Arc::new(FakeState::default());
+    let starter: DriverStarter = Arc::new(move |provider, _account, _request| {
+        let start_events = vec![
+            SessionEvent::CommandsAvailable {
+                commands: vec![chat_session::SlashCommandInfo {
+                    name: "/help".to_string(),
+                    description: Some("Show help".to_string()),
+                    argument_hint: None,
+                }],
+            },
+            SessionEvent::ContextUsage {
+                used_tokens: 1200,
+                window_tokens: Some(200000),
+            },
+            SessionEvent::SubagentsChanged {
+                subagents: vec![chat_session::SubagentInfo {
+                    id: "s1".to_string(),
+                    description: "scan the repo".to_string(),
+                    status: chat_session::SubagentStatus::Running,
+                }],
+            },
+            SessionEvent::ShellsChanged {
+                shells: vec![chat_session::ShellInfo {
+                    id: "sh1".to_string(),
+                    command: "sleep 1 && echo ok".to_string(),
+                    status: chat_session::ShellStatus::Running,
+                }],
+            },
+        ];
+        let (events_tx, events_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        let fake_state = state.clone();
+        thread::Builder::new()
+            .name("fake-driver".to_string())
+            .spawn(move || {
+                run_fake(command_rx, events_tx, fake_state, provider, start_events, false)
+            })
+            .map_err(|error| DriverError::Unavailable(error.to_string()))?;
+        Ok(DriverSession::new(events_rx, command_tx))
+    });
+    let mgr = ChatSessions::open_with_starter(dir.clone(), starter).unwrap();
+
+    let outcome = mgr
+        .open(OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            selection: Some(selection(Provider::Claude, None)),
+            resume: None,
+        })
+        .unwrap();
+    let id = outcome.session.id;
+
+    mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
+
+    wait_until(|| {
+        mgr.list()
+            .into_iter()
+            .find(|session| session.id == id)
+            .is_some_and(|session| {
+                !session.commands.is_empty()
+                    && session.context.is_some()
+                    && !session.subagents.is_empty()
+                    && !session.shells.is_empty()
+            })
+    })
+    .await;
+
+    let session = mgr
+        .list()
+        .into_iter()
+        .find(|session| session.id == id)
+        .unwrap();
+    assert_eq!(session.commands[0].name, "/help");
+    assert_eq!(
+        session.context,
+        Some(chat_session::ContextUsageInfo {
+            used_tokens: 1200,
+            window_tokens: Some(200000),
+        })
+    );
+    assert_eq!(session.subagents[0].id, "s1");
+    assert_eq!(session.shells[0].command, "sleep 1 && echo ok");
 
     mgr.stop(id).unwrap();
     let _ = std::fs::remove_dir_all(&dir);

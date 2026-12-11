@@ -4,12 +4,12 @@ import type {
   ChatSession,
   ChatSessionEvent
 } from '~/domain/interfaces/chatSession.interface';
-import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatLogRow, ChatStateFold } from '~/usecase/converter/chatSession.converter';
 
 import React from 'react';
 
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
-import { appendChatEvent, buildChatRows } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, buildChatRows, foldChatState } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatOpenParams {
   sessionId?: string;
@@ -21,6 +21,7 @@ export interface ChatOpenParams {
 export interface UseChatSessionResult {
   session: ChatSession | null;
   rows: ChatLogRow[];
+  chatState: ChatStateFold;
   queued: number;
   connected: boolean;
   error: string | null;
@@ -158,6 +159,7 @@ export const useChatSession = (): UseChatSessionResult => {
   );
 
   const rows = React.useMemo(() => buildChatRows(events), [events]);
+  const chatState = React.useMemo(() => foldChatState(events), [events]);
 
-  return { session, rows, queued, connected, error, runningSince, open, send, interrupt, resolvePermission, stop, close };
+  return { session, rows, chatState, queued, connected, error, runningSince, open, send, interrupt, resolvePermission, stop, close };
 };

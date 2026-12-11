@@ -53,7 +53,7 @@ export interface CatalogModel {
 
 export interface Subagent {
   id: string;
-  type: string;
+  type?: string;
   tool?: string;
   status: string;
   startedAt?: number;
@@ -63,7 +63,7 @@ export interface Subagent {
 export interface BackgroundShell {
   id: string;
   command: string;
-  startedAt: number;
+  startedAt?: number;
   outputFile?: string;
   description?: string;
 }

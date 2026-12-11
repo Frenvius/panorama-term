@@ -6,7 +6,7 @@ import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
 
 import type { AgentModel } from '~/domain/interfaces/pty.interface';
 
-import styles from '~/components/Terminal/AgentBar/styles.module.scss';
+import styles from '~/components/commons/PromptBar/styles.module.scss';
 
 interface PiActionsProps {
   effort?: string;

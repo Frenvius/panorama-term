@@ -183,36 +183,48 @@ fn permission_mode_name(mode: PermissionMode) -> &'static str {
     }
 }
 
+fn claude_args(request: &StartRequest) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "-p".to_string(),
+        "--input-format".to_string(),
+        "stream-json".to_string(),
+        "--output-format".to_string(),
+        "stream-json".to_string(),
+        "--verbose".to_string(),
+        "--include-partial-messages".to_string(),
+        "--permission-prompt-tool".to_string(),
+        "stdio".to_string(),
+        "--permission-mode".to_string(),
+        permission_mode_name(request.permission_mode).to_string(),
+    ];
+    if request.fast {
+        args.push("--fast-mode".to_string());
+        args.push("on".to_string());
+    }
+    if let Some(effort) = request.effort {
+        args.push("--effort".to_string());
+        args.push(effort.as_str().to_string());
+    }
+    if let Some(model) = &request.model {
+        args.push("--model".to_string());
+        args.push(model.clone());
+    }
+    if let Some(resume) = &request.resume {
+        args.push("--resume".to_string());
+        args.push(resume.clone());
+    }
+    if let Some(prompt) = &request.append_system_prompt {
+        args.push("--append-system-prompt".to_string());
+        args.push(prompt.clone());
+    }
+    args
+}
+
 impl Driver for ClaudeDriver {
     fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError> {
-        let mode = permission_mode_name(request.permission_mode);
         let mut command = chat_process::hidden_command("claude");
         command.envs(request.env.iter().map(|(key, value)| (key, value)));
-        command.args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--permission-prompt-tool",
-            "stdio",
-            "--permission-mode",
-            mode,
-        ]);
-        if let Some(effort) = request.effort {
-            command.args(["--effort", effort.as_str()]);
-        }
-        if let Some(model) = &request.model {
-            command.args(["--model", model]);
-        }
-        if let Some(resume) = request.resume {
-            command.args(["--resume", &resume]);
-        }
-        if let Some(prompt) = request.append_system_prompt {
-            command.args(["--append-system-prompt", &prompt]);
-        }
+        command.args(claude_args(&request));
         let mut child = command
             .current_dir(request.cwd)
             .stdin(Stdio::piped())
@@ -911,6 +923,7 @@ mod tests {
             model: Some("model-a".into()),
             effort: None,
             permission_mode: PermissionMode::Ask,
+            fast: false,
         };
         let input = |text: &str| UserInput {
             text: text.into(),
@@ -949,6 +962,7 @@ mod tests {
                         model: None,
                         effort: None,
                         permission_mode: PermissionMode::Ask,
+                        fast: false,
                     },
                 })),
                 Message::Command(DriverCommand::Send(UserInput {
@@ -958,6 +972,7 @@ mod tests {
                         model: None,
                         effort: None,
                         permission_mode: PermissionMode::Ask,
+                        fast: false,
                     },
                 })),
                 Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
@@ -992,12 +1007,12 @@ mod tests {
                 Message::Command(DriverCommand::Send(UserInput {
                     text: "first".into(),
                     images: Vec::new(),
-                    selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                    selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
                 })),
                 Message::Command(DriverCommand::Send(UserInput {
                     text: "queued".into(),
                     images: Vec::new(),
-                    selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask },
+                    selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
                 })),
                 Message::Command(DriverCommand::Interrupt),
                 Message::Line(
@@ -1037,6 +1052,7 @@ mod tests {
                         model: None,
                         effort: None,
                         permission_mode: PermissionMode::Ask,
+                        fast: false,
                     },
                 })),
                 Message::Command(DriverCommand::Interrupt),
@@ -1211,6 +1227,7 @@ mod tests {
                 model: model.map(str::to_string),
                 effort: None,
                 permission_mode: PermissionMode::Ask,
+                fast: false,
             },
         }
     }
@@ -1247,6 +1264,54 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, SessionEvent::TurnCompleted { .. }))
         );
+    }
+
+    #[test]
+    fn fast_flag_passed_per_process_only_when_selected() {
+        let mut request = StartRequest {
+            cwd: std::path::PathBuf::from("D:/work/app"),
+            model: None,
+            resume: None,
+            effort: None,
+            permission_mode: PermissionMode::Ask,
+            fast: false,
+            env: Vec::new(),
+            append_system_prompt: None,
+        };
+        let args = claude_args(&request);
+        assert!(!args.iter().any(|arg| arg == "--fast-mode"));
+        request.fast = true;
+        let args = claude_args(&request);
+        let index = args.iter().position(|arg| arg == "--fast-mode").expect("fast flag");
+        assert_eq!(args[index + 1], "on");
+    }
+
+    #[test]
+    fn slash_command_text_passes_through_unchanged() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "/compact focus notes".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection {
+                        model: None,
+                        effort: None,
+                        permission_mode: PermissionMode::Ask,
+                        fast: false,
+                    },
+                })),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["message"]["content"][0]["text"], "/compact focus notes");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::UserMessage { text } if text == "/compact focus notes"
+        )));
     }
 
     #[test]

@@ -1,16 +1,18 @@
 import type { ChatAgentSelection, ChatCatalog, ChatProvider } from '~/domain/interfaces/chatSession.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
 import React from 'react';
 
 import { getChatCatalog, getChatPrefs, postChatPrefs } from '~/adapter/chatSession/chatSession.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
+import PromptBar from '~/components/commons/PromptBar';
+import { useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
-import ChatAgentbar from './ChatAgentbar';
 import ChatLog from './ChatLog';
 import ChatStatus from './ChatStatus';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
-import type { ChatImageChip, ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
+import type { ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
 import styles from './styles.module.scss';
 
 const DEFAULT_SELECTION: ChatAgentSelection = {
@@ -25,18 +27,17 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
-  const { rows, session, queued, connected, error, runningSince, open, send, interrupt, resolvePermission, close } =
+  const { rows, session, chatState, queued, connected, error, runningSince, open, send, interrupt, resolvePermission, close } =
     useChatSession();
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
   const [favorites, setFavorites] = React.useState<string[]>([]);
   const [selection, setSelection] = React.useState<ChatAgentSelection>(DEFAULT_SELECTION);
-  const [images, setImages] = React.useState<ChatImageChip[]>([]);
   const [selectedRowId, setSelectedRowId] = React.useState<string | null>(null);
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   const [prefsReady, setPrefsReady] = React.useState(false);
 
-  const composerFocusRef = React.useRef<(() => void) | null>(null);
+  const controllerRef = React.useRef<PromptEditorController | null>(null);
   const openedRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -109,14 +110,6 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     [persistPrefs, selection]
   );
 
-  const removeImage = React.useCallback((path: string) => {
-    setImages((prev) => prev.filter((img) => img.path !== path));
-  }, []);
-
-  const addImages = React.useCallback((chips: ChatImageChip[]) => {
-    setImages((prev) => [...prev, ...chips.filter((c) => !prev.some((p) => p.path === c.path))]);
-  }, []);
-
   const selectRow = React.useCallback(
     (delta: number) => {
       setSelectedRowId((prev) => {
@@ -156,7 +149,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
   }, []);
 
   const focusComposer = React.useCallback(() => {
-    composerFocusRef.current?.();
+    controllerRef.current?.focus(false);
   }, []);
 
   const pendingPermissionId = React.useMemo(() => {
@@ -184,12 +177,27 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
   }, [rows]);
 
   const sendMessage = React.useCallback(
-    (text: string) => {
-      send(text, images.map((img) => img.path), selection);
-      setImages([]);
+    (text: string, images: string[]) => {
+      send(text, images, selection);
     },
-    [send, images, selection]
+    [send, selection]
   );
+
+  const source = useChatPromptSource({
+    tileId: tile.id,
+    catalog,
+    favorites,
+    selection,
+    changeSelection,
+    toggleFavorite,
+    session,
+    chatState,
+    queued,
+    pendingPermissionId,
+    lastCost,
+    send: sendMessage,
+    interrupt
+  });
 
   const onTileKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement;
@@ -249,7 +257,6 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     if (!active) onActivate(tile.id);
   };
 
-  const providerLabel = PROVIDER_LABEL[selection.provider];
   const handoffLabel =
     session && selection.provider !== session.provider && rows.length > 0
       ? `next message hands off to ${PROVIDER_LABEL[selection.provider]}`
@@ -271,18 +278,13 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     catalog,
     favorites,
     selection,
-    images,
     selectedRowId,
     expandedIds,
     lastCost,
     pendingPermissionId,
-    send: sendMessage,
-    interrupt,
     resolvePending,
     changeSelection,
     toggleFavorite,
-    removeImage,
-    addImages,
     selectRow,
     toggleExpandSelected,
     copyRow,
@@ -293,7 +295,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     <div className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onPointerDown={onPointerDown}>
       <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} />
       <ChatStatus chat={context} accountLabel={accountLabel} handoffLabel={handoffLabel} />
-      <ChatAgentbar chat={context} providerLabel={providerLabel} composerFocusRef={composerFocusRef} />
+      <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
     </div>
   );
 };

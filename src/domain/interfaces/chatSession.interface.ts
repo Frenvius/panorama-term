@@ -17,6 +17,33 @@ export interface ChatUsage {
   cache_write_tokens: number;
 }
 
+export interface ChatSlashCommand {
+  name: string;
+  description: string | null;
+  argument_hint: string | null;
+}
+
+export interface ChatContextUsage {
+  used_tokens: number;
+  window_tokens: number | null;
+}
+
+export type ChatSubagentStatus = 'running' | 'completed' | 'failed';
+
+export interface ChatSubagent {
+  id: string;
+  description: string;
+  status: ChatSubagentStatus;
+}
+
+export type ChatShellStatus = 'running' | 'completed' | 'failed' | 'killed';
+
+export interface ChatShell {
+  id: string;
+  command: string;
+  status: ChatShellStatus;
+}
+
 export interface ChatParkedThread {
   provider: ChatProvider;
   provider_session_id: string;
@@ -34,6 +61,11 @@ export interface ChatSession {
   effort?: ChatEffort | null;
   permission_mode?: ChatPermissionMode | null;
   parked_threads?: ChatParkedThread[];
+  fast?: boolean;
+  commands?: ChatSlashCommand[];
+  context?: ChatContextUsage | null;
+  subagents?: ChatSubagent[];
+  shells?: ChatShell[];
   created_at: number;
   status: ChatSessionStatus;
 }
@@ -61,6 +93,10 @@ export type ChatSessionEvent =
     }
   | { type: 'permission_resolved'; request_id: string; decision: ChatPermissionDecision }
   | { type: 'rate_limit'; utilization: number; resets_at: number | null }
+  | { type: 'commands_available'; commands: ChatSlashCommand[] }
+  | { type: 'context_usage'; used_tokens: number; window_tokens: number | null }
+  | { type: 'subagents_changed'; subagents: ChatSubagent[] }
+  | { type: 'shells_changed'; shells: ChatShell[] }
   | { type: 'error'; message: string };
 
 export interface ChatWireEvent {
@@ -75,6 +111,7 @@ export interface ChatAgentSelection {
   model?: string | null;
   effort?: ChatEffort | null;
   permissionMode: ChatPermissionMode;
+  fast?: boolean;
 }
 
 export interface ChatOpenFrame {
@@ -144,6 +181,7 @@ export interface ChatCatalogModel {
   id: string;
   label: string;
   efforts?: ChatEffort[];
+  fast?: boolean;
 }
 
 export interface ChatCatalogAccount {

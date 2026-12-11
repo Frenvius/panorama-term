@@ -69,6 +69,11 @@ impl EventStore {
         stored.effort = session.effort;
         stored.permission_mode = session.permission_mode;
         stored.parked_threads.clone_from(&session.parked_threads);
+        stored.fast = session.fast;
+        stored.commands.clone_from(&session.commands);
+        stored.context.clone_from(&session.context);
+        stored.subagents.clone_from(&session.subagents);
+        stored.shells.clone_from(&session.shells);
         stored.title.clone_from(&session.title);
         tx.execute(
             "UPDATE sessions SET payload = ?2 WHERE id = ?1",
@@ -300,6 +305,11 @@ mod tests {
             effort: None,
             permission_mode: None,
             parked_threads: Vec::new(),
+            fast: false,
+            commands: Vec::new(),
+            context: None,
+            subagents: Vec::new(),
+            shells: Vec::new(),
             created_at: 123,
             status: SessionStatus::Idle,
         };

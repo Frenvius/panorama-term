@@ -460,8 +460,11 @@ struct TokenUsageUpdatedParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ThreadTokenUsage {
     last: TokenUsageBreakdown,
+    #[serde(default)]
+    model_context_window: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -479,13 +482,25 @@ fn translate_token_usage(params: &Value, state: &mut TranslatorState) -> Transla
         return TranslationOutput::default();
     };
     let last = parsed.token_usage.last;
-    state.latest_usage = Some(Usage {
+    let usage = Usage {
         input_tokens: last.input_tokens.max(0) as u64,
         output_tokens: last.output_tokens.max(0) as u64,
         cache_read_tokens: last.cached_input_tokens.max(0) as u64,
         cache_write_tokens: last.cache_write_input_tokens.max(0) as u64,
-    });
-    TranslationOutput::default()
+    };
+    let used_tokens = usage.input_tokens;
+    state.latest_usage = Some(usage);
+    TranslationOutput {
+        events: vec![SessionEvent::ContextUsage {
+            used_tokens,
+            window_tokens: parsed
+                .token_usage
+                .model_context_window
+                .filter(|window| *window > 0)
+                .map(|window| window as u64),
+        }],
+        ..TranslationOutput::default()
+    }
 }
 
 #[derive(Deserialize)]

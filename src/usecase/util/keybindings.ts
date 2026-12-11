@@ -43,7 +43,9 @@ export type CommandId =
   | 'chat.allow'
   | 'chat.allowSession'
   | 'chat.deny'
-  | 'chat.interrupt';
+  | 'chat.interrupt'
+  | 'prompt.hide'
+  | 'prompt.tab';
 
 interface Command {
   id: CommandId;
@@ -96,7 +98,9 @@ export const KEYBINDINGS: Command[] = [
   { id: 'chat.allow', label: 'Chat: allow permission', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.allowSession', label: 'Chat: allow for session', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.deny', label: 'Chat: deny permission', group: 'Chat tile', defaultCombo: '' },
-  { id: 'chat.interrupt', label: 'Chat: interrupt', group: 'Chat tile', defaultCombo: '' }
+  { id: 'chat.interrupt', label: 'Chat: interrupt', group: 'Chat tile', defaultCombo: '' },
+  { id: 'prompt.hide', label: 'Prompt bar: hide or restore', group: 'Prompt bar', defaultCombo: '' },
+  { id: 'prompt.tab', label: 'Prompt bar: focus prompt (Tab)', group: 'Prompt bar', defaultCombo: '' }
 ];
 
 const overrides = (): Record<string, string> => getSetting<Record<string, string>>(BINDINGS_KEY, {});

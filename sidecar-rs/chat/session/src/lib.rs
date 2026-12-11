@@ -103,6 +103,16 @@ pub struct Session {
     pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub parked_threads: Vec<ParkedThread>,
+    #[serde(default)]
+    pub fast: bool,
+    #[serde(default)]
+    pub commands: Vec<SlashCommandInfo>,
+    #[serde(default)]
+    pub context: Option<ContextUsageInfo>,
+    #[serde(default)]
+    pub subagents: Vec<SubagentInfo>,
+    #[serde(default)]
+    pub shells: Vec<ShellInfo>,
     pub created_at: i64,
     pub status: SessionStatus,
 }
@@ -112,6 +122,53 @@ pub struct ParkedThread {
     pub provider: Provider,
     pub provider_session_id: String,
     pub synced_events: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlashCommandInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub argument_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUsageInfo {
+    pub used_tokens: u64,
+    #[serde(default)]
+    pub window_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Running,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentInfo {
+    pub id: String,
+    pub description: String,
+    pub status: SubagentStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellStatus {
+    Running,
+    Completed,
+    Failed,
+    Killed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellInfo {
+    pub id: String,
+    pub command: String,
+    pub status: ShellStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +270,19 @@ pub enum SessionEvent {
         utilization: f32,
         resets_at: Option<i64>,
     },
+    CommandsAvailable {
+        commands: Vec<SlashCommandInfo>,
+    },
+    ContextUsage {
+        used_tokens: u64,
+        window_tokens: Option<u64>,
+    },
+    SubagentsChanged {
+        subagents: Vec<SubagentInfo>,
+    },
+    ShellsChanged {
+        shells: Vec<ShellInfo>,
+    },
     Error {
         message: String,
     },
@@ -267,6 +337,7 @@ pub struct StartRequest {
     pub resume: Option<String>,
     pub effort: Option<Effort>,
     pub permission_mode: PermissionMode,
+    pub fast: bool,
     pub env: Vec<(OsString, OsString)>,
     pub append_system_prompt: Option<String>,
 }
@@ -283,6 +354,7 @@ pub struct TurnSelection {
     pub model: Option<String>,
     pub effort: Option<Effort>,
     pub permission_mode: PermissionMode,
+    pub fast: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +383,7 @@ pub struct AgentSelection {
     pub model: Option<String>,
     pub effort: Option<Effort>,
     pub permission_mode: PermissionMode,
+    pub fast: bool,
 }
 
 impl AgentSelection {
@@ -324,6 +397,7 @@ impl AgentSelection {
                 model: self.model,
                 effort: self.effort,
                 permission_mode: self.permission_mode,
+                fast: self.fast,
             },
         }
     }
@@ -472,6 +546,31 @@ mod tests {
             SessionEvent::RateLimit {
                 utilization: 0.5,
                 resets_at: Some(123),
+            },
+            SessionEvent::CommandsAvailable {
+                commands: vec![SlashCommandInfo {
+                    name: "/help".into(),
+                    description: Some("Show help".into()),
+                    argument_hint: None,
+                }],
+            },
+            SessionEvent::ContextUsage {
+                used_tokens: 1000,
+                window_tokens: Some(200000),
+            },
+            SessionEvent::SubagentsChanged {
+                subagents: vec![SubagentInfo {
+                    id: "s1".into(),
+                    description: "scan repo".into(),
+                    status: SubagentStatus::Running,
+                }],
+            },
+            SessionEvent::ShellsChanged {
+                shells: vec![ShellInfo {
+                    id: "sh1".into(),
+                    command: "sleep 1".into(),
+                    status: ShellStatus::Running,
+                }],
             },
             SessionEvent::Error {
                 message: "error".into(),

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use chat_session::{SessionEvent, ToolKind, Usage};
+use chat_session::{SessionEvent, SlashCommandInfo, ToolKind, Usage};
 
 use crate::fs_read::read_text_file;
 use crate::protocol::{
@@ -200,7 +200,39 @@ fn translate_notification(
         "plan" => translate_plan(update, state),
         "usage_update" => translate_usage_update(update, state),
         "current_mode_update" => translate_current_mode_update(update, state),
+        "available_commands_update" => translate_available_commands(update),
         _ => TranslationOutput::default(),
+    }
+}
+
+fn translate_available_commands(update: &Value) -> TranslationOutput {
+    let Some(commands) = update.get("availableCommands").and_then(Value::as_array) else {
+        return TranslationOutput::default();
+    };
+    let commands = commands
+        .iter()
+        .filter_map(|command| {
+            let name = command.get("name").and_then(Value::as_str)?;
+            Some(SlashCommandInfo {
+                name: name.to_string(),
+                description: command
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                argument_hint: command
+                    .pointer("/input/hint")
+                    .and_then(Value::as_str)
+                    .or_else(|| command.get("argumentHint").and_then(Value::as_str))
+                    .map(str::to_string),
+            })
+        })
+        .collect::<Vec<_>>();
+    if commands.is_empty() {
+        return TranslationOutput::default();
+    }
+    TranslationOutput {
+        events: vec![SessionEvent::CommandsAvailable { commands }],
+        ..TranslationOutput::default()
     }
 }
 
@@ -469,7 +501,16 @@ fn translate_usage_update(update: &Value, state: &mut TranslatorState) -> Transl
     if let Ok(parsed) = serde_json::from_value::<AcpUsageFields>(update.clone())
         && let Some(usage) = parsed.into_usage()
     {
+        let used_tokens =
+            usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
         state.latest_usage = Some(usage);
+        return TranslationOutput {
+            events: vec![SessionEvent::ContextUsage {
+                used_tokens,
+                window_tokens: None,
+            }],
+            ..TranslationOutput::default()
+        };
     }
     TranslationOutput::default()
 }

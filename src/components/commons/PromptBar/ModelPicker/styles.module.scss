@@ -239,6 +239,12 @@
   background: var(--hover-2);
 }
 
+.effortFast {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .success {
   color: var(--chat-success);
 }

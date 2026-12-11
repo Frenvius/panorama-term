@@ -79,11 +79,70 @@ fn codex_home() -> Option<PathBuf> {
     Some(Path::new(&home).join(".codex"))
 }
 
-fn user_home() -> Option<PathBuf> {
+pub fn user_home() -> Option<PathBuf> {
     std::env::var("USERPROFILE")
         .ok()
         .or_else(|| std::env::var("HOME").ok())
         .map(PathBuf::from)
+}
+
+pub fn claude_model_fast_map(home: &Path) -> HashMap<String, bool> {
+    let dir = home.join(".claude").join("cache").join("model-catalog");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with("-cc.json") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let Some(models) = value["catalog"]["config"]["models"].as_array() else {
+            continue;
+        };
+        for model in models {
+            let Some(id) = model["id"].as_str() else {
+                continue;
+            };
+            map.insert(id.to_string(), model.get("fast_mode").is_some());
+        }
+    }
+    map
+}
+
+pub fn model_supports_fast(fast_map: &HashMap<String, bool>, model_id: &str) -> bool {
+    if let Some(fast) = fast_map.get(model_id) {
+        return *fast;
+    }
+    let prefix = format!("claude-{model_id}-");
+    let latest = fast_map
+        .keys()
+        .filter(|id| id.starts_with(&prefix))
+        .max_by(|left, right| {
+            compare_versions(
+                left.trim_start_matches(&prefix),
+                right.trim_start_matches(&prefix),
+            )
+        });
+    latest.is_some_and(|id| fast_map[id])
+}
+
+fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    let left_parts: Vec<u32> = left
+        .split('-')
+        .map(|part| part.parse::<u32>().unwrap_or(0))
+        .collect();
+    let right_parts: Vec<u32> = right
+        .split('-')
+        .map(|part| part.parse::<u32>().unwrap_or(0))
+        .collect();
+    left_parts.cmp(&right_parts)
 }
 
 pub fn parse_codex_models(json: &str) -> Vec<String> {
@@ -382,6 +441,41 @@ price = 0.001
     fn claude_seed() {
         let models = discover("claude").unwrap();
         assert_eq!(models, vec!["haiku", "sonnet", "opus"]);
+    }
+
+    #[test]
+    fn fast_map_reads_cc_catalog_and_resolves_aliases() {
+        let dir = std::env::temp_dir().join(format!(
+            "panorama-fast-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(dir.join(".claude").join("cache").join("model-catalog")).unwrap();
+        std::fs::write(
+            dir.join(".claude").join("cache").join("model-catalog").join("org-cc.json"),
+            r#"{"catalog":{"config":{"models":[
+                {"id":"claude-opus-5-5","fast_mode":{"type":"toggle"}},
+                {"id":"claude-opus-5"},
+                {"id":"claude-sonnet-5-5"}
+            ]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".claude").join("cache").join("model-catalog").join("org-ccd.json"),
+            r#"{"catalog":{"config":{"models":[]}}}"#,
+        )
+        .unwrap();
+        let map = claude_model_fast_map(&dir);
+        assert_eq!(map.get("claude-opus-5-5"), Some(&true));
+        assert_eq!(map.get("claude-opus-5"), Some(&false));
+        assert_eq!(map.get("claude-sonnet-5-5"), Some(&false));
+        assert!(model_supports_fast(&map, "claude-opus-5-5"));
+        assert!(model_supports_fast(&map, "opus"));
+        assert!(!model_supports_fast(&map, "sonnet"));
+        assert!(!model_supports_fast(&map, "haiku"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

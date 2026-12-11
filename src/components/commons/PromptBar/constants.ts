@@ -1,0 +1,1 @@
+export const DOUBLE_ESC_MS = 800;

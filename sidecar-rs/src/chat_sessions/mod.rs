@@ -69,6 +69,8 @@ struct SelectionWire {
     effort: Option<Effort>,
     #[serde(default, rename = "permissionMode")]
     permission_mode: Option<String>,
+    #[serde(default)]
+    fast: Option<bool>,
 }
 
 impl SelectionWire {
@@ -92,6 +94,7 @@ impl SelectionWire {
             model: self.model,
             effort: self.effort,
             permission_mode,
+            fast: self.fast.unwrap_or(false),
         })
     }
 }
@@ -336,12 +339,25 @@ async fn catalog() -> String {
 }
 
 fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> Value {
+    let fast_map = if provider == Provider::Claude {
+        crate::orch::model_catalog::user_home()
+            .map(|home| crate::orch::model_catalog::claude_model_fast_map(&home))
+            .unwrap_or_default()
+    } else {
+        std::collections::HashMap::new()
+    };
     let models: Vec<Value> = crate::orch::model_catalog::models_for(profile, base)
         .into_iter()
         .map(|id| {
             let mut entry = json!({ "id": id, "label": id });
             if provider != Provider::Antigravity {
                 entry["efforts"] = json!(EFFORTS);
+            }
+            if provider == Provider::Claude {
+                entry["fast"] = json!(crate::orch::model_catalog::model_supports_fast(
+                    &fast_map,
+                    &id
+                ));
             }
             entry
         })

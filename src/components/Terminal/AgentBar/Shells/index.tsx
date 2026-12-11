@@ -60,7 +60,7 @@ const Shells = ({ open, shells }: ShellsProps) => {
             >
               <span className={styles.dot} />
               <span className={styles.command}>{shell.command}</span>
-              <span className={styles.elapsed}>{formatElapsed(now - shell.startedAt)}</span>
+              <span className={styles.elapsed}>{shell.startedAt ? formatElapsed(now - shell.startedAt) : ''}</span>
             </button>
           ))}
           <pre ref={outRef} className={styles.output} onScroll={handleScroll}>

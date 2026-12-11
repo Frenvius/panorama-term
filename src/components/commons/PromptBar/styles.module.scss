@@ -470,3 +470,22 @@ $accent: #d97757;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+
+.inline {
+  position: static;
+  flex-shrink: 0;
+  margin: 0 8px 8px;
+  border-color: var(--border-1);
+  box-shadow: none;
+}
+
+.queued {
+  margin-left: 8px;
+  color: var(--chat-warning);
+}
+
+.chipWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
