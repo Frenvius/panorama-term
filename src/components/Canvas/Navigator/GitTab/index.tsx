@@ -29,6 +29,7 @@ import FileIcon from '~/components/commons/FileIcon';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import ContextMenu from '~/components/commons/ContextMenu';
 import Log from '~/components/Canvas/Navigator/GitTab/History';
+import PillTabs from '~/components/commons/PillTabs';
 import { revealPath } from '~/adapter/shell/shell.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { useWindowedList } from '~/usecase/hooks/useWindowedList';
@@ -71,6 +72,11 @@ const stopClick = (e: React.MouseEvent) => e.stopPropagation();
 const VIEW_KEY = 'panorama:gitView';
 const VIEWS = ['changes', 'history'] as const;
 type View = (typeof VIEWS)[number];
+
+const VIEW_OPTIONS: { value: View; label: string }[] = [
+  { value: 'changes', label: 'Changes' },
+  { value: 'history', label: 'History' }
+];
 
 const SECTIONS = [
   ['changes', 'Changes'],
@@ -887,19 +893,9 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
   const friendly = error && error.includes('not a git repository') ? 'Not a git repository' : error;
   const ahead = Object.values(unpushed).reduce((sum, n) => sum + n, 0);
 
-  const showChanges = () => setView('changes');
-  const showHistory = () => setView('history');
-
   return (
     <div className={styles.root}>
-      <div className={styles.views}>
-        <button className={styles.view} onClick={showChanges} data-active={view === 'changes' || undefined}>
-          Changes
-        </button>
-        <button className={styles.view} onClick={showHistory} data-active={view === 'history' || undefined}>
-          History
-        </button>
-      </div>
+      <PillTabs value={view} options={VIEW_OPTIONS} onChange={setView} className={styles.views} />
 
       {view === 'history' && <Log root={primary} active={active} onOpenDiff={openCommitDiff} />}
 

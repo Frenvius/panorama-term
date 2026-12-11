@@ -37,6 +37,7 @@ import styles from './styles.module.scss';
 import { useListReorder } from './useListReorder';
 import { useChildReorder } from './useChildReorder';
 import ContextMenu from '~/components/commons/ContextMenu';
+import PillTabs from '~/components/commons/PillTabs';
 import { tileLabel } from '~/usecase/util/title';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { revealPath } from '~/adapter/shell/shell.client';
@@ -561,6 +562,12 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     [allTiles, signals]
   );
 
+  const sortOptions: { value: Sort; label: string; count?: number }[] = [
+    { value: 'projects', label: 'Projects' },
+    { value: 'recent', label: 'Recent' },
+    { value: 'attention', label: 'Attention', count: attentionCount }
+  ];
+
   const totalGroups = groups.length;
 
   const reorderable = sort === 'projects' && !needle;
@@ -859,33 +866,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           <Search size={12} strokeWidth={2} />
           <input value={query} onChange={handleQueryChange} placeholder="Filter groups & tiles" />
         </div>
-        <div className={styles.sortBar}>
-          <button
-            type="button"
-            className={styles.sortBtn}
-            onClick={() => pickSort('projects')}
-            data-active={sort === 'projects' || undefined}
-          >
-            Projects
-          </button>
-          <button
-            type="button"
-            className={styles.sortBtn}
-            onClick={() => pickSort('recent')}
-            data-active={sort === 'recent' || undefined}
-          >
-            Recent
-          </button>
-          <button
-            type="button"
-            className={styles.sortBtn}
-            onClick={() => pickSort('attention')}
-            data-active={sort === 'attention' || undefined}
-          >
-            Attention
-            {attentionCount > 0 && <span className={styles.sortCount}>{attentionCount}</span>}
-          </button>
-        </div>
+        <PillTabs value={sort} options={sortOptions} onChange={pickSort} />
       </div>
 
       <div className={styles.body} {...bodyHandlers}>
