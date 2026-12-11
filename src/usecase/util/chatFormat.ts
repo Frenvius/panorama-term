@@ -71,6 +71,7 @@ export const toolMainArg = (input: unknown, kind: ChatToolKind, cwd: string): st
     const url = typeof inp.url === 'string' ? inp.url : '';
     return url.length > 60 ? `${url.slice(0, 57)}...` : url;
   }
+  if (typeof inp.skill === 'string') return inp.skill;
   return '';
 };
 

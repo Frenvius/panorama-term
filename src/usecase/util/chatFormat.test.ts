@@ -54,6 +54,10 @@ test('toolMainArg extracts command', () => {
   expect(toolMainArg({ command: 'ls -la' }, 'command', '/tmp')).toBe('ls -la');
 });
 
+test('toolMainArg extracts skill name', () => {
+  expect(toolMainArg({ skill: 'frontend-spec' }, { other: 'skill' }, '')).toBe('frontend-spec');
+});
+
 test('toolMainArg extracts search pattern', () => {
   expect(toolMainArg({ pattern: 'useState' }, 'search', '')).toBe('useState');
 });
