@@ -49,7 +49,7 @@ fn render_entries(events: &[SessionEvent]) -> Vec<String> {
     let mut tool_entries: HashMap<&str, usize> = HashMap::new();
     for event in events {
         match event {
-            SessionEvent::UserMessage { text } => {
+            SessionEvent::UserMessage { text, .. } => {
                 entries.push(format!("User: {}", flatten(text, MESSAGE_MAX_CHARS)));
             }
             SessionEvent::AssistantMessage { text, .. } => {
@@ -96,7 +96,10 @@ mod tests {
     use super::*;
 
     fn user(text: &str) -> SessionEvent {
-        SessionEvent::UserMessage { text: text.into() }
+        SessionEvent::UserMessage {
+            text: text.into(),
+            images: Vec::new(),
+        }
     }
 
     #[test]

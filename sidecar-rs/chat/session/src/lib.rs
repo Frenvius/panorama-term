@@ -217,6 +217,8 @@ pub enum SessionEvent {
     },
     UserMessage {
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
     },
     TurnStarted,
     TurnCompleted {
@@ -491,6 +493,7 @@ mod tests {
             },
             SessionEvent::UserMessage {
                 text: "hello".into(),
+                images: vec!["C:/tmp/a.png".into()],
             },
             SessionEvent::TurnStarted,
             SessionEvent::TurnCompleted {

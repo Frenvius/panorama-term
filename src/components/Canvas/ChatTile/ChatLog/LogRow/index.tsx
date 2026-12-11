@@ -9,6 +9,7 @@ import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import { toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
+import UserImage from '../UserImage';
 import {
   DECISION_LABEL,
   fileEditDiffs,
@@ -114,7 +115,16 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
     content = (
       <div className={styles.userBody}>
         <span className={styles.userPrompt}>❯</span>
-        <div className={styles.userText}>{row.text}</div>
+        <div className={styles.userContent}>
+          <div className={styles.userText}>{row.text}</div>
+          {row.images.length > 0 && (
+            <div className={styles.userImages}>
+              {row.images.map((path) => (
+                <UserImage key={path} path={path} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     );
   } else if (row.kind === 'assistant') {

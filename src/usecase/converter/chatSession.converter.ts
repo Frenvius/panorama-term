@@ -10,7 +10,7 @@ import type {
 } from '~/domain/interfaces/chatSession.interface';
 
 export type ChatLogRow =
-  | { id: string; kind: 'user'; text: string }
+  | { id: string; kind: 'user'; text: string; images: string[] }
   | { id: string; kind: 'assistant'; messageId: string; text: string; streaming: boolean }
   | { id: string; kind: 'reasoning'; messageId: string; text: string | null; tokens: number | null }
   | {
@@ -70,7 +70,7 @@ export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]):
   for (const event of events) {
     switch (event.type) {
       case 'user_message':
-        rows.push({ id: `u${rows.length}`, kind: 'user', text: event.text });
+        rows.push({ id: `u${rows.length}`, kind: 'user', text: event.text, images: event.images ?? [] });
         break;
       case 'assistant_text_delta': {
         const existing = byMessage.get(event.message_id);

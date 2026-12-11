@@ -896,6 +896,11 @@ impl<W: Write> AcpCoordinator<W> {
             DriverCommand::Send(input) => {
                 if !self.emit(SessionEvent::UserMessage {
                     text: input.text.clone(),
+                    images: input
+                        .images
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
                 }) {
                     return false;
                 }

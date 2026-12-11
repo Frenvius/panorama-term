@@ -74,7 +74,11 @@ fn run_fake(
                     provider,
                     text: input.text.clone(),
                 });
-                if events_tx.send(SessionEvent::UserMessage { text: input.text.clone() }).is_err() {
+                let event = SessionEvent::UserMessage {
+                    text: input.text.clone(),
+                    images: Vec::new(),
+                };
+                if events_tx.send(event).is_err() {
                     return;
                 }
                 if events_tx.send(SessionEvent::TurnStarted).is_err() {

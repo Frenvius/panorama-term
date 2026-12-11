@@ -299,7 +299,10 @@ fn parse_rollout_lines(lines: impl Iterator<Item = String>) -> Vec<SessionEvent>
                 Some("message") => match payload.get("role").and_then(Value::as_str) {
                     Some("user") => {
                         if let Some(text) = user_message_text(payload) {
-                            events.push(SessionEvent::UserMessage { text });
+                            events.push(SessionEvent::UserMessage {
+                                text,
+                                images: Vec::new(),
+                            });
                         }
                     }
                     Some("assistant") => {
@@ -426,7 +429,7 @@ mod tests {
         ));
         assert!(matches!(
             &events[1],
-            SessionEvent::UserMessage { text } if text == "Check cargo status"
+            SessionEvent::UserMessage { text, .. } if text == "Check cargo status"
         ));
         assert!(matches!(
             &events[2],

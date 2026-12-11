@@ -51,6 +51,18 @@
   line-height: 1.5;
 }
 
+.userContent {
+  flex: 1;
+  min-width: 0;
+}
+
+.userImages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .userText {
   flex: 1;
   min-width: 0;

@@ -627,6 +627,11 @@ impl<W: Write> CodexCoordinator<W> {
             DriverCommand::Send(input) => {
                 if !self.emit(SessionEvent::UserMessage {
                     text: input.text.clone(),
+                    images: input
+                        .images
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
                 }) {
                     return false;
                 }
@@ -959,8 +964,8 @@ mod tests {
             events.as_slice(),
             [
                 SessionEvent::SessionStarted { .. },
-                SessionEvent::UserMessage { text: first },
-                SessionEvent::UserMessage { text: second },
+                SessionEvent::UserMessage { text: first, .. },
+                SessionEvent::UserMessage { text: second, .. },
                 SessionEvent::TurnStarted,
                 SessionEvent::TurnCompleted { .. },
                 SessionEvent::TurnStarted,
@@ -1009,8 +1014,8 @@ mod tests {
             events.as_slice(),
             [
                 SessionEvent::SessionStarted { .. },
-                SessionEvent::UserMessage { text: first },
-                SessionEvent::UserMessage { text: queued },
+                SessionEvent::UserMessage { text: first, .. },
+                SessionEvent::UserMessage { text: queued, .. },
                 SessionEvent::TurnStarted,
                 SessionEvent::TurnInterrupted,
                 SessionEvent::Exited { code: Some(0) },

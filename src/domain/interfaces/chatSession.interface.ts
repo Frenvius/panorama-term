@@ -72,7 +72,7 @@ export interface ChatSession {
 
 export type ChatSessionEvent =
   | { type: 'session_started'; provider_session_id: string; model: string | null }
-  | { type: 'user_message'; text: string }
+  | { type: 'user_message'; text: string; images?: string[] }
   | { type: 'turn_started' }
   | { type: 'turn_completed'; usage: ChatUsage | null; cost_usd: number | null }
   | { type: 'turn_interrupted' }

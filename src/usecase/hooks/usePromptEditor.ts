@@ -4,6 +4,7 @@ import type { AgentSuggestHandle, ContentPart, DraftState, PromptSuggestion, Sug
 import React from 'react';
 
 import { getPref, removePref, setPref } from '~/usecase/util/prefs';
+import { errorText, showToast } from '~/usecase/util/toasts';
 import { writeTempImage } from '~/adapter/clipboard/clipboard.client';
 import { detectSuggestTrigger } from '~/components/commons/PromptBar/suggestMatch';
 import { DOUBLE_ESC_MS } from '~/components/commons/PromptBar/constants';
@@ -387,8 +388,8 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
       try {
         imgSeqRef.current += 1;
         paths.push(await writeTempImage(blob, `${Date.now()}_${imgSeqRef.current}`));
-      } catch {
-        void 0;
+      } catch (err) {
+        showToast({ kind: 'error', message: 'Could not attach image', detail: errorText(err) });
       }
     }
     const text = blobs.length === 0 ? fallback : '';

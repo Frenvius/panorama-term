@@ -494,17 +494,22 @@ impl<W: Write> ClaudeCoordinator<W> {
             });
             return true;
         }
-        let mut content = vec![json!({"type":"text", "text":input.text})];
+        let mut content = Vec::new();
+        if !input.text.is_empty() {
+            content.push(json!({"type":"text", "text":input.text}));
+        }
         for path in &input.images {
             let Some(mime) = chat_session::image_mime_type(path) else {
-                self.emit_error(format!("Unsupported image format: {}", path.display()));
-                return false;
+                return self.emit(SessionEvent::Error {
+                    message: format!("Unsupported image format: {}", path.display()),
+                });
             };
             let bytes = match std::fs::read(path) {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    self.emit_error(format!("Cannot read image {}: {error}", path.display()));
-                    return false;
+                    return self.emit(SessionEvent::Error {
+                        message: format!("Cannot read image {}: {error}", path.display()),
+                    });
                 }
             };
             content.push(json!({"type":"image", "source":{"type":"base64", "media_type":mime, "data":base64::engine::general_purpose::STANDARD.encode(bytes)}}));
@@ -518,8 +523,15 @@ impl<W: Write> ClaudeCoordinator<W> {
         self.busy = true;
         self.interrupted_turn = false;
         self.interrupt_request_id = None;
-        self.emit(SessionEvent::UserMessage { text: input.text })
-            && self.emit(SessionEvent::TurnStarted)
+        let images = input
+            .images
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        self.emit(SessionEvent::UserMessage {
+            text: input.text,
+            images,
+        }) && self.emit(SessionEvent::TurnStarted)
     }
 
     fn handle_control_ack(&mut self, value: &Value) -> bool {
@@ -987,10 +999,10 @@ mod tests {
         assert!(matches!(
             events.as_slice(),
             [
-                SessionEvent::UserMessage { text: first },
+                SessionEvent::UserMessage { text: first, .. },
                 SessionEvent::TurnStarted,
                 SessionEvent::TurnCompleted { .. },
-                SessionEvent::UserMessage { text: second },
+                SessionEvent::UserMessage { text: second, .. },
                 SessionEvent::TurnStarted,
                 SessionEvent::TurnCompleted { .. },
                 SessionEvent::Exited { code: Some(0) },
@@ -1031,7 +1043,7 @@ mod tests {
         assert!(matches!(
             events.as_slice(),
             [
-                SessionEvent::UserMessage { text },
+                SessionEvent::UserMessage { text, .. },
                 SessionEvent::TurnStarted,
                 SessionEvent::TurnInterrupted,
                 SessionEvent::Exited { code: Some(0) },
@@ -1310,7 +1322,7 @@ mod tests {
         assert_eq!(written[0]["message"]["content"][0]["text"], "/compact focus notes");
         assert!(events.iter().any(|event| matches!(
             event,
-            SessionEvent::UserMessage { text } if text == "/compact focus notes"
+            SessionEvent::UserMessage { text, .. } if text == "/compact focus notes"
         )));
     }
 

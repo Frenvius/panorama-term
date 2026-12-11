@@ -318,7 +318,10 @@ pub fn parse_transcript(raw: &str) -> Vec<SessionEvent> {
     for row in json_rows(raw) {
         if row.get("type").and_then(|t| t.as_str()) == Some("user") {
             if let Some(text) = user_text(&row) {
-                events.push(SessionEvent::UserMessage { text });
+                events.push(SessionEvent::UserMessage {
+                    text,
+                    images: Vec::new(),
+                });
                 continue;
             }
             let translated = translator.translate_value(&row);
@@ -376,7 +379,7 @@ mod tests {
         assert_eq!(events.len(), 6);
         assert!(matches!(
             &events[0],
-            SessionEvent::UserMessage { text } if text == "List the files in src"
+            SessionEvent::UserMessage { text, .. } if text == "List the files in src"
         ));
         assert!(matches!(
             &events[1],

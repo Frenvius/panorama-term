@@ -1064,7 +1064,7 @@ fn pump_driver_events(args: PumpArgs) {
             batch.push(next);
         }
         for event in &mut batch {
-            if let SessionEvent::UserMessage { text } = event {
+            if let SessionEvent::UserMessage { text, .. } = event {
                 let stripped = strip_handoff(text);
                 if stripped.len() != text.len() {
                     *text = stripped.to_string();
@@ -1163,7 +1163,7 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
                 }
             }
         }
-        SessionEvent::UserMessage { text } => {
+        SessionEvent::UserMessage { text, .. } => {
             if session.title.is_empty() {
                 let title = truncate_title(text);
                 if !title.is_empty() {
