@@ -1013,11 +1013,25 @@ fn real_driver_start(
             merged.push((key, value));
         }
     }
+    let login_path = crate::orch::cli_env::cli_path().map(OsString::from);
+    if let Some(path) = &login_path {
+        if !merged.iter().any(|(key, _)| key.eq_ignore_ascii_case("PATH")) {
+            merged.push((OsString::from("PATH"), path.clone()));
+        }
+    }
     request.env = merged;
     match provider {
         Provider::Claude => ClaudeDriver.start(request),
-        Provider::Codex => CodexDriver::new().start(request),
+        Provider::Codex => codex_driver(login_path.as_deref()).start(request),
         Provider::Antigravity => AcpDriver::antigravity().start(request),
+    }
+}
+
+fn codex_driver(login_path: Option<&std::ffi::OsStr>) -> CodexDriver {
+    let resolved = login_path.and_then(|path| chat_process::resolve_program_in("codex", path));
+    match resolved {
+        Some(program) => CodexDriver::with_program(program.to_string_lossy()),
+        None => CodexDriver::new(),
     }
 }
 

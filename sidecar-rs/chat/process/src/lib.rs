@@ -83,23 +83,25 @@ pub fn hidden_command(program: &str) -> Command {
     cmd
 }
 
-#[cfg(target_os = "windows")]
 pub fn resolve_program(program: &str) -> Option<std::ffi::OsString> {
+    resolve_program_in(program, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+#[cfg(target_os = "windows")]
+pub fn resolve_program_in(program: &str, path_env: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
     let extensions = std::env::var_os("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
-    let path_env = std::env::var_os("PATH").unwrap_or_default();
-    resolve_in_path(program, &path_env, &extensions)
+    resolve_in_path(program, path_env, &extensions)
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn resolve_program(program: &str) -> Option<std::ffi::OsString> {
+pub fn resolve_program_in(program: &str, path_env: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
     use std::path::Path;
 
     let path = Path::new(program);
     if path.components().count() > 1 {
         return path.is_file().then(|| path.as_os_str().to_os_string());
     }
-    let path_env = std::env::var_os("PATH")?;
-    for directory in std::env::split_paths(&path_env) {
+    for directory in std::env::split_paths(path_env) {
         let candidate = directory.join(path);
         if candidate.is_file() {
             return Some(candidate.into_os_string());
