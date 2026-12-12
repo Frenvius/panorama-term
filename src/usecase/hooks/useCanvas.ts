@@ -510,7 +510,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
   }, []);
 
   const addChatTile = React.useCallback(
-    (at?: { x: number; y: number }, cwd?: string, resume?: { provider: ChatProvider; providerSessionId: string }) => {
+    (at?: { x: number; y: number }, cwd?: string, resume?: { provider: ChatProvider; providerSessionId: string }, sessionId?: string) => {
       setView((v) => {
         const cx = at ? at.x : (window.innerWidth / 2 - v.x) / v.k;
         const cy = at ? at.y : ((window.innerHeight - TOOLBAR_HEIGHT) / 2 - v.y) / v.k;
@@ -526,6 +526,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
             height,
             ...(cwd ? { cwd } : {}),
             ...(resume ? { chatResumeProvider: resume.provider, chatResumeId: resume.providerSessionId } : {}),
+            ...(sessionId ? { chatSessionId: sessionId } : {}),
             zIndex: prev.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1
           };
           const framePath = framesRef.current.find((f) => f.path && tileInFrame(f, tile))?.path;

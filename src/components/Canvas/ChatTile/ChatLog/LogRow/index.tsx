@@ -9,6 +9,7 @@ import UserImage from '../UserImage';
 import InlineDiff from '../InlineDiff';
 import styles from './styles.module.scss';
 import TurnDiff from '../TurnDiff';
+import { highlightNodes, highlightText } from '../highlight';
 import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
@@ -34,6 +35,8 @@ interface LogRowProps {
   sessionId: string | null;
   selected: boolean;
   expanded: boolean;
+  findQuery?: string;
+  findActive?: boolean;
   questionAnswer: Record<string, string[]> | undefined;
   onSelect: (id: string) => void;
   onToggleExpand: (id: string) => void;
@@ -59,29 +62,33 @@ const SLOTS = {
 
 interface MarkdownBlockProps {
   text: string;
+  query?: string;
+  active?: boolean;
 }
 
 interface MarkdownTextProps {
   text: string;
+  query?: string;
+  active?: boolean;
 }
 
-const MarkdownBlock = React.memo(({ text }: MarkdownBlockProps) => {
-  const nodes = React.useMemo(() => renderMarkdown(text, SLOTS), [text]);
+const MarkdownBlock = React.memo(({ text, query, active }: MarkdownBlockProps) => {
+  const nodes = React.useMemo(() => highlightNodes(renderMarkdown(text, SLOTS), query, active), [text, query, active]);
   return <>{nodes}</>;
 });
 
-const MarkdownText = ({ text }: MarkdownTextProps) => {
+const MarkdownText = ({ text, query, active }: MarkdownTextProps) => {
   const blocks = React.useMemo(() => splitMarkdownBlocks(text), [text]);
   return (
     <div className={styles.markdown}>
       {blocks.map((block, index) => (
-        <MarkdownBlock key={index} text={block} />
+        <MarkdownBlock key={index} text={block} query={query} active={active} />
       ))}
     </div>
   );
 };
 
-const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswer, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
+const LogRow = ({ row, cwd, sessionId, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
@@ -161,7 +168,7 @@ const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswer, onSel
       <div className={styles.userBody}>
         <span className={styles.userPrompt}>❯</span>
         <div className={styles.userContent}>
-          <div className={styles.userText}>{row.text}</div>
+          <div className={styles.userText}>{highlightText(row.text, findQuery, findActive)}</div>
           {row.images.length > 0 && (
             <div className={styles.userImages}>
               {row.images.map((path) => (
@@ -177,7 +184,7 @@ const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswer, onSel
       <div className={styles.gutterRow}>
         <span className={styles.bulletAssistant}>●</span>
         <div className={styles.gutterContent}>
-          <MarkdownText text={row.text} />
+          <MarkdownText text={row.text} query={findQuery} active={findActive} />
         </div>
       </div>
     );
@@ -242,20 +249,20 @@ const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswer, onSel
               className={`${styles.toolHeader} ${styles.toolHeaderButton}`}
               onClick={hasInlineDiff ? toggleDiffClick : toggleExpandClick}
             >
-              <span className={styles.toolName}>{row.title}</span>
-              {mainArg && <span className={styles.toolArg}>({mainArg})</span>}
+              <span className={styles.toolName}>{highlightText(row.title, findQuery, findActive)}</span>
+              {mainArg && <span className={styles.toolArg}>({highlightText(mainArg, findQuery, findActive)})</span>}
               <ChevronRight size={12} className={open ? `${styles.toolChevron} ${styles.toolChevronOpen}` : styles.toolChevron} />
             </button>
           ) : (
             <div className={styles.toolHeader}>
-              <span className={styles.toolName}>{row.title}</span>
-              {mainArg && <span className={styles.toolArg}>({mainArg})</span>}
+              <span className={styles.toolName}>{highlightText(row.title, findQuery, findActive)}</span>
+              {mainArg && <span className={styles.toolArg}>({highlightText(mainArg, findQuery, findActive)})</span>}
             </div>
           )}
           {summary && (
             <div className={isError ? styles.toolSummaryError : styles.toolSummary}>
               <span className={styles.summaryTree}>{'└ '}</span>
-              {summary}
+              {highlightText(summary, findQuery, findActive)}
             </div>
           )}
           {hasInlineDiff && !diffHidden && (

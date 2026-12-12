@@ -1,8 +1,8 @@
-import type { ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
+import type { ChatSessionEvent, ChatWireEvent } from '~/domain/interfaces/chatSession.interface';
 
 import { describe, expect, test } from 'bun:test';
 
-import { appendChatEvent, buildChatRows, createChatRowsBuilder, foldChatState } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq, foldChatState } from '~/usecase/converter/chatSession.converter';
 
 describe('buildChatRows reasoning', () => {
   test('merges thinking deltas of one message into a single row', () => {
@@ -183,6 +183,25 @@ describe('createChatRowsBuilder', () => {
     const rowsA = first(a);
     second(b);
     expect(first(a)).toBe(rowsA);
+  });
+});
+
+describe('focusRowIdForSeq', () => {
+  const wires: ChatWireEvent[] = [
+    { seq: 1, event: { type: 'user_message', text: 'first' } },
+    { seq: 2, event: { type: 'assistant_message', message_id: 'm1', text: 'reply' } },
+    { seq: 3, event: { type: 'user_message', text: 'second' } }
+  ];
+
+  test('resolves assistant and user message rows by seq', () => {
+    expect(focusRowIdForSeq(wires, 1)).toBe('u0');
+    expect(focusRowIdForSeq(wires, 2)).toBe('am1');
+    expect(focusRowIdForSeq(wires, 3)).toBe('u2');
+  });
+
+  test('returns null for unknown seq and non-message events', () => {
+    expect(focusRowIdForSeq(wires, 99)).toBeNull();
+    expect(focusRowIdForSeq([{ seq: 4, event: { type: 'turn_started' } }], 4)).toBeNull();
   });
 });
 

@@ -1,4 +1,4 @@
-import type { ChatAgentSelection, ChatCatalog, ChatPermissionMode, ChatProvider, ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatCatalog, ChatPermissionMode, ChatProvider, ChatHistoryEntry, ChatSession, ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
@@ -8,16 +8,19 @@ import { getChatCatalog, getChatPrefs, postChatPrefs } from '~/adapter/chatSessi
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import PromptBar from '~/components/commons/PromptBar';
 import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
+import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
 import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
-import { chatDiffStat } from '~/usecase/util/chatFormat';
+import { chatDiffStat, lastAssistantText, notificationPreview, rowSearchText } from '~/usecase/util/chatFormat';
 import { getBinding, matchCombo } from '~/usecase/util/keybindings';
+import { isTileWatching } from '~/usecase/util/tileWatch';
 import ChatLog from './ChatLog';
 import ChatQueue from './ChatQueue';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
-import type { ChatHandoff, ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
+import { OPEN_CHAT_TILE_EVENT } from './types';
+import type { ChatFindActions, ChatFindState, ChatHandoff, OpenChatTileRequest, ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
 import styles from './styles.module.scss';
 
 const DEFAULT_SELECTION: ChatAgentSelection = {
@@ -32,8 +35,50 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
-  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, close, viewingSubagent, viewSubagent, questionAnswers } =
-    useChatSession();
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const activeRef = React.useRef(active);
+  activeRef.current = active;
+  const sessionRef = React.useRef<ChatSession | null>(null);
+  const lastAssistantRef = React.useRef('');
+
+  const isWatching = React.useCallback((): boolean => isTileWatching(rootRef.current, activeRef.current), []);
+
+  const notifyTitle = (): string | undefined => {
+    const provider = sessionRef.current?.provider;
+    return provider ? PROVIDER_LABEL[provider] : undefined;
+  };
+
+  const onForked = React.useCallback(
+    (sessionId: string) => {
+      const request: OpenChatTileRequest = { sessionId, cwd: tile.cwd, nearTileId: tile.id };
+      window.dispatchEvent(new CustomEvent<OpenChatTileRequest>(OPEN_CHAT_TILE_EVENT, { detail: request }));
+    },
+    [tile.cwd, tile.id]
+  );
+
+  const onChatEvents = React.useCallback(
+    (events: ChatSessionEvent[]) => {
+      for (const event of events) {
+        if (isWatching()) return;
+        if (event.type === 'turn_completed') {
+          const text = notificationPreview(lastAssistantText(events) || lastAssistantRef.current);
+          notifyClaude(tile.id, 'finished', text || undefined, notifyTitle());
+        } else if (event.type === 'permission_requested') {
+          const text = notificationPreview([event.title, event.detail].filter(Boolean).join(': '));
+          notifyClaude(tile.id, 'permission', text || undefined, notifyTitle());
+        } else if (event.type === 'question_requested') {
+          const question = event.questions[0];
+          const text = notificationPreview(question ? (question.header ? `${question.header}: ${question.question}` : question.question) : '');
+          notifyClaude(tile.id, 'permission', text || undefined, notifyTitle());
+        }
+      }
+    },
+    [isWatching, tile.id]
+  );
+
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
+    useChatSession({ onForked, onEvents: onChatEvents });
+  sessionRef.current = session;
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
   const [favorites, setFavorites] = React.useState<string[]>([]);
@@ -42,6 +87,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   const [prefsReady, setPrefsReady] = React.useState(false);
   const [revertRowId, setRevertRowId] = React.useState<string | null>(null);
+  const [findOpen, setFindOpen] = React.useState(false);
+  const [findQuery, setFindQuery] = React.useState('');
+  const [findCurrent, setFindCurrent] = React.useState(0);
+  const [findFocusKey, setFindFocusKey] = React.useState(0);
 
   const controllerRef = React.useRef<PromptEditorController | null>(null);
   const scrollToBottomRef = React.useRef<(() => void) | null>(null);
@@ -169,6 +218,66 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     writeClipboard(rowCopyText(row));
   }, []);
 
+  React.useEffect(() => {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (row.kind === 'assistant' && row.text.trim()) {
+        lastAssistantRef.current = row.text;
+        return;
+      }
+    }
+  }, [rows]);
+
+  const findMatches = React.useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!findOpen || !q) return [];
+    const ids: string[] = [];
+    for (const row of rows) {
+      if (rowSearchText(row).toLowerCase().includes(q)) ids.push(row.id);
+    }
+    return ids;
+  }, [findOpen, findQuery, rows]);
+
+  const findMatchIds = React.useMemo(() => new Set(findMatches), [findMatches]);
+
+  const clampedCurrent = findMatches.length === 0 ? 0 : Math.min(findCurrent, findMatches.length - 1);
+  const findCurrentRowId = findMatches[clampedCurrent] ?? null;
+
+  const openFind = React.useCallback(() => {
+    setFindOpen(true);
+    setFindCurrent(0);
+    setFindFocusKey((k) => k + 1);
+  }, []);
+
+  const closeFind = React.useCallback(() => {
+    setFindOpen(false);
+    setFindQuery('');
+    setFindCurrent(0);
+  }, []);
+
+  const changeFindQuery = React.useCallback((query: string) => {
+    setFindQuery(query);
+    setFindCurrent(0);
+  }, []);
+
+  const stepFind = React.useCallback(
+    (delta: number) => {
+      if (findMatches.length === 0) return;
+      setFindCurrent((prev) => {
+        const base = Math.min(prev, findMatches.length - 1);
+        return (base + delta + findMatches.length) % findMatches.length;
+      });
+    },
+    [findMatches.length]
+  );
+
+  const forkSelected = React.useCallback(() => {
+    if (session?.status === 'running' || session?.status === 'awaiting_permission') return;
+    const row = rows.find((r) => r.id === selectedRowId);
+    if (!row || (row.kind !== 'user' && row.kind !== 'turn')) return;
+    fork(row.turn);
+  }, [session, rows, selectedRowId, fork]);
+
   const focusComposer = React.useCallback(() => {
     controllerRef.current?.focus(false);
   }, []);
@@ -221,8 +330,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   }, [rows]);
 
   const sendMessage = React.useCallback(
-    (text: string, images: string[]) => send(text, images, selection),
-    [send, selection]
+    (text: string, images: string[]) => {
+      const ok = send(text, images, selection);
+      if (ok) clearNotify(tile.id);
+      return ok;
+    },
+    [send, selection, tile.id]
   );
 
   const newChat = React.useCallback(() => {
@@ -238,9 +351,17 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [onPatchTile, restart, tile.cwd, selection]
   );
 
+  const openSession = React.useCallback(
+    (sessionId: string, seq: number) => {
+      onPatchTile({ chatSessionId: sessionId, autoTitle: undefined });
+      restart({ cwd: tile.cwd ?? '', selection, sessionId, focusSeq: seq });
+    },
+    [onPatchTile, restart, tile.cwd, selection]
+  );
+
   React.useEffect(() => {
-    if (controlsRef) controlsRef.current = { newChat, resume: resumeChat };
-  }, [controlsRef, newChat, resumeChat]);
+    if (controlsRef) controlsRef.current = { newChat, resume: resumeChat, openSession };
+  }, [controlsRef, newChat, resumeChat, openSession]);
 
   const onDiffRef = React.useRef(onDiff);
   React.useEffect(() => {
@@ -284,6 +405,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   const onTileKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement;
+    if (matchCombo(e.nativeEvent, getBinding('chat.find'))) {
+      e.preventDefault();
+      openFind();
+      return;
+    }
     if (target.closest('[data-chat-composer]') || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
     const key = e.key;
     if (key === 'k' || key === 'ArrowUp') {
@@ -311,6 +437,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       startRevert();
       return;
     }
+    if (matchCombo(e.nativeEvent, getBinding('chat.fork'))) {
+      e.preventDefault();
+      forkSelected();
+      return;
+    }
     if (key === 'y') {
       e.preventDefault();
       resolvePending('allow', pendingPermissionRow?.title === 'ExitPlanMode' ? 'accept_edits' : undefined);
@@ -328,6 +459,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       return;
     }
     if (key === 'Escape') {
+      if (findOpen) {
+        e.preventDefault();
+        closeFind();
+        return;
+      }
       if (revertRowId !== null) {
         e.preventDefault();
         cancelRevert();
@@ -410,8 +546,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     focusComposer
   };
 
+  const find: ChatFindState = { open: findOpen, query: findQuery, current: clampedCurrent, currentRowId: findCurrentRowId, matchIds: findMatchIds, focusKey: findFocusKey };
+  const findActions: ChatFindActions = { onQuery: changeFindQuery, onStep: stepFind, onClose: closeFind };
+
   return (
     <div
+      ref={rootRef}
       className={styles.root}
       data-chat-tile={tile.id}
       tabIndex={0}
@@ -421,7 +561,15 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       onDragOver={preventDragDefault}
       onDrop={preventDragDefault}
     >
-      <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} scrollToBottomRef={scrollToBottomRef} />
+      <ChatLog
+        chat={context}
+        find={find}
+        findActions={findActions}
+        focusRowId={focusRowId}
+        onToggleExpand={toggleExpand}
+        onSelectRow={setSelectedRowId}
+        scrollToBottomRef={scrollToBottomRef}
+      />
       <ChatStatus chat={context} accountLabel={accountLabel} />
       {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />

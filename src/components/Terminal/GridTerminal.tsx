@@ -14,6 +14,7 @@ import { keyToBytes } from '~/usecase/util/terminalKeys';
 import { forgetFrame, recallFrame, rememberFrame } from '~/usecase/util/frameCache';
 import { hasAgentUi } from '~/components/Terminal/AgentBar/parse';
 import { createAgentNotifier } from '~/usecase/util/agentNotify';
+import { isTileWatching } from '~/usecase/util/tileWatch';
 import { mergeClaudeState } from '~/usecase/util/claudeState';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
 import { resumeCommand } from '~/usecase/util/agentHistory';
@@ -284,18 +285,7 @@ const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows
     el?.focus({ preventScroll: true });
   }, []);
 
-  const isWatching = React.useCallback((): boolean => {
-    const rect = termRef.current?.getBoundingClientRect();
-    let inView = false;
-    if (rect && rect.width > 0 && rect.height > 0) {
-      const visW = Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0);
-      const visH = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
-      const visArea = Math.max(0, visW) * Math.max(0, visH);
-      inView = visArea / (rect.width * rect.height) >= 0.5;
-    }
-    const onScreen = !document.hidden && document.hasFocus();
-    return activeRef.current && inView && onScreen;
-  }, []);
+  const isWatching = React.useCallback((): boolean => isTileWatching(termRef.current, activeRef.current), []);
 
   const notifier = React.useMemo(
     () =>

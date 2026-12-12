@@ -13,13 +13,19 @@ import React from 'react';
 
 import { turnDiffService } from '~/usecase/service/turnDiff.service';
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
-import { appendChatEvent, createChatRowsBuilder, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatOpenParams {
   sessionId?: string;
   cwd: string;
   selection?: ChatAgentSelection;
   resume?: { provider: ChatProvider; providerSessionId: string };
+  focusSeq?: number;
+}
+
+export interface ChatSessionCallbacks {
+  onForked?: (sessionId: string) => void;
+  onEvents?: (events: ChatSessionEvent[]) => void;
 }
 
 export type ChatQuestionAnswers = Record<string, Record<string, string[]>>;
@@ -47,10 +53,12 @@ export interface UseChatSessionResult {
   sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
   revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
   sendCompact: () => boolean;
+  fork: (turn: number) => void;
   stop: () => void;
   close: () => void;
   viewingSubagent: string;
   viewSubagent: (id: string) => void;
+  focusRowId: string | null;
 }
 
 const MAX_RECONNECT_DELAY = 15000;
@@ -68,7 +76,7 @@ const deriveStamps = (wires: ChatWireEvent[]): TurnStamp[] => {
   return stamps;
 };
 
-export const useChatSession = (): UseChatSessionResult => {
+export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSessionResult => {
   const [session, setSession] = React.useState<ChatSession | null>(null);
   const [events, setEvents] = React.useState<ChatSessionEvent[]>([]);
   const [stamps, setStamps] = React.useState<TurnStamp[]>([]);
@@ -79,7 +87,10 @@ export const useChatSession = (): UseChatSessionResult => {
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
   const [restoredPrompt, setRestoredPrompt] = React.useState<{ text: string } | null>(null);
   const [questionAnswers, setQuestionAnswers] = React.useState<ChatQuestionAnswers>({});
+  const [focusRowId, setFocusRowId] = React.useState<string | null>(null);
 
+  const callbacksRef = React.useRef(callbacks);
+  callbacksRef.current = callbacks;
   const wsRef = React.useRef<WebSocket | null>(null);
   const paramsRef = React.useRef<ChatOpenParams | null>(null);
   const sessionIdRef = React.useRef<string | null>(null);
@@ -92,6 +103,7 @@ export const useChatSession = (): UseChatSessionResult => {
   const lastSeqRef = React.useRef(0);
   const pendingRef = React.useRef<ChatSessionEvent[]>([]);
   const rafRef = React.useRef<number | null>(null);
+  const focusSeqRef = React.useRef<number | null>(null);
 
   const flushPending = React.useCallback(() => {
     rafRef.current = null;
@@ -99,6 +111,7 @@ export const useChatSession = (): UseChatSessionResult => {
     if (batch.length === 0) return;
     pendingRef.current = [];
     setEvents((prev) => batch.reduce(appendChatEvent, prev));
+    callbacksRef.current?.onEvents?.(batch);
     let nextStamps = stampsRef.current;
     let running: number | null | undefined;
     for (const event of batch) {
@@ -158,6 +171,13 @@ export const useChatSession = (): UseChatSessionResult => {
           setError(null);
           setConnected(true);
           attemptRef.current = 0;
+          if (frame.full && focusSeqRef.current !== null) {
+            const rowId = focusRowIdForSeq(frame.events, focusSeqRef.current);
+            if (rowId !== null) {
+              focusSeqRef.current = null;
+              setFocusRowId(rowId);
+            }
+          }
         } else if (frame.type === 'events') {
           for (const wire of frame.events) {
             if (wire.seq != null) {
@@ -178,6 +198,8 @@ export const useChatSession = (): UseChatSessionResult => {
         } else if (frame.type === 'reverted') {
           if (sessionIdRef.current) turnDiffService.invalidate(sessionIdRef.current);
           setRestoredPrompt({ text: frame.prompt });
+        } else if (frame.type === 'forked') {
+          callbacksRef.current?.onForked?.(frame.sessionId);
         }
       },
       onClose: () => {
@@ -206,6 +228,7 @@ export const useChatSession = (): UseChatSessionResult => {
   const open = React.useCallback(
     (params: ChatOpenParams) => {
       paramsRef.current = params;
+      focusSeqRef.current = params.focusSeq ?? null;
       if (sessionIdRef.current) params.sessionId = sessionIdRef.current;
       if (timerRef.current) clearTimeout(timerRef.current);
       if (wsRef.current) {
@@ -232,7 +255,8 @@ export const useChatSession = (): UseChatSessionResult => {
       setQueue([]);
       setRestoredPrompt(null);
       setQuestionAnswers({});
-      open({ cwd: params.cwd, selection: params.selection });
+      setFocusRowId(null);
+      open(params);
     },
     [open, cancelPending]
   );
@@ -301,6 +325,12 @@ export const useChatSession = (): UseChatSessionResult => {
     return sendChatFrame(ws, { type: 'compact' });
   }, []);
 
+  const fork = React.useCallback((turn: number) => {
+    const ws = wsRef.current;
+    if (!ws) return;
+    sendChatFrame(ws, { type: 'fork', turn });
+  }, []);
+
   const stop = React.useCallback(() => {
     const ws = wsRef.current;
     if (!ws) return;
@@ -359,9 +389,11 @@ export const useChatSession = (): UseChatSessionResult => {
     sendAnswer,
     revert,
     sendCompact,
+    fork,
     stop,
     close,
     viewingSubagent: viewing,
-    viewSubagent
+    viewSubagent,
+    focusRowId
   };
 };

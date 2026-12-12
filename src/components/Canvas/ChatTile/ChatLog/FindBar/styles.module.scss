@@ -1,0 +1,54 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  margin: 0 8px 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-1);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 30%, transparent);
+  font-size: 12px;
+  color: var(--text-1);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+
+  &::placeholder {
+    color: var(--text-dim);
+  }
+}
+
+.counter {
+  color: var(--text-dim);
+  font-size: 11px;
+  min-width: 48px;
+  text-align: right;
+  user-select: none;
+}
+
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  padding: 2px;
+  border-radius: 2px;
+  line-height: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-1);
+    background: var(--hover-2);
+  }
+}

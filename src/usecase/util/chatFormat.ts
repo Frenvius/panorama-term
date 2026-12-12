@@ -1,6 +1,6 @@
 import type { DiffLine } from '~/usecase/util/chatDiff';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
-import type { ChatErrorClass, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
+import type { ChatErrorClass, ChatSessionEvent, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
 
 import { MAX_DIFF_ROWS } from '~/usecase/util/chatDiff';
 
@@ -184,6 +184,47 @@ export const patchDiffLines = (patch: string, maxRows: number = MAX_DIFF_ROWS): 
   }
   const overflow = Math.max(0, lines.length - maxRows);
   return { lines: lines.slice(0, maxRows), overflow };
+};
+
+export const rowSearchText = (row: ChatLogRow): string => {
+  switch (row.kind) {
+    case 'user':
+      return row.text;
+    case 'assistant':
+      return row.text;
+    case 'tool': {
+      const summary = row.status === 'running' ? '' : toolResultSummary(row.title, row.toolKind, row.input, row.output, row.status === 'error');
+      return `${row.title} ${summary}`;
+    }
+    default:
+      return '';
+  }
+};
+
+export const lastAssistantText = (events: ChatSessionEvent[]): string => {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === 'assistant_message') {
+      if (event.text.trim()) return event.text;
+      continue;
+    }
+    if (event.type === 'assistant_text_delta') {
+      let text = '';
+      let at = i;
+      while (at >= 0 && events[at].type === 'assistant_text_delta') {
+        const delta = events[at];
+        if (delta.type === 'assistant_text_delta') text = delta.text + text;
+        at--;
+      }
+      if (text.trim()) return text;
+    }
+  }
+  return '';
+};
+
+export const notificationPreview = (text: string): string => {
+  const clean = text.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean.length > 200 ? `${clean.slice(0, 197)}...` : clean;
 };
 
 export const errorHint = (errorClass: ChatErrorClass | null, resetsAt: number | null): string => {
