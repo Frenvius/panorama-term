@@ -59,7 +59,53 @@ export const appendChatEvent = (events: ChatSessionEvent[], event: ChatSessionEv
   return [...events, event];
 };
 
+interface RowsCache {
+  events: ChatSessionEvent[];
+  stamps: TurnStamp[] | undefined;
+  rows: ChatLogRow[];
+}
+
+let rowsCache: RowsCache | null = null;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const sameValue = (left: unknown, right: unknown): boolean => {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, index) => sameValue(item, right[index]));
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every((key) => Object.is(left[key], right[key]));
+  }
+  return Object.is(left, right);
+};
+
+const sameRow = (left: ChatLogRow, right: ChatLogRow): boolean => {
+  if (left === right) return true;
+  if (left.id !== right.id || left.kind !== right.kind) return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  return keys.every((key) => sameValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
+};
+
+const reuseRows = (rows: ChatLogRow[], previous: ChatLogRow[] | null): ChatLogRow[] => {
+  if (previous === null) return rows;
+  const byId = new Map(previous.map((row): [string, ChatLogRow] => [row.id, row]));
+  return rows.map((row) => {
+    const old = byId.get(row.id);
+    return old !== undefined && sameRow(old, row) ? old : row;
+  });
+};
+
 export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): ChatLogRow[] => {
+  if (rowsCache !== null && rowsCache.events === events && rowsCache.stamps === stamps) return rowsCache.rows;
+  const rows = reuseRows(computeChatRows(events, stamps), rowsCache?.rows ?? null);
+  rowsCache = { events, stamps, rows };
+  return rows;
+};
+
+const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): ChatLogRow[] => {
   const rows: ChatLogRow[] = [];
   const byMessage = new Map<string, number>();
   const byCall = new Map<string, number>();

@@ -1,13 +1,15 @@
+import type { VirtualItem } from '@tanstack/react-virtual';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
-import type { ChatTileContext } from '../types';
+import type { ChatPermissionWireDecision, ChatTileContext } from '../types';
 
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 
-import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 import LogRow from './LogRow';
-import HandoffNotice from './HandoffNotice';
 import styles from './styles.module.scss';
+import HandoffNotice from './HandoffNotice';
+import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 
 interface ChatLogProps {
   chat: ChatTileContext;
@@ -17,7 +19,9 @@ interface ChatLogProps {
 }
 
 const TAIL_THRESHOLD = 24;
-const STICKY_JUMP_GAP = 8;
+const OVERSCAN = 8;
+const ESTIMATED_ITEM_HEIGHT = 40;
+const LIST_TOP_OFFSET = 8;
 
 type DisplayItem =
   | { kind: 'row'; row: ChatLogRow }
@@ -66,7 +70,6 @@ const buildDisplayItems = (rows: ChatLogRow[]): DisplayItem[] => {
 const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatLogProps) => {
   const { rows, selectedRowId, expandedIds, session } = chat;
   const cwd = session?.cwd ?? '';
-  const isRunning = session?.status === 'running';
   const hasHandoff = chat.handoff !== null;
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -74,6 +77,63 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   const [atBottom, setAtBottom] = React.useState(true);
   const [stickyPromptId, setStickyPromptId] = React.useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = React.useState<Set<string>>(new Set());
+
+  const displayItems = React.useMemo(() => buildDisplayItems(rows), [rows]);
+
+  const userRowItems = React.useMemo(() => {
+    const items: { id: string; index: number }[] = [];
+    displayItems.forEach((item, index) => {
+      if (item.kind === 'row' && item.row.kind === 'user') items.push({ id: item.row.id, index });
+    });
+    return items;
+  }, [displayItems]);
+
+  const rowItemIndex = React.useMemo(() => {
+    const index = new Map<string, number>();
+    displayItems.forEach((item, at) => {
+      if (item.kind === 'row') index.set(item.row.id, at);
+      else for (const row of item.rows) index.set(row.id, at);
+    });
+    return index;
+  }, [displayItems]);
+
+  const rowItemIndexRef = React.useRef(rowItemIndex);
+  React.useEffect(() => {
+    rowItemIndexRef.current = rowItemIndex;
+  }, [rowItemIndex]);
+
+  const resolvePendingRef = React.useRef(chat.resolvePending);
+  React.useEffect(() => {
+    resolvePendingRef.current = chat.resolvePending;
+  }, [chat.resolvePending]);
+
+  const resolvePermission = React.useCallback(
+    (decision: ChatPermissionWireDecision) => resolvePendingRef.current(decision),
+    []
+  );
+
+  const getItemKey = React.useCallback(
+    (index: number): string | number => {
+      const item = displayItems[index];
+      if (item === undefined) return index;
+      if (item.kind === 'row') return item.row.id;
+      return item.id;
+    },
+    [displayItems]
+  );
+
+  const measureItem = React.useCallback((element: HTMLElement) => element.offsetHeight, []);
+
+  const virtualizer = useVirtualizer({
+    count: displayItems.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ESTIMATED_ITEM_HEIGHT,
+    measureElement: measureItem,
+    getItemKey,
+    overscan: OVERSCAN
+  });
+
+  const virtualItems = virtualizer.getVirtualItems();
 
   const scrollToBottom = React.useCallback(() => {
     const el = scrollRef.current;
@@ -87,20 +147,23 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     scrollToBottomRef.current = scrollToBottom;
   }, [scrollToBottom, scrollToBottomRef]);
 
-  const userRows = React.useMemo(() => rows.filter((row) => row.kind === 'user'), [rows]);
-
   const updateStickyPrompt = React.useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    let passed: ChatLogRow | null = null;
-    for (const row of userRows) {
-      const node = el.querySelector<HTMLElement>(`[data-row-id="${row.id}"]`);
-      if (!node) continue;
-      if (node.offsetTop + node.offsetHeight > el.scrollTop) break;
-      passed = row;
+    const scrollTop = el.scrollTop;
+    const firstRendered = virtualItems.length > 0 ? virtualItems[0].index : 0;
+    const rendered = new Map(virtualItems.map((item): [number, VirtualItem] => [item.index, item]));
+    let passed: string | null = null;
+    for (const { id, index } of userRowItems) {
+      if (index < firstRendered) {
+        passed = id;
+        continue;
+      }
+      const item = rendered.get(index);
+      if (item !== undefined && LIST_TOP_OFFSET + item.end <= scrollTop) passed = id;
     }
-    setStickyPromptId(passed?.id ?? null);
-  }, [userRows]);
+    setStickyPromptId(passed);
+  }, [userRowItems, virtualItems]);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -113,23 +176,35 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   };
 
   const jumpToStickyPrompt = () => {
-    const el = scrollRef.current;
-    const node = el?.querySelector<HTMLElement>(`[data-row-id="${stickyPromptId}"]`);
-    if (!el || !node) return;
-    el.scrollTop = node.offsetTop - STICKY_JUMP_GAP;
+    if (stickyPromptId === null) return;
+    const index = rowItemIndexRef.current.get(stickyPromptId);
+    if (index === undefined) return;
+    virtualizer.scrollToIndex(index, { align: 'start' });
   };
 
   React.useEffect(() => {
+    if (!followRef.current) return;
     const el = scrollRef.current;
-    if (!el || !followRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [rows, isRunning, hasHandoff]);
+    if (!el) return;
+    if (displayItems.length === 0) {
+      el.scrollTop = 0;
+      return;
+    }
+    virtualizer.scrollToIndex(displayItems.length - 1, { align: 'end' });
+  }, [displayItems.length, virtualItems, hasHandoff, virtualizer]);
 
   React.useEffect(() => {
     updateStickyPrompt();
   }, [updateStickyPrompt, expandedIds, expandedGroupIds]);
 
-  const stickyPrompt = userRows.find((row) => row.id === stickyPromptId);
+  React.useEffect(() => {
+    if (selectedRowId === null) return;
+    const index = rowItemIndexRef.current.get(selectedRowId);
+    if (index === undefined) return;
+    virtualizer.scrollToIndex(index, { align: 'auto' });
+  }, [selectedRowId, virtualizer]);
+
+  const stickyPrompt = stickyPromptId === null ? null : rows.find((row) => row.id === stickyPromptId) ?? null;
 
   const toggleGroup = React.useCallback((groupId: string) => {
     setExpandedGroupIds((prev) => {
@@ -140,8 +215,6 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     });
   }, []);
 
-  const displayItems = React.useMemo(() => buildDisplayItems(rows), [rows]);
-
   const renderRow = (row: ChatLogRow) => (
     <LogRow
       key={row.id}
@@ -149,18 +222,17 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
       cwd={cwd}
       selected={row.id === selectedRowId}
       expanded={expandedIds.has(row.id)}
-      onSelect={() => onSelectRow(row.id)}
-      onToggleExpand={() => onToggleExpand(row.id)}
-      onCopy={() => chat.copyRow(row)}
-      onResolve={chat.resolvePending}
+      onSelect={onSelectRow}
+      onToggleExpand={onToggleExpand}
+      onCopy={chat.copyRow}
+      onResolve={resolvePermission}
     />
   );
 
-  const renderItem = (item: DisplayItem) => {
-    if (item.kind === 'row') return renderRow(item.row);
+  const renderGroup = (item: Extract<DisplayItem, { kind: 'group' }>) => {
     const isExpanded = expandedGroupIds.has(item.id);
     return (
-      <div key={item.id}>
+      <div>
         <button
           type="button"
           aria-expanded={isExpanded}
@@ -176,6 +248,22 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     );
   };
 
+  const renderVirtualItem = (item: VirtualItem) => {
+    const display = displayItems[item.index];
+    if (!display) return null;
+    return (
+      <div
+        key={item.key}
+        ref={virtualizer.measureElement}
+        data-index={item.index}
+        className={styles.virtualItem}
+        style={{ transform: `translateY(${item.start}px)` }}
+      >
+        {display.kind === 'row' ? renderRow(display.row) : renderGroup(display)}
+      </div>
+    );
+  };
+
   return (
     <div ref={scrollRef} className={styles.log} onScroll={onScroll}>
       <div className={styles.stickyAnchor}>
@@ -186,7 +274,9 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
           </button>
         )}
       </div>
-      {displayItems.map((item) => renderItem(item))}
+      <div className={styles.virtualList} style={{ height: virtualizer.getTotalSize() }}>
+        {virtualItems.map(renderVirtualItem)}
+      </div>
       {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
       {!atBottom && (
         <button type="button" className={styles.jumpPill} onClick={scrollToBottom}>

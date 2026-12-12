@@ -46,9 +46,11 @@ const InlineDiff = ({ lang, lines, overflow }: InlineDiffProps) => {
   return (
     <div className={styles.diff}>
       {lines.map((line, i) => {
-        const lineTokens = line.kind === '+' ? tokens?.added[addedIndex++] : tokens?.removed[removedIndex++];
+        const lineTokens =
+          line.kind === '+' ? tokens?.added[addedIndex++] : line.kind === '-' ? tokens?.removed[removedIndex++] : undefined;
+        const lineClass = line.kind === '+' ? styles.add : line.kind === '-' ? styles.del : styles.ctx;
         return (
-          <div key={i} className={line.kind === '+' ? styles.add : styles.del}>
+          <div key={i} className={lineClass}>
             <span className={styles.marker}>{line.kind}</span>
             <span className={styles.text}>
               {lineTokens
