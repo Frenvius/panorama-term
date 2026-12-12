@@ -356,4 +356,50 @@ mod tests {
         drop(store);
         std::fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn append_events_batch_inserts_rows_with_consecutive_seqs() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let session = Session {
+            id: SessionId::new(),
+            provider: Provider::Claude,
+            cwd: "project".into(),
+            title: "batch".into(),
+            provider_session_id: None,
+            model: None,
+            account: None,
+            effort: None,
+            permission_mode: None,
+            parked_threads: Vec::new(),
+            fast: false,
+            commands: Vec::new(),
+            context: None,
+            subagents: Vec::new(),
+            shells: Vec::new(),
+            created_at: 123,
+            status: SessionStatus::Idle,
+        };
+        store.create_session(&session).unwrap();
+        let events = [
+            SessionEvent::TurnStarted,
+            SessionEvent::AssistantMessage {
+                message_id: "m".into(),
+                text: "final".into(),
+            },
+            SessionEvent::TurnInterrupted,
+        ];
+        let stored = store.append_events(session.id, &events).unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|row| row.as_ref().expect("persisted event").seq)
+                .collect::<Vec<u64>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(store.load_events(session.id).unwrap(), events.to_vec());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
 }

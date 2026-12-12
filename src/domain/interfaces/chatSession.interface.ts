@@ -121,6 +121,7 @@ export interface ChatOpenFrame {
   cwd: string;
   selection?: ChatAgentSelection;
   resume?: { provider: ChatProvider; providerSessionId: string };
+  afterSeq?: number;
 }
 
 export interface ChatSendFrame {
@@ -156,13 +157,12 @@ export interface ChatSnapshotFrame {
   session: ChatSession;
   events: ChatWireEvent[];
   queued: number;
+  full: boolean;
 }
 
-export interface ChatEventFrame {
-  type: 'event';
-  seq?: number;
-  at?: number;
-  event: ChatSessionEvent;
+export interface ChatEventsFrame {
+  type: 'events';
+  events: ChatWireEvent[];
 }
 
 export interface ChatSessionFrame {
@@ -176,7 +176,7 @@ export interface ChatErrorFrame {
   message: string;
 }
 
-export type ChatServerFrame = ChatSnapshotFrame | ChatEventFrame | ChatSessionFrame | ChatErrorFrame;
+export type ChatServerFrame = ChatSnapshotFrame | ChatEventsFrame | ChatSessionFrame | ChatErrorFrame;
 
 export interface ChatCatalogModel {
   id: string;

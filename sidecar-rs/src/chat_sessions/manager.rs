@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
     AgentSelection, ContextUsageInfo, ConversationState, Driver, DriverError, DriverSession,
@@ -22,15 +22,22 @@ use tokio::sync::broadcast;
 const CHANNEL_CAPACITY: usize = 256;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TITLE_CHARS: usize = 48;
+const COALESCE_WINDOW: Duration = Duration::from_millis(50);
+const MAX_REPLAY_GAP: usize = 2000;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WireEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    pub at: i64,
+    pub event: SessionEvent,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Frame {
-    Event {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        seq: Option<u64>,
-        at: i64,
-        event: SessionEvent,
+    Events {
+        events: Vec<WireEvent>,
     },
     Session {
         session: Session,
@@ -49,12 +56,14 @@ pub struct OpenRequest {
     pub cwd: PathBuf,
     pub selection: Option<AgentSelection>,
     pub resume: Option<(Provider, String)>,
+    pub after_seq: Option<u64>,
 }
 
 pub struct OpenOutcome {
     pub session: Session,
     pub events: Vec<StoredEvent>,
     pub queued: usize,
+    pub full: bool,
     pub rx: broadcast::Receiver<Frame>,
 }
 
@@ -143,6 +152,7 @@ impl ChatSessions {
     }
 
     pub fn open(self: &Arc<Self>, request: OpenRequest) -> Result<OpenOutcome, String> {
+        let after_seq = request.after_seq;
         let (session_id, sender) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let session_id = match request.session_id {
@@ -208,6 +218,7 @@ impl ChatSessions {
         };
 
         let events = self.load_snapshot_events(session_id)?;
+        let (events, full) = select_replay_events(events, after_seq);
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let session = inner
             .sessions
@@ -219,6 +230,7 @@ impl ChatSessions {
             session,
             events,
             queued,
+            full,
             rx: sender.subscribe(),
         })
     }
@@ -801,26 +813,30 @@ impl ChatSessions {
             }
         }
 
-        for (index, event) in batch.iter().enumerate() {
-            let stored = rows
-                .as_ref()
-                .and_then(|rows| rows.get(index))
-                .cloned()
-                .flatten();
-            let frame = match stored {
-                Some(stored) => Frame::Event {
-                    seq: Some(stored.seq),
-                    at: stored.at,
-                    event: stored.event,
-                },
-                None => Frame::Event {
-                    seq: None,
-                    at: now_ms(),
-                    event: event.clone(),
-                },
-            };
-            self.broadcast_locked(&inner, session_id, frame);
-        }
+        let wires = batch
+            .iter()
+            .enumerate()
+            .map(|(index, event)| {
+                let stored = rows
+                    .as_ref()
+                    .and_then(|rows| rows.get(index))
+                    .cloned()
+                    .flatten();
+                match stored {
+                    Some(stored) => WireEvent {
+                        seq: Some(stored.seq),
+                        at: stored.at,
+                        event: stored.event,
+                    },
+                    None => WireEvent {
+                        seq: None,
+                        at: now_ms(),
+                        event: event.clone(),
+                    },
+                }
+            })
+            .collect::<Vec<WireEvent>>();
+        self.broadcast_locked(&inner, session_id, Frame::Events { events: wires });
         if status_changed {
             self.broadcast_session_locked(&inner, session_id);
         }
@@ -884,11 +900,17 @@ impl ChatSessions {
                 reply: None,
             });
         }
-        self.broadcast_locked(inner, session_id, Frame::Event {
-            seq: None,
-            at: now_ms(),
-            event,
-        });
+        self.broadcast_locked(
+            inner,
+            session_id,
+            Frame::Events {
+                events: vec![WireEvent {
+                    seq: None,
+                    at: now_ms(),
+                    event,
+                }],
+            },
+        );
     }
 
     fn broadcast_error(&self, inner: &State, session_id: SessionId, message: String) {
@@ -1050,6 +1072,118 @@ fn is_persisted_event(event: &SessionEvent) -> bool {
     )
 }
 
+fn strip_user_handoff(event: &mut SessionEvent) {
+    if let SessionEvent::UserMessage { text, .. } = event {
+        let stripped = strip_handoff(text);
+        if stripped.len() != text.len() {
+            *text = stripped.to_string();
+        }
+    }
+}
+
+struct DeltaCoalescer {
+    pending: Vec<SessionEvent>,
+}
+
+impl DeltaCoalescer {
+    fn new() -> Self {
+        Self { pending: Vec::new() }
+    }
+
+    fn push(&mut self, event: SessionEvent) -> Vec<SessionEvent> {
+        if matches!(
+            event,
+            SessionEvent::AssistantTextDelta { .. } | SessionEvent::ToolOutputDelta { .. }
+        ) {
+            if !Self::merge_last_delta(&mut self.pending, &event) {
+                self.pending.push(event);
+            }
+            return Vec::new();
+        }
+        let mut flushed = std::mem::take(&mut self.pending);
+        flushed.push(event);
+        flushed
+    }
+
+    fn flush(&mut self) -> Vec<SessionEvent> {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn merge_last_delta(pending: &mut Vec<SessionEvent>, event: &SessionEvent) -> bool {
+        let Some(last) = pending.last_mut() else {
+            return false;
+        };
+        match (last, event) {
+            (
+                SessionEvent::AssistantTextDelta { message_id: last_id, text: last_text },
+                SessionEvent::AssistantTextDelta { message_id, text },
+            ) if last_id == message_id => {
+                last_text.push_str(text);
+                true
+            }
+            (
+                SessionEvent::ToolOutputDelta { call_id: last_id, text: last_text },
+                SessionEvent::ToolOutputDelta { call_id, text },
+            ) if last_id == call_id => {
+                last_text.push_str(text);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+fn select_replay_events(events: Vec<StoredEvent>, after_seq: Option<u64>) -> (Vec<StoredEvent>, bool) {
+    let Some(after) = after_seq else {
+        return (events, true);
+    };
+    let gap = events.iter().filter(|event| event.seq > after).count();
+    if gap > MAX_REPLAY_GAP {
+        return (events, true);
+    }
+    (
+        events.into_iter().filter(|event| event.seq > after).collect(),
+        false,
+    )
+}
+
+fn send_flush(
+    session_id: SessionId,
+    store_tx: &Sender<StoreCommand>,
+    batch_tx: &tokio::sync::mpsc::Sender<(Vec<SessionEvent>, Option<Vec<Option<StoredEvent>>>)>,
+    batch: Vec<SessionEvent>,
+) -> bool {
+    let deltas = batch
+        .iter()
+        .filter(|event| !is_persisted_event(event))
+        .cloned()
+        .collect::<Vec<SessionEvent>>();
+    let persisted = batch
+        .iter()
+        .filter(|event| is_persisted_event(event))
+        .cloned()
+        .collect::<Vec<SessionEvent>>();
+    if !deltas.is_empty() && batch_tx.blocking_send((deltas, None)).is_err() {
+        return false;
+    }
+    if persisted.is_empty() {
+        return true;
+    }
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let rows = match store_tx.send(StoreCommand::AppendEvents {
+        session_id,
+        events: persisted.clone(),
+        reply: Some(reply_tx),
+    }) {
+        Ok(()) => reply_rx.recv().ok().and_then(|result| result.ok()),
+        Err(error) => {
+            eprintln!("panorama: failed to queue session events for {session_id}: {error}");
+            None
+        }
+    };
+    batch_tx.blocking_send((persisted, rows)).is_ok()
+}
+
 fn pump_driver_events(args: PumpArgs) {
     let PumpArgs {
         session_id,
@@ -1058,36 +1192,43 @@ fn pump_driver_events(args: PumpArgs) {
         batch_tx,
         drain_tx,
     } = args;
-    while let Ok(first) = events_rx.recv() {
-        let mut batch = vec![first];
-        while let Ok(next) = events_rx.try_recv() {
-            batch.push(next);
-        }
-        for event in &mut batch {
-            if let SessionEvent::UserMessage { text, .. } = event {
-                let stripped = strip_handoff(text);
-                if stripped.len() != text.len() {
-                    *text = stripped.to_string();
-                }
-            }
-        }
-        let rows = if batch.iter().any(is_persisted_event) {
-            let (reply_tx, reply_rx) = mpsc::channel();
-            match store_tx.send(StoreCommand::AppendEvents {
-                session_id,
-                events: batch.clone(),
-                reply: Some(reply_tx),
-            }) {
-                Ok(()) => reply_rx.recv().ok().and_then(|result| result.ok()),
-                Err(error) => {
-                    eprintln!("panorama: failed to queue session events for {session_id}: {error}");
-                    None
-                }
-            }
-        } else {
-            None
+    let mut coalescer = DeltaCoalescer::new();
+    let mut disconnected = false;
+    while !disconnected {
+        let mut first = match events_rx.recv() {
+            Ok(event) => event,
+            Err(_) => break,
         };
-        if batch_tx.blocking_send((batch, rows)).is_err() {
+        strip_user_handoff(&mut first);
+        let mut ready = coalescer.push(first);
+        if ready.is_empty() {
+            let deadline = Instant::now() + COALESCE_WINDOW;
+            loop {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                match events_rx.recv_timeout(deadline - now) {
+                    Ok(mut event) => {
+                        strip_user_handoff(&mut event);
+                        ready.extend(coalescer.push(event));
+                        if !ready.is_empty() {
+                            break;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        ready.extend(coalescer.flush());
+        if ready.is_empty() {
+            continue;
+        }
+        if !send_flush(session_id, &store_tx, &batch_tx, ready) {
             break;
         }
     }
@@ -1264,4 +1405,130 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_delta(message_id: &str, text: &str) -> SessionEvent {
+        SessionEvent::AssistantTextDelta {
+            message_id: message_id.to_string(),
+            text: text.to_string(),
+        }
+    }
+
+    fn tool_delta(call_id: &str, text: &str) -> SessionEvent {
+        SessionEvent::ToolOutputDelta {
+            call_id: call_id.to_string(),
+            text: text.to_string(),
+        }
+    }
+
+    fn stored(seq: u64, event: SessionEvent) -> StoredEvent {
+        StoredEvent { seq, at: 0, event }
+    }
+
+    #[test]
+    fn coalescer_merges_consecutive_text_deltas_of_same_message() {
+        let mut coalescer = DeltaCoalescer::new();
+        assert!(coalescer.push(text_delta("m1", "he")).is_empty());
+        assert!(coalescer.push(text_delta("m1", "llo")).is_empty());
+        assert_eq!(coalescer.flush(), vec![text_delta("m1", "hello")]);
+        assert!(coalescer.flush().is_empty());
+    }
+
+    #[test]
+    fn coalescer_keeps_text_deltas_of_different_messages_separate() {
+        let mut coalescer = DeltaCoalescer::new();
+        coalescer.push(text_delta("m1", "a"));
+        coalescer.push(text_delta("m2", "b"));
+        assert_eq!(
+            coalescer.flush(),
+            vec![text_delta("m1", "a"), text_delta("m2", "b")]
+        );
+    }
+
+    #[test]
+    fn coalescer_merges_tool_output_deltas_per_call_id() {
+        let mut coalescer = DeltaCoalescer::new();
+        coalescer.push(tool_delta("c1", "ab"));
+        coalescer.push(tool_delta("c1", "cd"));
+        coalescer.push(tool_delta("c2", "ef"));
+        assert_eq!(
+            coalescer.flush(),
+            vec![tool_delta("c1", "abcd"), tool_delta("c2", "ef")]
+        );
+    }
+
+    #[test]
+    fn coalescer_flushes_pending_deltas_before_a_non_delta_event() {
+        let mut coalescer = DeltaCoalescer::new();
+        coalescer.push(text_delta("m1", "he"));
+        coalescer.push(text_delta("m1", "llo"));
+        let flushed = coalescer.push(SessionEvent::AssistantMessage {
+            message_id: "m1".to_string(),
+            text: "hello".to_string(),
+        });
+        assert_eq!(
+            flushed,
+            vec![
+                text_delta("m1", "hello"),
+                SessionEvent::AssistantMessage {
+                    message_id: "m1".to_string(),
+                    text: "hello".to_string(),
+                }
+            ]
+        );
+        assert!(coalescer.flush().is_empty());
+    }
+
+    #[test]
+    fn coalescer_passes_non_delta_events_through_without_pending_deltas() {
+        let mut coalescer = DeltaCoalescer::new();
+        let flushed = coalescer.push(SessionEvent::TurnStarted);
+        assert_eq!(flushed, vec![SessionEvent::TurnStarted]);
+        assert!(coalescer.flush().is_empty());
+    }
+
+    #[test]
+    fn replay_without_cursor_returns_full_snapshot() {
+        let events = vec![stored(1, SessionEvent::TurnStarted)];
+        let (selected, full) = select_replay_events(events.clone(), None);
+        assert!(full);
+        assert_eq!(selected.len(), 1);
+    }
+
+    #[test]
+    fn replay_with_cursor_returns_only_the_gap() {
+        let events = (1..=5)
+            .map(|seq| stored(seq, SessionEvent::TurnStarted))
+            .collect::<Vec<StoredEvent>>();
+        let (selected, full) = select_replay_events(events, Some(3));
+        assert!(!full);
+        assert_eq!(
+            selected.iter().map(|event| event.seq).collect::<Vec<u64>>(),
+            vec![4, 5]
+        );
+    }
+
+    #[test]
+    fn replay_gap_at_the_limit_is_replayed() {
+        let events = (1..=(MAX_REPLAY_GAP as u64 + 1))
+            .map(|seq| stored(seq, SessionEvent::TurnStarted))
+            .collect::<Vec<StoredEvent>>();
+        let (selected, full) = select_replay_events(events, Some(1));
+        assert!(!full);
+        assert_eq!(selected.len(), MAX_REPLAY_GAP);
+    }
+
+    #[test]
+    fn replay_falls_back_to_full_snapshot_when_gap_exceeds_the_limit() {
+        let events = (1..=(MAX_REPLAY_GAP as u64 + 2))
+            .map(|seq| stored(seq, SessionEvent::TurnStarted))
+            .collect::<Vec<StoredEvent>>();
+        let (selected, full) = select_replay_events(events, Some(0));
+        assert!(full);
+        assert_eq!(selected.len(), MAX_REPLAY_GAP + 2);
+    }
 }
