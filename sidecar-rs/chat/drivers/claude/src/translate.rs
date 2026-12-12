@@ -1,7 +1,7 @@
 use serde_json::Value;
 use chat_session::{
-    SessionEvent, ShellInfo, ShellStatus, SlashCommandInfo, SubagentInfo, SubagentStatus,
-    ToolKind, Usage,
+    CompactionTrigger, ErrorClass, RateLimitWindow, SessionEvent, ShellInfo, ShellStatus,
+    SlashCommandInfo, SubagentInfo, SubagentStatus, TodoItem, TodoStatus, ToolKind, Usage,
 };
 
 #[derive(Default)]
@@ -68,6 +68,16 @@ fn string(value: &Value) -> String {
 }
 
 fn kind(name: &str) -> ToolKind {
+    if let Some(rest) = name.strip_prefix("mcp__")
+        && let Some((server, tool)) = rest.split_once("__")
+        && !server.is_empty()
+        && !tool.is_empty()
+    {
+        return ToolKind::Mcp {
+            server: server.to_owned(),
+            tool: tool.to_owned(),
+        };
+    }
     match name {
         "Bash" => ToolKind::Command,
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::FileEdit,
@@ -76,6 +86,67 @@ fn kind(name: &str) -> ToolKind {
         "WebFetch" | "WebSearch" => ToolKind::Web,
         _ => ToolKind::Other(name.to_owned()),
     }
+}
+
+fn tool_result_output(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|block| match block["type"].as_str().unwrap_or("") {
+                "image" => "[image]".to_string(),
+                other => block["text"]
+                    .as_str()
+                    .or_else(|| block["content"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("[{other}]")),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => string(other),
+    }
+}
+
+fn todo_item(entry: &Value) -> Option<TodoItem> {
+    Some(TodoItem {
+        text: entry["content"].as_str()?.to_owned(),
+        status: match entry["status"].as_str() {
+            Some("completed") => TodoStatus::Completed,
+            Some("in_progress") => TodoStatus::InProgress,
+            _ => TodoStatus::Pending,
+        },
+    })
+}
+
+fn rate_limit_window(entry: &Value) -> Option<RateLimitWindow> {
+    entry.as_object()?;
+    Some(RateLimitWindow {
+        utilization: entry["utilization"].as_f64().unwrap_or(0.0) as f32,
+        resets_at: entry["resetsAt"].as_i64(),
+    })
+}
+
+fn compaction_trigger(value: &Value) -> Option<CompactionTrigger> {
+    match value["trigger"].as_str() {
+        Some("manual") => Some(CompactionTrigger::Manual),
+        Some("auto") => Some(CompactionTrigger::Auto),
+        _ => None,
+    }
+}
+
+fn classify_error(value: &Value, message: &str) -> (ErrorClass, Option<i64>) {
+    let status = value["api_error_status"].as_i64().unwrap_or(0);
+    let lower = message.to_lowercase();
+    if status == 429 || lower.contains("usage limit") || lower.contains("rate limit") {
+        return (ErrorClass::UsageLimit, value["resets_at"].as_i64());
+    }
+    if status == 401 || lower.contains("authentication") {
+        return (ErrorClass::Auth, None);
+    }
+    if lower.contains("prompt is too long") || lower.contains("prompt_too_long") {
+        return (ErrorClass::PromptTooLong, None);
+    }
+    (ErrorClass::ProviderError, None)
 }
 
 impl Translator {
@@ -89,6 +160,8 @@ impl Translator {
             Err(error) => {
                 return vec![SessionEvent::Error {
                     message: format!("Invalid Claude output: {error}"),
+                    class: None,
+                    resets_at: None,
                 }];
             }
         };
@@ -117,6 +190,15 @@ impl Translator {
                 provider_session_id: string(&value["new_conversation_id"]),
                 model: None,
             }),
+            "system" if value["subtype"] == "compact_boundary" => {
+                let meta = &value["compact_metadata"];
+                let trigger = compaction_trigger(if meta.is_object() { meta } else { &value });
+                let pre_tokens = meta["pre_tokens"]
+                    .as_u64()
+                    .or_else(|| meta["preTokens"].as_u64())
+                    .or_else(|| value["pre_tokens"].as_u64());
+                events.push(SessionEvent::Compacted { trigger, pre_tokens });
+            }
             "system" if value["subtype"] == "permission_denied" => {
                 events.push(SessionEvent::ToolResult {
                     call_id: string(&value["tool_use_id"]),
@@ -207,6 +289,24 @@ impl Translator {
                                     title: name.to_owned(),
                                     input: block["input"].clone(),
                                 });
+                                if name == "TodoWrite" {
+                                    let items: Vec<TodoItem> = block["input"]["todos"]
+                                        .as_array()
+                                        .map(|entries| entries.iter().filter_map(todo_item).collect())
+                                        .unwrap_or_default();
+                                    if !items.is_empty() {
+                                        frame_events.push(SessionEvent::TodoList { items });
+                                    }
+                                }
+                                if name == "ExitPlanMode" {
+                                    if let Some(plan) =
+                                        block["input"]["plan"].as_str().filter(|plan| !plan.is_empty())
+                                    {
+                                        frame_events.push(SessionEvent::ProposedPlan {
+                                            text: plan.to_owned(),
+                                        });
+                                    }
+                                }
                             }
                             _ => log::debug!("Ignored Claude assistant block: {block}"),
                         }
@@ -244,7 +344,7 @@ impl Translator {
                             }
                             frame_events.push(SessionEvent::ToolResult {
                                 call_id: string(&block["tool_use_id"]),
-                                output: string(&block["content"]),
+                                output: tool_result_output(&block["content"]),
                                 is_error,
                             });
                         } else if block["type"] == "text"
@@ -290,9 +390,12 @@ impl Translator {
                     .map(|_| &info["unifiedWindows"]["five_hour"])
                     .unwrap_or(info);
                 if let Some(utilization) = window["utilization"].as_f64() {
+                    let seven_day = rate_limit_window(&info["unifiedWindows"]["seven_day"])
+                        .or_else(|| rate_limit_window(&info["seven_day"]));
                     events.push(SessionEvent::RateLimit {
                         utilization: utilization as f32,
                         resets_at: window["resetsAt"].as_i64(),
+                        seven_day,
                     });
                 }
             }
@@ -306,7 +409,12 @@ impl Translator {
                     } else {
                         message
                     };
-                    events.push(SessionEvent::Error { message });
+                    let (class, resets_at) = classify_error(&value, &message);
+                    events.push(SessionEvent::Error {
+                        message,
+                        class: Some(class),
+                        resets_at,
+                    });
                 }
                 let usage = value["usage"].as_object().map(|_| {
                     let u = &value["usage"];
@@ -447,7 +555,7 @@ mod tests {
         let mut t = Translator::default();
         assert!(matches!(
             &t.translate(r#"{"type":"result","is_error":true,"subtype":"error_during_execution","result":""}"#)[..],
-            [SessionEvent::Error { message }, SessionEvent::TurnCompleted { .. }] if message == "error_during_execution"
+            [SessionEvent::Error { message, .. }, SessionEvent::TurnCompleted { .. }] if message == "error_during_execution"
         ));
     }
 
@@ -533,5 +641,120 @@ mod tests {
         assert!(
             matches!(&t.translate(r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"c","input":{"command":"echo hi"}}}"#)[..], [SessionEvent::PermissionRequested { request_id, .. }] if request_id == "r")
         );
+    }
+
+    #[test]
+    fn tool_result_arrays_join_text_and_placeholder_images() {
+        let mut t = Translator::default();
+        let frame = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"line one"},{"type":"image","source":{"type":"base64","data":"AAA"}},{"type":"text","text":"line two"}],"is_error":false}]}}"#;
+        assert!(matches!(
+            &t.translate(frame)[..],
+            [SessionEvent::ToolResult { output, .. }] if output == "line one\n[image]\nline two"
+        ));
+    }
+
+    #[test]
+    fn compact_boundary_emits_compacted() {
+        let mut t = Translator::default();
+        let events = t.translate(
+            r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":180000}}"#,
+        );
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::Compacted {
+                trigger: Some(CompactionTrigger::Auto),
+                pre_tokens: Some(180000),
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn error_results_classify_usage_prompt_and_auth() {
+        let mut t = Translator::default();
+        let usage = t.translate(
+            r#"{"type":"result","is_error":true,"api_error_status":429,"resets_at":1700000000,"result":"usage limit reached"}"#,
+        );
+        assert!(matches!(
+            &usage[0],
+            SessionEvent::Error {
+                class: Some(ErrorClass::UsageLimit),
+                resets_at: Some(1700000000),
+                ..
+            }
+        ));
+        let long = t.translate(r#"{"type":"result","is_error":true,"result":"Prompt is too long"}"#);
+        assert!(matches!(
+            &long[0],
+            SessionEvent::Error {
+                class: Some(ErrorClass::PromptTooLong),
+                ..
+            }
+        ));
+        let auth = t.translate(
+            r#"{"type":"result","is_error":true,"api_error_status":401,"result":"authentication failed"}"#,
+        );
+        assert!(matches!(
+            &auth[0],
+            SessionEvent::Error {
+                class: Some(ErrorClass::Auth),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn rate_limit_reads_seven_day_window() {
+        let mut t = Translator::default();
+        let events = t.translate(r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":100},"seven_day":{"utilization":0.25,"resetsAt":200}}}}"#);
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::RateLimit {
+                utilization,
+                resets_at: Some(100),
+                seven_day: Some(window),
+            }] if *utilization == 0.5 && window.utilization == 0.25 && window.resets_at == Some(200)
+        ));
+    }
+
+    #[test]
+    fn todo_write_and_exit_plan_mode_emit_extra_events() {
+        let mut t = Translator::default();
+        let todos = t.translate(r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"c1","name":"TodoWrite","input":{"todos":[{"content":"step one","status":"completed"},{"content":"step two","status":"in_progress"}]}}]}}"#);
+        assert!(matches!(
+            &todos[..],
+            [
+                SessionEvent::ToolCall { .. },
+                SessionEvent::TodoList { items },
+            ] if items.len() == 2
+                && items[0].text == "step one"
+                && items[0].status == TodoStatus::Completed
+                && items[1].status == TodoStatus::InProgress
+        ));
+        let plan = t.translate(
+            r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"c2","name":"ExitPlanMode","input":{"plan":"the plan text"}}]}}"#,
+        );
+        assert!(matches!(
+            &plan[..],
+            [
+                SessionEvent::ToolCall { .. },
+                SessionEvent::ProposedPlan { text },
+            ] if text == "the plan text"
+        ));
+    }
+
+    #[test]
+    fn mcp_tool_names_map_to_mcp_kind() {
+        let mut t = Translator::default();
+        let events = t.translate(
+            r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"c1","name":"mcp__github__search_code","input":{}}]}}"#,
+        );
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::ToolCall {
+                kind: ToolKind::Mcp { server, tool },
+                ..
+            }] if server == "github" && tool == "search_code"
+        ));
     }
 }

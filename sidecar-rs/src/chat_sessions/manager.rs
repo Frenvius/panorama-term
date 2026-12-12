@@ -892,7 +892,11 @@ impl ChatSessions {
     }
 
     fn record_error(self: &Arc<Self>, inner: &mut State, session_id: SessionId, message: String) {
-        let event = SessionEvent::Error { message };
+        let event = SessionEvent::Error {
+            message,
+            class: None,
+            resets_at: None,
+        };
         if inner.sessions.contains_key(&session_id) {
             self.send_store(StoreCommand::AppendEvents {
                 session_id,
@@ -1333,7 +1337,7 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         SessionEvent::Exited { .. } => {
             set_status(session, SessionStatus::Exited, &mut transition);
         }
-        SessionEvent::Error { message } => {
+        SessionEvent::Error { message, .. } => {
             transition.error_message = Some(message.clone());
         }
         SessionEvent::CommandsAvailable { commands } => {
@@ -1365,7 +1369,11 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::ToolOutputDelta { .. }
         | SessionEvent::ToolResult { .. }
         | SessionEvent::RateLimit { .. }
-        | SessionEvent::SubagentEvent { .. } => {}
+        | SessionEvent::SubagentEvent { .. }
+        | SessionEvent::TodoList { .. }
+        | SessionEvent::ProposedPlan { .. }
+        | SessionEvent::Compacted { .. }
+        | SessionEvent::Notice { .. } => {}
     }
     transition
 }

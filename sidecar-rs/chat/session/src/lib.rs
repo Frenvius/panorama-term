@@ -189,6 +189,8 @@ pub enum ToolKind {
     FileRead,
     Search,
     Web,
+    Mcp { server: String, tool: String },
+    Image,
     Other(String),
 }
 
@@ -198,6 +200,44 @@ pub enum PermissionDecision {
     Allow,
     AllowForSession,
     Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoItem {
+    pub text: String,
+    pub status: TodoStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionTrigger {
+    Manual,
+    Auto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorClass {
+    UsageLimit,
+    PromptTooLong,
+    Auth,
+    ProviderError,
+    TransportError,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RateLimitWindow {
+    pub utilization: f32,
+    pub resets_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,6 +311,8 @@ pub enum SessionEvent {
     RateLimit {
         utilization: f32,
         resets_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seven_day: Option<RateLimitWindow>,
     },
     CommandsAvailable {
         commands: Vec<SlashCommandInfo>,
@@ -291,6 +333,25 @@ pub enum SessionEvent {
     },
     Error {
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class: Option<ErrorClass>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<i64>,
+    },
+    TodoList {
+        items: Vec<TodoItem>,
+    },
+    ProposedPlan {
+        text: String,
+    },
+    Compacted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<CompactionTrigger>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre_tokens: Option<u64>,
+    },
+    Notice {
+        text: String,
     },
 }
 
@@ -526,7 +587,10 @@ mod tests {
             },
             SessionEvent::ToolCall {
                 call_id: "c".into(),
-                kind: ToolKind::Other("custom".into()),
+                kind: ToolKind::Mcp {
+                    server: "srv".into(),
+                    tool: "tool".into(),
+                },
                 title: "tool".into(),
                 input: serde_json::json!({"x": 1}),
             },
@@ -542,7 +606,7 @@ mod tests {
             SessionEvent::PermissionRequested {
                 request_id: "r".into(),
                 call_id: Some("c".into()),
-                kind: ToolKind::Command,
+                kind: ToolKind::Image,
                 title: "run".into(),
                 detail: "detail".into(),
             },
@@ -553,6 +617,10 @@ mod tests {
             SessionEvent::RateLimit {
                 utilization: 0.5,
                 resets_at: Some(123),
+                seven_day: Some(RateLimitWindow {
+                    utilization: 0.25,
+                    resets_at: Some(456),
+                }),
             },
             SessionEvent::CommandsAvailable {
                 commands: vec![SlashCommandInfo {
@@ -581,6 +649,30 @@ mod tests {
             },
             SessionEvent::Error {
                 message: "error".into(),
+                class: Some(ErrorClass::UsageLimit),
+                resets_at: Some(999),
+            },
+            SessionEvent::TodoList {
+                items: vec![
+                    TodoItem {
+                        text: "step one".into(),
+                        status: TodoStatus::Completed,
+                    },
+                    TodoItem {
+                        text: "step two".into(),
+                        status: TodoStatus::InProgress,
+                    },
+                ],
+            },
+            SessionEvent::ProposedPlan {
+                text: "the plan".into(),
+            },
+            SessionEvent::Compacted {
+                trigger: Some(CompactionTrigger::Auto),
+                pre_tokens: Some(180000),
+            },
+            SessionEvent::Notice {
+                text: "model rerouted".into(),
             },
         ];
         for event in events {

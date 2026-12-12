@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use chat_session::{
-    SessionEvent, SlashCommandInfo, SubagentInfo, SubagentStatus, ToolKind, Usage,
+    SessionEvent, SlashCommandInfo, SubagentInfo, SubagentStatus, TodoItem, TodoStatus, ToolKind,
+    Usage,
 };
 
 use crate::fs_read::read_text_file;
@@ -177,6 +178,8 @@ pub fn translate_line(line: &str, state: &mut TranslatorState) -> TranslationOut
         Err(err) => TranslationOutput {
             events: vec![SessionEvent::Error {
                 message: format!("malformed acp message: {err}"),
+                class: None,
+                resets_at: None,
             }],
             ..TranslationOutput::default()
         },
@@ -197,6 +200,8 @@ pub fn translate_message(
         IncomingMessage::Error { error, .. } => TranslationOutput {
             events: vec![SessionEvent::Error {
                 message: format!("acp rpc error {}: {}", error.code, error.message),
+                class: None,
+                resets_at: None,
             }],
             ..TranslationOutput::default()
         },
@@ -235,7 +240,7 @@ fn translate_notification(
         "agent_message_chunk" => translate_message_chunk(update, state),
         "agent_thought_chunk" => translate_thought_chunk(update, state),
         "tool_call" | "tool_call_update" => translate_tool_frame(kind, update, state),
-        "plan" => translate_plan(update, state),
+        "plan" => translate_plan(update),
         "usage_update" => translate_usage_update(update, state),
         "current_mode_update" => translate_current_mode_update(update, state),
         "available_commands_update" => translate_available_commands(update),
@@ -613,29 +618,28 @@ struct PlanUpdatePayload {
     entries: Vec<PlanEntry>,
 }
 
-fn translate_plan(update: &Value, state: &mut TranslatorState) -> TranslationOutput {
+fn translate_plan(update: &Value) -> TranslationOutput {
     let Ok(parsed) = serde_json::from_value::<PlanUpdatePayload>(update.clone()) else {
         return TranslationOutput::default();
     };
-    let lines: Vec<String> = parsed
+    let items: Vec<TodoItem> = parsed
         .entries
         .into_iter()
         .filter(|entry| !entry.content.trim().is_empty())
-        .map(|entry| match entry.status.as_deref() {
-            Some(status) if !status.is_empty() => format!("- [{status}] {}", entry.content),
-            _ => format!("- {}", entry.content),
+        .map(|entry| TodoItem {
+            text: entry.content,
+            status: match entry.status.as_deref() {
+                Some("in_progress") | Some("inProgress") => TodoStatus::InProgress,
+                Some("completed") => TodoStatus::Completed,
+                _ => TodoStatus::Pending,
+            },
         })
         .collect();
-    if lines.is_empty() {
+    if items.is_empty() {
         return TranslationOutput::default();
     }
-    let message_id = state.next_id("plan");
     TranslationOutput {
-        events: vec![SessionEvent::Reasoning {
-            message_id,
-            text: Some(lines.join("\n")),
-            tokens: None,
-        }],
+        events: vec![SessionEvent::TodoList { items }],
         ..TranslationOutput::default()
     }
 }
@@ -807,7 +811,8 @@ fn map_tool_kind(kind: Option<&str>) -> ToolKind {
     match kind {
         Some("execute") => ToolKind::Command,
         Some("read") => ToolKind::FileRead,
-        Some("edit" | "delete" | "move") => ToolKind::FileEdit,
+        Some("edit" | "move") => ToolKind::FileEdit,
+        Some("delete") => ToolKind::Other("delete".to_string()),
         Some("search") => ToolKind::Search,
         Some("fetch") => ToolKind::Web,
         Some(other) if !other.is_empty() => ToolKind::Other(other.to_string()),
@@ -976,6 +981,51 @@ mod tests {
         )
         .events;
         assert!(matches!(&events[..], [SessionEvent::ToolCall { call_id, .. }] if call_id == "child-1:call_run_command"));
+    }
+
+    #[test]
+    fn plan_updates_become_todo_lists() {
+        let mut state = started_state();
+        let events = translate_line(
+            &update(json!({
+                "sessionUpdate": "plan",
+                "entries": [
+                    {"content": "read the file", "status": "completed"},
+                    {"content": "write tests", "status": "in_progress"},
+                    {"content": "run cargo", "status": "pending"},
+                ],
+            })),
+            &mut state,
+        )
+        .events;
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::TodoList { items }] if items.len() == 3
+                && items[0].text == "read the file"
+                && items[0].status == TodoStatus::Completed
+                && items[1].status == TodoStatus::InProgress
+                && items[2].status == TodoStatus::Pending
+        ));
+    }
+
+    #[test]
+    fn delete_tool_calls_are_not_file_edits() {
+        let mut state = started_state();
+        let events = translate_line(
+            &update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_del",
+                "name": "delete_file",
+                "kind": "delete",
+                "title": "delete_file",
+            })),
+            &mut state,
+        )
+        .events;
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::ToolCall { kind: ToolKind::Other(name), .. }] if name == "delete"
+        ));
     }
 
     #[test]

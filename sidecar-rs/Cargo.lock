@@ -506,6 +506,7 @@ version = "0.1.0"
 dependencies = [
  "chat-process",
  "chat-session",
+ "log",
  "rusqlite",
  "serde",
  "serde_json",

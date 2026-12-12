@@ -590,7 +590,15 @@ impl<W: Write> AcpCoordinator<W> {
     }
 
     fn fail(&mut self, message: String) -> bool {
-        if self.event_tx.send(SessionEvent::Error { message }).is_err() {
+        if self
+            .event_tx
+            .send(SessionEvent::Error {
+                message,
+                class: None,
+                resets_at: None,
+            })
+            .is_err()
+        {
             self.shutting_down = true;
         }
         false
@@ -606,6 +614,8 @@ impl<W: Write> AcpCoordinator<W> {
             Err(err) => {
                 return self.emit(SessionEvent::Error {
                     message: format!("malformed acp message: {err}"),
+                    class: None,
+                    resets_at: None,
                 });
             }
         };
@@ -647,19 +657,18 @@ impl<W: Write> AcpCoordinator<W> {
     }
 
     fn auto_allows(&self, events: &[SessionEvent]) -> bool {
-        let edit = events.iter().any(|event| {
-            matches!(
-                event,
-                SessionEvent::PermissionRequested {
-                    kind: ToolKind::FileEdit,
-                    ..
-                }
-            )
-        });
+        let is_request = |allowed: fn(&ToolKind) -> bool| {
+            events.iter().any(|event| {
+                matches!(event, SessionEvent::PermissionRequested { kind, .. } if allowed(kind))
+            })
+        };
         match self.permission_mode {
             PermissionMode::Ask => false,
-            PermissionMode::AcceptEdits => edit,
-            PermissionMode::Auto | PermissionMode::Bypass => true,
+            PermissionMode::AcceptEdits => is_request(|kind| matches!(kind, ToolKind::FileEdit)),
+            PermissionMode::Auto => is_request(|kind| {
+                matches!(kind, ToolKind::FileEdit | ToolKind::FileRead | ToolKind::Search)
+            }),
+            PermissionMode::Bypass => true,
         }
     }
 
@@ -754,6 +763,8 @@ impl<W: Write> AcpCoordinator<W> {
                             "acp model change failed ({}): {}. Pick another model and resend.",
                             error.code, error.message
                         ),
+                        class: None,
+                        resets_at: None,
                     }) {
                         return CorrelationOutcome::Stop;
                     }
@@ -773,6 +784,8 @@ impl<W: Write> AcpCoordinator<W> {
                             "acp mode change failed ({}): {}. Pick another mode and resend.",
                             error.code, error.message
                         ),
+                        class: None,
+                        resets_at: None,
                     }) {
                         return CorrelationOutcome::Stop;
                     }
@@ -793,6 +806,8 @@ impl<W: Write> AcpCoordinator<W> {
                     }
                     if !self.emit(SessionEvent::Error {
                         message: format!("acp prompt failed ({}): {}", error.code, error.message),
+                        class: None,
+                        resets_at: None,
                     }) {
                         return CorrelationOutcome::Stop;
                     }
@@ -942,6 +957,8 @@ impl<W: Write> AcpCoordinator<W> {
                 let Some(pending) = self.pending_permissions.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown permission request: {request_id}"),
+                        class: None,
+                        resets_at: None,
                     });
                 };
                 let response = match resolve_permission_option(&pending.options, decision) {
@@ -991,6 +1008,8 @@ impl<W: Write> AcpCoordinator<W> {
                     message: format!(
                         "This agent does not support switching models in a session; start a new session to use {model}."
                     ),
+                    class: None,
+                    resets_at: None,
                 });
             }
             let id = self.alloc_id();
@@ -1097,7 +1116,11 @@ impl<W: Write> AcpCoordinator<W> {
                     } else {
                         format!("{status_text}\n{tail}")
                     };
-                    let _ = self.event_tx.send(SessionEvent::Error { message });
+                    let _ = self.event_tx.send(SessionEvent::Error {
+                        message,
+                        class: None,
+                        resets_at: None,
+                    });
                 }
                 let _ = self.event_tx.send(SessionEvent::Exited { code: exit.code });
             }
@@ -1108,7 +1131,11 @@ impl<W: Write> AcpCoordinator<W> {
                 } else {
                     format!("{status_text}\n{tail}")
                 };
-                let _ = self.event_tx.send(SessionEvent::Error { message });
+                let _ = self.event_tx.send(SessionEvent::Error {
+                    message,
+                    class: None,
+                    resets_at: None,
+                });
                 let _ = self.event_tx.send(SessionEvent::Exited { code: None });
             }
         }
@@ -1482,6 +1509,20 @@ mod tests {
     }
 
     #[test]
+    fn auto_mode_allows_edits_and_reads_but_surfaces_the_rest() {
+        for kind in ["edit", "read", "search"] {
+            let (sent, events) = replay_permission(PermissionMode::Auto, kind);
+            assert!(answered(&sent), "{kind}");
+            assert!(!surfaced(&events), "{kind}");
+        }
+        for kind in ["execute", "fetch", "delete", "other"] {
+            let (sent, events) = replay_permission(PermissionMode::Auto, kind);
+            assert!(!answered(&sent), "{kind}");
+            assert!(surfaced(&events), "{kind}");
+        }
+    }
+
+    #[test]
     fn bypass_auto_allows_everything() {
         let (sent, events) = replay_permission(PermissionMode::Bypass, "execute");
         assert!(answered(&sent));
@@ -1666,7 +1707,7 @@ mod tests {
         coordinator.run(internal_rx);
         let events: Vec<SessionEvent> = event_rx.try_iter().collect();
         assert!(
-            events.iter().any(|e| matches!(e, SessionEvent::Error { message } if message.contains("does not support switching models"))),
+            events.iter().any(|e| matches!(e, SessionEvent::Error { message, .. } if message.contains("does not support switching models"))),
             "expected capability error, got: {events:?}"
         );
         let sent = writer.lines();
