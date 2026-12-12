@@ -406,7 +406,15 @@ impl<W: Write> CodexCoordinator<W> {
     }
 
     fn fail(&mut self, message: String) -> bool {
-        if self.event_tx.send(SessionEvent::Error { message }).is_err() {
+        if self
+            .event_tx
+            .send(SessionEvent::Error {
+                message,
+                class: None,
+                resets_at: None,
+            })
+            .is_err()
+        {
             self.shutting_down = true;
         }
         false
@@ -434,6 +442,8 @@ impl<W: Write> CodexCoordinator<W> {
             Err(err) => {
                 return self.emit(SessionEvent::Error {
                     message: format!("malformed codex message: {err}"),
+                    class: None,
+                    resets_at: None,
                 });
             }
         };
@@ -657,6 +667,8 @@ impl<W: Write> CodexCoordinator<W> {
                 let Some(rpc_id) = self.pending_approvals.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown permission request: {request_id}"),
+                        class: None,
+                        resets_at: None,
                     });
                 };
                 if let Err(err) = self.write_json(&approval_response(&rpc_id, decision.into())) {
@@ -748,7 +760,11 @@ impl<W: Write> CodexCoordinator<W> {
                     } else {
                         format!("{status_text}\n{tail}")
                     };
-                    let _ = self.event_tx.send(SessionEvent::Error { message });
+                    let _ = self.event_tx.send(SessionEvent::Error {
+                        message,
+                        class: None,
+                        resets_at: None,
+                    });
                 }
                 let _ = self.event_tx.send(SessionEvent::Exited { code: exit.code });
             }
@@ -759,7 +775,11 @@ impl<W: Write> CodexCoordinator<W> {
                 } else {
                     format!("{status_text}\n{tail}")
                 };
-                let _ = self.event_tx.send(SessionEvent::Error { message });
+                let _ = self.event_tx.send(SessionEvent::Error {
+                    message,
+                    class: None,
+                    resets_at: None,
+                });
                 let _ = self.event_tx.send(SessionEvent::Exited { code: None });
             }
         }
@@ -1098,7 +1118,7 @@ mod tests {
         assert!(matches!(
             err_events.as_slice(),
             [
-                SessionEvent::Error { message },
+                SessionEvent::Error { message, .. },
                 SessionEvent::Exited { code: Some(1) },
             ] if message.contains("boom stderr")
         ));

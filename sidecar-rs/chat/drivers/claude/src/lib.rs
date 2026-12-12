@@ -421,7 +421,15 @@ impl<W: Write> ClaudeCoordinator<W> {
     }
 
     fn emit_error(&mut self, message: String) {
-        if self.events.send(SessionEvent::Error { message }).is_err() {
+        if self
+            .events
+            .send(SessionEvent::Error {
+                message,
+                class: None,
+                resets_at: None,
+            })
+            .is_err()
+        {
             self.shutting_down = true;
         }
     }
@@ -453,6 +461,8 @@ impl<W: Write> ClaudeCoordinator<W> {
                     message: format!(
                         "Claude did not acknowledge the {desc} change within 10 seconds. Pick another setting and resend."
                     ),
+                    class: None,
+                    resets_at: None,
                 });
             }
             return true;
@@ -502,6 +512,8 @@ impl<W: Write> ClaudeCoordinator<W> {
             let Some(mime) = chat_session::image_mime_type(path) else {
                 return self.emit(SessionEvent::Error {
                     message: format!("Unsupported image format: {}", path.display()),
+                    class: None,
+                    resets_at: None,
                 });
             };
             let bytes = match std::fs::read(path) {
@@ -509,6 +521,8 @@ impl<W: Write> ClaudeCoordinator<W> {
                 Err(error) => {
                     return self.emit(SessionEvent::Error {
                         message: format!("Cannot read image {}: {error}", path.display()),
+                        class: None,
+                        resets_at: None,
                     });
                 }
             };
@@ -550,6 +564,8 @@ impl<W: Write> ClaudeCoordinator<W> {
                 message: format!(
                     "Claude rejected the control change: {reason}. Pick another setting and resend."
                 ),
+                class: None,
+                resets_at: None,
             });
         }
         match pending.kind {
@@ -594,6 +610,8 @@ impl<W: Write> ClaudeCoordinator<W> {
                 let Some(request) = self.permissions.get(&request_id) else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown permission request: {request_id}"),
+                        class: None,
+                        resets_at: None,
                     });
                 };
                 let response = match decision {
@@ -645,6 +663,8 @@ impl<W: Write> ClaudeCoordinator<W> {
             Err(error) => {
                 return self.emit(SessionEvent::Error {
                     message: format!("Invalid Claude output: {error}"),
+                    class: None,
+                    resets_at: None,
                 });
             }
         };
@@ -652,14 +672,7 @@ impl<W: Write> ClaudeCoordinator<W> {
             && value["request"]["subtype"] == "can_use_tool"
             && let Some(id) = value["request_id"].as_str()
         {
-            self.permissions
-                .insert(id.to_owned(), value["request"].clone());
-            if self.permission_mode == PermissionMode::Auto {
-                return self.handle_command(DriverCommand::ResolvePermission {
-                    request_id: id.to_owned(),
-                    decision: PermissionDecision::Deny,
-                });
-            }
+            self.permissions.insert(id.to_owned(), value["request"].clone());
         }
         if value["type"] == "control_response"
             && let Some(resp_id) = value["response"]["request_id"].as_str()
@@ -763,7 +776,11 @@ impl<W: Write> ClaudeCoordinator<W> {
                     } else {
                         format!("Claude exited with {}: {stderr}", exit.description)
                     };
-                    let _ = self.events.send(SessionEvent::Error { message });
+                    let _ = self.events.send(SessionEvent::Error {
+                        message,
+                        class: None,
+                        resets_at: None,
+                    });
                 }
                 let _ = self.events.send(SessionEvent::Exited { code: exit.code });
             }
@@ -773,7 +790,11 @@ impl<W: Write> ClaudeCoordinator<W> {
                 } else {
                     format!("Cannot wait for Claude process: {error}: {stderr}")
                 };
-                let _ = self.events.send(SessionEvent::Error { message });
+                let _ = self.events.send(SessionEvent::Error {
+                    message,
+                    class: None,
+                    resets_at: None,
+                });
                 let _ = self.events.send(SessionEvent::Exited { code: None });
             }
         }
@@ -875,9 +896,9 @@ mod tests {
     struct FailingWriter;
 
     #[test]
-    fn auto_denies_unattended_permission_requests() {
+    fn auto_mode_surfaces_permission_requests_instead_of_auto_denying() {
         let writer = SharedWriter::default();
-        let (events_tx, _events_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
         let mut coordinator = ClaudeCoordinator::new(
             ChildProcess::Fake(FakeProcess::new(0)),
             writer.clone(),
@@ -886,10 +907,14 @@ mod tests {
         );
         coordinator.permission_mode = PermissionMode::Auto;
         assert!(coordinator.handle_line(r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#));
-        assert_eq!(
-            writer.lines()[0]["response"]["response"]["behavior"],
-            "deny"
+        assert!(
+            writer.lines().is_empty(),
+            "auto mode must not answer permission requests on its own"
         );
+        assert!(events_rx.try_iter().any(|event| matches!(
+            event,
+            SessionEvent::PermissionRequested { request_id, .. } if request_id == "perm-1"
+        )));
     }
 
     impl Write for FailingWriter {
@@ -1205,7 +1230,7 @@ mod tests {
         assert!(matches!(
             events.as_slice(),
             [
-                SessionEvent::Error { message },
+                SessionEvent::Error { message, .. },
                 SessionEvent::Exited { code: Some(1) },
             ] if message.contains("fatal crash")
         ));
@@ -1349,7 +1374,7 @@ mod tests {
         ));
         let events: Vec<_> = events_rx.try_iter().collect();
         assert!(
-            events.iter().any(|e| matches!(e, SessionEvent::Error { message } if message.contains("model not found"))),
+            events.iter().any(|e| matches!(e, SessionEvent::Error { message, .. } if message.contains("model not found"))),
             "expected error event, got: {events:?}"
         );
         let sent = writer.lines();

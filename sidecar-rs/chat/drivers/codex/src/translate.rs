@@ -1,6 +1,9 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
-use chat_session::{PermissionMode, SessionEvent, SubagentInfo, SubagentStatus, ToolKind, Usage};
+use chat_session::{
+    CompactionTrigger, ErrorClass, PermissionMode, SessionEvent, SubagentInfo, SubagentStatus,
+    TodoItem, TodoStatus, ToolKind, Usage,
+};
 
 use crate::protocol::{
     ApprovalDecision, IncomingMessage, RequestId, approval_response, parse_message,
@@ -29,6 +32,7 @@ pub struct TranslatorState {
     latest_usage: Option<Usage>,
     session_started_emitted: bool,
     subagents: Vec<SubagentInfo>,
+    plan_delta: String,
 }
 
 impl TranslatorState {
@@ -40,6 +44,7 @@ impl TranslatorState {
             latest_usage: None,
             session_started_emitted: false,
             subagents: Vec::new(),
+            plan_delta: String::new(),
         }
     }
 
@@ -82,6 +87,8 @@ pub fn translate_line(line: &str, state: &mut TranslatorState) -> TranslationOut
         Err(err) => TranslationOutput {
             events: vec![SessionEvent::Error {
                 message: format!("malformed codex message: {err}"),
+                class: None,
+                resets_at: None,
             }],
             ..TranslationOutput::default()
         },
@@ -102,6 +109,8 @@ pub fn translate_message(
         IncomingMessage::Error { error, .. } => TranslationOutput {
             events: vec![SessionEvent::Error {
                 message: format!("codex rpc error {}: {}", error.code, error.message),
+                class: None,
+                resets_at: None,
             }],
             ..TranslationOutput::default()
         },
@@ -139,8 +148,20 @@ fn translate_notification(
         }
         "thread/tokenUsage/updated" => translate_token_usage(params, state),
         "account/rateLimits/updated" => translate_rate_limits(params),
+        "turn/plan/updated" => translate_plan_updated(params),
+        "item/plan/delta" => {
+            if let Ok(parsed) = serde_json::from_value::<ItemDeltaParams>(params.clone()) {
+                state.plan_delta.push_str(&parsed.delta);
+            }
+            TranslationOutput::default()
+        }
+        "model/rerouted" => translate_model_rerouted(params),
+        "thread/compacted" => translate_thread_compacted(params),
         "error" => translate_error_notification(params),
-        _ => TranslationOutput::default(),
+        _ => {
+            log::debug!("Ignored codex notification: {method}");
+            TranslationOutput::default()
+        }
     }
 }
 
@@ -340,6 +361,11 @@ fn translate_main_item_completed(
     if item_type == "collabAgentToolCall" {
         return translate_collab_item_completed(params, state);
     }
+    if item_type == "plan"
+        && params["item"]["text"].as_str().is_some_and(|text| !text.trim().is_empty())
+    {
+        state.plan_delta.clear();
+    }
     translate_item_completed(params)
 }
 
@@ -490,6 +516,32 @@ struct TurnSummary {
 #[derive(Deserialize)]
 struct TurnErrorPayload {
     message: String,
+    #[serde(default)]
+    resets_at: Option<i64>,
+}
+
+fn classify_turn_error(message: &str) -> ErrorClass {
+    let lower = message.to_lowercase();
+    if lower.contains("usage limit")
+        || lower.contains("rate limit")
+        || lower.contains("too many requests")
+        || lower.contains("429")
+    {
+        ErrorClass::UsageLimit
+    } else if lower.contains("context length")
+        || lower.contains("prompt is too long")
+        || lower.contains("too many tokens")
+    {
+        ErrorClass::PromptTooLong
+    } else if lower.contains("unauthorized")
+        || lower.contains("authentication")
+        || lower.contains("api key")
+        || lower.contains("401")
+    {
+        ErrorClass::Auth
+    } else {
+        ErrorClass::ProviderError
+    }
 }
 
 fn translate_turn_started(params: &Value, state: &mut TranslatorState) -> TranslationOutput {
@@ -498,6 +550,7 @@ fn translate_turn_started(params: &Value, state: &mut TranslatorState) -> Transl
     };
     state.active_turn_id = Some(parsed.turn.id);
     state.latest_usage = None;
+    state.plan_delta.clear();
     TranslationOutput {
         events: vec![SessionEvent::TurnStarted],
         ..TranslationOutput::default()
@@ -511,12 +564,20 @@ fn translate_turn_completed(params: &Value, state: &mut TranslatorState) -> Tran
     state.active_turn_id = None;
     let usage = state.latest_usage.take();
     let mut events = Vec::new();
+    if parsed.turn.status.as_str() != "interrupted" && !state.plan_delta.trim().is_empty() {
+        events.push(SessionEvent::ProposedPlan {
+            text: std::mem::take(&mut state.plan_delta),
+        });
+    }
     match parsed.turn.status.as_str() {
         "interrupted" => events.push(SessionEvent::TurnInterrupted),
         "failed" => {
             if let Some(error) = parsed.turn.error {
+                let class = classify_turn_error(&error.message);
                 events.push(SessionEvent::Error {
                     message: error.message,
+                    class: Some(class),
+                    resets_at: error.resets_at,
                 });
             }
             events.push(SessionEvent::TurnCompleted {
@@ -557,7 +618,9 @@ struct CommandExecutionItem {
 #[derive(Deserialize, serde::Serialize)]
 struct FileChangeEntry {
     path: String,
+    #[serde(default)]
     diff: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     kind: Value,
 }
 
@@ -581,6 +644,19 @@ struct ReasoningItem {
     summary: Vec<String>,
     #[serde(default)]
     content: Vec<String>,
+}
+
+fn item_id(item: &Value) -> String {
+    item["id"].as_str().unwrap_or("").to_owned()
+}
+
+fn image_path(item: &Value) -> String {
+    item["path"]
+        .as_str()
+        .or_else(|| item["file_path"].as_str())
+        .or_else(|| item["filePath"].as_str())
+        .unwrap_or("")
+        .to_owned()
 }
 
 fn translate_item_started(params: &Value) -> TranslationOutput {
@@ -617,6 +693,66 @@ fn translate_item_started(params: &Value) -> TranslationOutput {
                 input: json!({
                     "changes": item.changes,
                 }),
+            }
+        }
+        "mcpToolCall" => {
+            let item = &envelope.item;
+            let server = item["server"].as_str().unwrap_or("");
+            let tool = item["tool"].as_str().unwrap_or("");
+            let title = match (server.is_empty(), tool.is_empty()) {
+                (false, false) => format!("{server}/{tool}"),
+                (false, true) => server.to_owned(),
+                (true, false) => tool.to_owned(),
+                (true, true) => "MCP tool".to_owned(),
+            };
+            SessionEvent::ToolCall {
+                call_id: item_id(item),
+                kind: ToolKind::Mcp {
+                    server: server.to_owned(),
+                    tool: tool.to_owned(),
+                },
+                title,
+                input: json!({
+                    "server": server,
+                    "tool": tool,
+                    "arguments": item.get("arguments").cloned().unwrap_or(Value::Null),
+                }),
+            }
+        }
+        "webSearch" => {
+            let item = &envelope.item;
+            let query = item["query"]
+                .as_str()
+                .or_else(|| item["input"].as_str())
+                .unwrap_or("");
+            SessionEvent::ToolCall {
+                call_id: item_id(item),
+                kind: ToolKind::Web,
+                title: query.to_owned(),
+                input: json!({ "query": query }),
+            }
+        }
+        "dynamicToolCall" => {
+            let item = &envelope.item;
+            let name = item["tool"]
+                .as_str()
+                .or_else(|| item["name"].as_str())
+                .unwrap_or("");
+            SessionEvent::ToolCall {
+                call_id: item_id(item),
+                kind: ToolKind::Other(name.to_owned()),
+                title: name.to_owned(),
+                input: item.get("arguments").cloned().unwrap_or(Value::Null),
+            }
+        }
+        "imageView" | "imageGeneration" => {
+            let item = &envelope.item;
+            let path = image_path(item);
+            SessionEvent::ToolCall {
+                call_id: item_id(item),
+                kind: ToolKind::Image,
+                title: path.clone(),
+                input: json!({ "path": path }),
             }
         }
         _ => return TranslationOutput::default(),
@@ -684,6 +820,71 @@ fn translate_item_completed(params: &Value) -> TranslationOutput {
                 call_id: item.id,
                 output,
                 is_error,
+            }
+        }
+        "mcpToolCall" => {
+            let item = &envelope.item;
+            let output = item["result"]
+                .as_str()
+                .or_else(|| item["error"]["message"].as_str())
+                .unwrap_or("");
+            let is_error =
+                matches!(item["status"].as_str(), Some("failed")) || item.get("error").is_some();
+            SessionEvent::ToolResult {
+                call_id: item_id(item),
+                output: output.to_owned(),
+                is_error,
+            }
+        }
+        "webSearch" => {
+            let item = &envelope.item;
+            let output = item["result"]
+                .as_str()
+                .or_else(|| item["results"].as_str())
+                .unwrap_or("");
+            SessionEvent::ToolResult {
+                call_id: item_id(item),
+                output: output.to_owned(),
+                is_error: matches!(item["status"].as_str(), Some("failed")),
+            }
+        }
+        "dynamicToolCall" => {
+            let item = &envelope.item;
+            let output = item["result"]
+                .as_str()
+                .or_else(|| item["output"].as_str())
+                .unwrap_or("");
+            SessionEvent::ToolResult {
+                call_id: item_id(item),
+                output: output.to_owned(),
+                is_error: matches!(item["status"].as_str(), Some("failed")),
+            }
+        }
+        "imageView" | "imageGeneration" => {
+            let item = &envelope.item;
+            SessionEvent::ToolResult {
+                call_id: item_id(item),
+                output: image_path(item),
+                is_error: matches!(item["status"].as_str(), Some("failed")),
+            }
+        }
+        "contextCompaction" => {
+            let item = &envelope.item;
+            let pre_tokens = item["preTokens"]
+                .as_u64()
+                .or_else(|| item["pre_tokens"].as_u64());
+            SessionEvent::Compacted {
+                trigger: None,
+                pre_tokens,
+            }
+        }
+        "plan" => {
+            let text = envelope.item["text"].as_str().unwrap_or("");
+            if text.trim().is_empty() {
+                return TranslationOutput::default();
+            }
+            SessionEvent::ProposedPlan {
+                text: text.to_owned(),
             }
         }
         _ => return TranslationOutput::default(),
@@ -822,6 +1023,7 @@ fn translate_rate_limits(params: &Value) -> TranslationOutput {
         events: vec![SessionEvent::RateLimit {
             utilization: primary.used_percent / 100.0,
             resets_at: primary.resets_at,
+            seven_day: None,
         }],
         ..TranslationOutput::default()
     }
@@ -842,10 +1044,81 @@ fn translate_error_notification(params: &Value) -> TranslationOutput {
     if parsed.will_retry {
         return TranslationOutput::default();
     }
+    let class = classify_turn_error(&parsed.error.message);
     TranslationOutput {
         events: vec![SessionEvent::Error {
             message: parsed.error.message,
+            class: Some(class),
+            resets_at: parsed.error.resets_at,
         }],
+        ..TranslationOutput::default()
+    }
+}
+
+fn plan_step_status(status: Option<&str>) -> TodoStatus {
+    match status {
+        Some("completed") => TodoStatus::Completed,
+        Some("inProgress") | Some("in_progress") => TodoStatus::InProgress,
+        _ => TodoStatus::Pending,
+    }
+}
+
+fn translate_plan_updated(params: &Value) -> TranslationOutput {
+    let entries = params["plan"]["steps"]
+        .as_array()
+        .or_else(|| params["plan"]["entries"].as_array())
+        .or_else(|| params["steps"].as_array());
+    let Some(entries) = entries else {
+        return TranslationOutput::default();
+    };
+    let items: Vec<TodoItem> = entries
+        .iter()
+        .filter_map(|entry| {
+            let text = entry["step"]
+                .as_str()
+                .or_else(|| entry["content"].as_str())
+                .or_else(|| entry["text"].as_str())?;
+            Some(TodoItem {
+                text: text.to_owned(),
+                status: plan_step_status(entry["status"].as_str()),
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return TranslationOutput::default();
+    }
+    TranslationOutput {
+        events: vec![SessionEvent::TodoList { items }],
+        ..TranslationOutput::default()
+    }
+}
+
+fn translate_model_rerouted(params: &Value) -> TranslationOutput {
+    let model = params["model"]
+        .as_str()
+        .or_else(|| params["toModel"].as_str())
+        .or_else(|| params["to_model"].as_str());
+    let text = match model {
+        Some(model) => format!("Model rerouted to {model}"),
+        None => "Model rerouted".to_owned(),
+    };
+    TranslationOutput {
+        events: vec![SessionEvent::Notice { text }],
+        ..TranslationOutput::default()
+    }
+}
+
+fn translate_thread_compacted(params: &Value) -> TranslationOutput {
+    let trigger = match params["trigger"].as_str() {
+        Some("manual") => Some(CompactionTrigger::Manual),
+        Some("auto") => Some(CompactionTrigger::Auto),
+        _ => None,
+    };
+    let pre_tokens = params["preTokens"]
+        .as_u64()
+        .or_else(|| params["pre_tokens"].as_u64());
+    TranslationOutput {
+        events: vec![SessionEvent::Compacted { trigger, pre_tokens }],
         ..TranslationOutput::default()
     }
 }
@@ -1118,5 +1391,249 @@ mod tests {
             _ => None,
         });
         assert_eq!(last.unwrap()[0].description, "Rodar o comando echo PONG");
+    }
+
+    #[test]
+    fn mcp_tool_call_items_become_tool_call_and_result() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"mcpToolCall","id":"mcp-1","server":"github","tool":"search_code","arguments":{"q":"panorama"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"mcpToolCall","id":"mcp-1","server":"github","tool":"search_code","status":"completed","result":"3 matches"}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolCall {
+                kind: ToolKind::Mcp { server, tool },
+                title,
+                input,
+                ..
+            } if server == "github"
+                && tool == "search_code"
+                && title == "github/search_code"
+                && input["arguments"]["q"].as_str() == Some("panorama")
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolResult {
+                call_id,
+                output,
+                is_error: false,
+                ..
+            } if call_id == "mcp-1" && output == "3 matches"
+        )));
+    }
+
+    #[test]
+    fn web_search_and_dynamic_tool_and_image_items_become_tool_calls() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"webSearch","id":"web-1","query":"rust async tokio"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"dynamicToolCall","id":"dyn-1","tool":"render_chart","arguments":{}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"imageView","id":"img-1","path":"C:/tmp/out.png"}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolCall {
+                kind: ToolKind::Web,
+                title,
+                ..
+            } if title == "rust async tokio"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolCall {
+                call_id,
+                kind: ToolKind::Other(name),
+                ..
+            } if call_id == "dyn-1" && name == "render_chart"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolCall {
+                call_id,
+                kind: ToolKind::Image,
+                title,
+                ..
+            } if call_id == "img-1" && title == "C:/tmp/out.png"
+        )));
+    }
+
+    #[test]
+    fn context_compaction_and_plan_items_become_compacted_and_proposed_plan() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"contextCompaction","id":"cc-1","preTokens":150000}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"plan","id":"plan-1","text":"1. read\n2. write"}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Compacted {
+                trigger: None,
+                pre_tokens: Some(150000),
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ProposedPlan { text } if text == "1. read\n2. write"
+        )));
+    }
+
+    #[test]
+    fn plan_deltas_emit_proposed_plan_on_turn_completion() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"t1","status":"inProgress"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/plan/delta","params":{"itemId":"plan-1","delta":"hello "}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/plan/delta","params":{"itemId":"plan-1","delta":"world"}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ProposedPlan { text } if text == "hello world"
+        )));
+    }
+
+    #[test]
+    fn plan_item_completion_suppresses_the_accumulated_delta_plan() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"t1","status":"inProgress"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/plan/delta","params":{"itemId":"plan-1","delta":"partial "}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"plan","id":"plan-1","text":"full plan"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}"#,
+            ],
+        );
+        let plans: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::ProposedPlan { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(plans, vec!["full plan"]);
+    }
+
+    #[test]
+    fn plan_updated_notification_becomes_todo_list() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[r#"{"jsonrpc":"2.0","method":"turn/plan/updated","params":{"turnId":"t1","plan":{"steps":[{"step":"read the file","status":"completed"},{"step":"write tests","status":"inProgress"},{"step":"run cargo","status":"pending"}]}}}"#],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::TodoList { items } if items.len() == 3
+                && items[0].text == "read the file"
+                && items[0].status == TodoStatus::Completed
+                && items[1].status == TodoStatus::InProgress
+                && items[2].status == TodoStatus::Pending
+        )));
+    }
+
+    #[test]
+    fn model_rerouted_and_thread_compacted_notifications_are_not_ignored() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"model/rerouted","params":{"model":"gpt-6.2-astra"}}"#,
+                r#"{"jsonrpc":"2.0","method":"thread/compacted","params":{"preTokens":90000,"trigger":"auto"}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Notice { text } if text == "Model rerouted to gpt-6.2-astra"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Compacted {
+                trigger: Some(CompactionTrigger::Auto),
+                pre_tokens: Some(90000),
+            }
+        )));
+    }
+
+    #[test]
+    fn failed_turns_classify_usage_prompt_and_auth_errors() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t1","status":"failed","error":{"message":"429 usage limit reached","resets_at":1700000000}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t2","status":"failed","error":{"message":"Prompt is too long"}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t3","status":"failed","error":{"message":"Invalid API key"}}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Error {
+                class: Some(ErrorClass::UsageLimit),
+                resets_at: Some(1700000000),
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Error {
+                class: Some(ErrorClass::PromptTooLong),
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Error {
+                class: Some(ErrorClass::Auth),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn file_change_items_carry_diffs_and_tolerate_missing_kind() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"fileChange","id":"fc-1","changes":[{"path":"src/main.rs","kind":"update","diff":"@@ -1 +1 @@\n-old\n+new"},{"path":"README.md"}],"status":"inProgress"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"fileChange","id":"fc-1","changes":[{"path":"src/main.rs","kind":"update","diff":"@@ -1 +1 @@\n-old\n+new"}],"status":"completed"}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolCall {
+                call_id,
+                kind: ToolKind::FileEdit,
+                title,
+                input,
+                ..
+            } if call_id == "fc-1"
+                && title == "src/main.rs (+1 more)"
+                && input["changes"][0]["diff"].as_str() == Some("@@ -1 +1 @@\n-old\n+new")
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolResult {
+                call_id,
+                output,
+                is_error: false,
+                ..
+            } if call_id == "fc-1"
+                && output.contains("@@ -1 +1 @@\n-old\n+new")
+                && output.contains("src/main.rs")
+        )));
     }
 }

@@ -36,6 +36,22 @@ export interface ChatSubagent {
   status: ChatSubagentStatus;
 }
 
+export type ChatTodoStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface ChatTodoItem {
+  text: string;
+  status: ChatTodoStatus;
+}
+
+export type ChatCompactionTrigger = 'manual' | 'auto';
+
+export type ChatErrorClass = 'usage_limit' | 'prompt_too_long' | 'auth' | 'provider_error' | 'transport_error' | 'unknown';
+
+export interface ChatRateLimitWindow {
+  utilization: number;
+  resets_at: number | null;
+}
+
 export type ChatShellStatus = 'running' | 'completed' | 'failed' | 'killed';
 
 export interface ChatShell {
@@ -92,13 +108,17 @@ export type ChatSessionEvent =
       detail: string;
     }
   | { type: 'permission_resolved'; request_id: string; decision: ChatPermissionDecision }
-  | { type: 'rate_limit'; utilization: number; resets_at: number | null }
+  | { type: 'rate_limit'; utilization: number; resets_at: number | null; seven_day?: ChatRateLimitWindow | null }
   | { type: 'commands_available'; commands: ChatSlashCommand[] }
   | { type: 'context_usage'; used_tokens: number; window_tokens: number | null }
   | { type: 'subagents_changed'; subagents: ChatSubagent[] }
   | { type: 'shells_changed'; shells: ChatShell[] }
   | { type: 'subagent_event'; parent_id: string; event: ChatSessionEvent }
-  | { type: 'error'; message: string };
+  | { type: 'todo_list'; items: ChatTodoItem[] }
+  | { type: 'proposed_plan'; text: string }
+  | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
+  | { type: 'notice'; text: string }
+  | { type: 'error'; message: string; class?: ChatErrorClass | null; resets_at?: number | null };
 
 export interface ChatWireEvent {
   seq?: number;

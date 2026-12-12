@@ -10,7 +10,7 @@ use driver_acp::translate::{
 };
 use driver_acp::{TranslatorState, translate_line};
 use serde_json::json;
-use chat_session::{PermissionDecision, PermissionMode, SessionEvent, ToolKind, Usage};
+use chat_session::{PermissionDecision, PermissionMode, SessionEvent, TodoStatus, ToolKind, Usage};
 
 const AGY_TEXT_TURN_FIXTURE: &str = include_str!("fixtures/agy_text_turn.jsonl");
 const AGY_PERMISSION_TURN_FIXTURE: &str = include_str!("fixtures/agy_permission_turn.jsonl");
@@ -198,8 +198,12 @@ fn translates_thought_plan_mode_and_ignores_unknown_updates() {
     let out = translate_line(&plan, &mut state);
     assert!(matches!(
         out.events.as_slice(),
-        [SessionEvent::Reasoning { text: Some(text), .. }]
-            if text == "- [completed] Inspect files\n- [in_progress] Write tests"
+        [SessionEvent::TodoList { items }]
+            if items.len() == 2
+                && items[0].text == "Inspect files"
+                && items[0].status == TodoStatus::Completed
+                && items[1].text == "Write tests"
+                && items[1].status == TodoStatus::InProgress
     ));
 
     let mode = json!({
