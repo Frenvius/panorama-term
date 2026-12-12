@@ -9,7 +9,7 @@ import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/c
 import React from 'react';
 
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
-import { appendChatEvent, buildChatRows, foldChatState } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, buildChatRows, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatOpenParams {
   sessionId?: string;
@@ -33,6 +33,8 @@ export interface UseChatSessionResult {
   resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny') => void;
   stop: () => void;
   close: () => void;
+  viewingSubagent: string;
+  viewSubagent: (id: string) => void;
 }
 
 const MAX_RECONNECT_DELAY = 15000;
@@ -203,8 +205,14 @@ export const useChatSession = (): UseChatSessionResult => {
     };
   }, []);
 
-  const rows = React.useMemo(() => buildChatRows(events, stamps), [events, stamps]);
   const chatState = React.useMemo(() => foldChatState(events), [events]);
+  const [viewingSubagentRaw, setViewingSubagent] = React.useState('');
+  const viewing = chatState.subagents.some((s) => s.id === viewingSubagentRaw) ? viewingSubagentRaw : '';
+  const rows = React.useMemo(
+    () => (viewing ? buildChatRows(subagentEvents(events, viewing)) : buildChatRows(events, stamps)),
+    [events, stamps, viewing]
+  );
+  const viewSubagent = React.useCallback((id: string) => setViewingSubagent((prev) => (prev === id ? '' : id)), []);
 
-  return { session, rows, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, stop, close };
+  return { session, rows, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, stop, close, viewingSubagent: viewing, viewSubagent };
 };

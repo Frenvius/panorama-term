@@ -49,6 +49,8 @@ interface UseChatPromptSourceParams {
   send: (text: string, images: string[]) => boolean;
   newChat: () => void;
   interrupt: () => void;
+  viewingSubagent: string;
+  viewSubagent: (id: string) => void;
 }
 
 
@@ -71,7 +73,9 @@ export const useChatPromptSource = ({
   lastCost,
   send,
   newChat,
-  interrupt
+  interrupt,
+  viewingSubagent,
+  viewSubagent
 }: UseChatPromptSourceParams): PromptBarSource => {
   const provider = catalog?.providers.find((p) => p.provider === selection.provider);
   const modelId = selection.model ?? provider?.defaultModel ?? null;
@@ -191,6 +195,7 @@ export const useChatPromptSource = ({
       permissionOptions: PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label })),
       currentPermission: selection.permissionMode,
       subagents: chatState.subagents.map((s) => ({ id: s.id, status: s.status, description: s.description })),
+      viewingSubagent,
       shells: chatState.shells.map((h) => ({ id: h.id, command: h.command })),
       progress,
       costUsd: lastCost,
@@ -203,7 +208,8 @@ export const useChatPromptSource = ({
       setEffort: (id: string) => changeSelection({ effort: id as ChatEffort }),
       setPermissionMode: (mode: string) => changeSelection({ permissionMode: mode as ChatPermissionMode }),
       cyclePermission: () => changeSelection({ permissionMode: nextPermissionMode(selection.permissionMode) }),
-      setAccount: (id: string) => changeSelection({ account: id })
+      setAccount: (id: string) => changeSelection({ account: id }),
+      viewSubagent
     }
   };
 };

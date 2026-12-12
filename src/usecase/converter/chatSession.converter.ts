@@ -218,6 +218,7 @@ export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]):
       case 'context_usage':
       case 'subagents_changed':
       case 'shells_changed':
+      case 'subagent_event':
         break;
     }
   }
@@ -256,3 +257,6 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
   }
   return { commands, context, subagents, shells };
 };
+
+export const subagentEvents = (events: ChatSessionEvent[], parentId: string): ChatSessionEvent[] =>
+  events.flatMap((e) => (e.type === 'subagent_event' && e.parent_id === parentId ? [e.event] : []));

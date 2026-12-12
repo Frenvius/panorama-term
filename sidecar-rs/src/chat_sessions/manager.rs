@@ -1223,7 +1223,8 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::ToolCall { .. }
         | SessionEvent::ToolOutputDelta { .. }
         | SessionEvent::ToolResult { .. }
-        | SessionEvent::RateLimit { .. } => {}
+        | SessionEvent::RateLimit { .. }
+        | SessionEvent::SubagentEvent { .. } => {}
     }
     transition
 }

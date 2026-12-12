@@ -285,6 +285,10 @@ pub enum SessionEvent {
     ShellsChanged {
         shells: Vec<ShellInfo>,
     },
+    SubagentEvent {
+        parent_id: String,
+        event: Box<SessionEvent>,
+    },
     Error {
         message: String,
     },

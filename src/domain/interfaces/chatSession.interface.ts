@@ -97,6 +97,7 @@ export type ChatSessionEvent =
   | { type: 'context_usage'; used_tokens: number; window_tokens: number | null }
   | { type: 'subagents_changed'; subagents: ChatSubagent[] }
   | { type: 'shells_changed'; shells: ChatShell[] }
+  | { type: 'subagent_event'; parent_id: string; event: ChatSessionEvent }
   | { type: 'error'; message: string };
 
 export interface ChatWireEvent {

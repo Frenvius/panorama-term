@@ -28,7 +28,7 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
-  const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, close } =
+  const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, close, viewingSubagent, viewSubagent } =
     useChatSession();
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
@@ -209,7 +209,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     lastCost,
     send: sendMessage,
     newChat,
-    interrupt
+    interrupt,
+    viewingSubagent,
+    viewSubagent
   });
 
   const onTileKeyDown = (e: React.KeyboardEvent) => {

@@ -133,12 +133,13 @@ impl Translator {
                 shells_changed = self.apply_task_update(value);
             }
             "stream_event" => {
+                if !value["parent_tool_use_id"].is_null() {
+                    return events;
+                }
                 let event = &value["event"];
                 if event["type"] == "message_start" {
                     self.message_id = string(&event["message"]["id"]);
-                    if value["parent_tool_use_id"].is_null() {
-                        self.record_call(&event["message"]);
-                    }
+                    self.record_call(&event["message"]);
                 }
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
@@ -158,15 +159,17 @@ impl Translator {
                 }
             }
             "assistant" => {
+                let parent = value["parent_tool_use_id"].as_str().map(str::to_owned);
                 let message = &value["message"];
-                if value["parent_tool_use_id"].is_null() {
+                if parent.is_none() {
                     self.record_call(message);
                 }
                 let id = message["id"].as_str().unwrap_or(&self.message_id);
+                let mut frame_events: Vec<SessionEvent> = Vec::new();
                 if let Some(blocks) = message["content"].as_array() {
                     for block in blocks {
                         match block["type"].as_str() {
-                            Some("text") => events.push(SessionEvent::AssistantMessage {
+                            Some("text") => frame_events.push(SessionEvent::AssistantMessage {
                                 message_id: id.to_owned(),
                                 text: string(&block["text"]),
                             }),
@@ -198,7 +201,7 @@ impl Translator {
                                         shells_changed = true;
                                     }
                                 }
-                                events.push(SessionEvent::ToolCall {
+                                frame_events.push(SessionEvent::ToolCall {
                                     call_id: string(&block["id"]),
                                     kind: kind(name),
                                     title: name.to_owned(),
@@ -209,8 +212,17 @@ impl Translator {
                         }
                     }
                 }
+                if let Some(pid) = parent {
+                    for e in frame_events {
+                        events.push(SessionEvent::SubagentEvent { parent_id: pid.clone(), event: Box::new(e) });
+                    }
+                } else {
+                    events.extend(frame_events);
+                }
             }
             "user" => {
+                let parent = value["parent_tool_use_id"].as_str().map(str::to_owned);
+                let mut frame_events: Vec<SessionEvent> = Vec::new();
                 if let Some(blocks) = value["message"]["content"].as_array() {
                     for block in blocks {
                         if block["type"] == "tool_result" {
@@ -230,7 +242,7 @@ impl Translator {
                                 };
                                 agents_changed = true;
                             }
-                            events.push(SessionEvent::ToolResult {
+                            frame_events.push(SessionEvent::ToolResult {
                                 call_id: string(&block["tool_use_id"]),
                                 output: string(&block["content"]),
                                 is_error,
@@ -238,9 +250,26 @@ impl Translator {
                         } else if block["type"] == "text"
                             && block["text"] == "[Request interrupted by user]"
                         {
-                            events.push(SessionEvent::TurnInterrupted);
+                            frame_events.push(SessionEvent::TurnInterrupted);
+                        } else if block["type"] == "text" && parent.is_some() {
+                            frame_events.push(SessionEvent::UserMessage {
+                                text: string(&block["text"]),
+                                images: Vec::new(),
+                            });
                         }
                     }
+                } else if let (Some(text), Some(_)) = (value["message"]["content"].as_str(), &parent) {
+                    frame_events.push(SessionEvent::UserMessage {
+                        text: text.to_owned(),
+                        images: Vec::new(),
+                    });
+                }
+                if let Some(pid) = parent {
+                    for e in frame_events {
+                        events.push(SessionEvent::SubagentEvent { parent_id: pid.clone(), event: Box::new(e) });
+                    }
+                } else {
+                    events.extend(frame_events);
                 }
             }
             "control_request" if value["request"]["subtype"] == "can_use_tool" => {
@@ -457,6 +486,34 @@ mod tests {
             SessionEvent::ContextUsage { used_tokens: 170, window_tokens: Some(200000) },
             SessionEvent::TurnCompleted { .. },
         ]));
+    }
+
+    #[test]
+    fn subagent_events_are_wrapped_and_stream_events_with_parent_are_dropped() {
+        let mut t = Translator::default();
+        let assistant_frame = r#"{"type":"assistant","parent_tool_use_id":"toolu_X","message":{"id":"m1","content":[{"type":"text","text":"hello"},{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}]}}"#;
+        let user_frame = r#"{"type":"user","parent_tool_use_id":"toolu_X","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"ok","is_error":false}]}}"#;
+        let stream_with_parent = r#"{"type":"stream_event","parent_tool_use_id":"toolu_X","event":{"type":"message_start","message":{"id":"m2"}}}"#;
+        let events_a = t.translate(assistant_frame);
+        let events_u = t.translate(user_frame);
+        let events_s = t.translate(stream_with_parent);
+        assert!(events_s.is_empty(), "stream_event with parent must emit nothing");
+        assert!(
+            events_a.iter().all(|e| matches!(e, SessionEvent::SubagentEvent { parent_id, .. } if parent_id == "toolu_X")),
+            "all assistant frame events must be wrapped"
+        );
+        assert_eq!(events_a.len(), 2);
+        assert!(matches!(&events_a[0], SessionEvent::SubagentEvent { event, .. } if matches!(event.as_ref(), SessionEvent::AssistantMessage { .. })));
+        assert!(matches!(&events_a[1], SessionEvent::SubagentEvent { event, .. } if matches!(event.as_ref(), SessionEvent::ToolCall { .. })));
+        assert!(
+            events_u.iter().all(|e| matches!(e, SessionEvent::SubagentEvent { parent_id, .. } if parent_id == "toolu_X")),
+            "all user frame events must be wrapped"
+        );
+        assert_eq!(events_u.len(), 1);
+        assert!(matches!(&events_u[0], SessionEvent::SubagentEvent { event, .. } if matches!(event.as_ref(), SessionEvent::ToolResult { .. })));
+        let prompt_frame = r#"{"type":"user","parent_tool_use_id":"toolu_X","message":{"content":[{"type":"text","text":"do it"}]}}"#;
+        let events_p = t.translate(prompt_frame);
+        assert!(matches!(&events_p[..], [SessionEvent::SubagentEvent { event, .. }] if matches!(event.as_ref(), SessionEvent::UserMessage { text, .. } if text == "do it")));
     }
 
     #[test]
