@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
-use chat_session::{PermissionMode, SessionEvent, ToolKind, Usage};
+use chat_session::{PermissionMode, SessionEvent, SubagentInfo, SubagentStatus, ToolKind, Usage};
 
 use crate::protocol::{
     ApprovalDecision, IncomingMessage, RequestId, approval_response, parse_message,
@@ -28,6 +28,7 @@ pub struct TranslatorState {
     active_turn_id: Option<String>,
     latest_usage: Option<Usage>,
     session_started_emitted: bool,
+    subagents: Vec<SubagentInfo>,
 }
 
 impl TranslatorState {
@@ -38,6 +39,7 @@ impl TranslatorState {
             active_turn_id: None,
             latest_usage: None,
             session_started_emitted: false,
+            subagents: Vec::new(),
         }
     }
 
@@ -115,12 +117,19 @@ fn translate_notification(
     let Some(params) = params else {
         return TranslationOutput::default();
     };
+    let child = params["threadId"]
+        .as_str()
+        .filter(|tid| state.thread_id.as_deref().is_some_and(|main| main != *tid))
+        .map(str::to_owned);
+    if let Some(ref child_id) = child {
+        return translate_child_notification(method, params, child_id, state);
+    }
     match method {
         "thread/started" => translate_thread_started(params, state),
         "turn/started" => translate_turn_started(params, state),
         "turn/completed" => translate_turn_completed(params, state),
-        "item/started" => translate_item_started(params),
-        "item/completed" => translate_item_completed(params),
+        "item/started" => translate_main_item_started(params),
+        "item/completed" => translate_main_item_completed(params, state),
         "item/agentMessage/delta" => translate_agent_delta(params),
         "item/reasoning/textDelta" | "item/reasoning/summaryTextDelta" => {
             translate_reasoning_delta(params)
@@ -132,6 +141,285 @@ fn translate_notification(
         "account/rateLimits/updated" => translate_rate_limits(params),
         "error" => translate_error_notification(params),
         _ => TranslationOutput::default(),
+    }
+}
+
+fn translate_child_notification(
+    method: &str,
+    params: &Value,
+    child_id: &str,
+    state: &mut TranslatorState,
+) -> TranslationOutput {
+    match method {
+        "turn/started" => TranslationOutput::default(),
+        "turn/completed" => {
+            let status_str = params["turn"]["status"].as_str().unwrap_or("");
+            let final_status = match status_str {
+                "failed" | "interrupted" => SubagentStatus::Failed,
+                _ => SubagentStatus::Completed,
+            };
+            let changed = mark_or_register_subagent(state, child_id, final_status, false);
+            if changed {
+                TranslationOutput {
+                    events: vec![SessionEvent::SubagentsChanged {
+                        subagents: state.subagents.clone(),
+                    }],
+                    ..TranslationOutput::default()
+                }
+            } else {
+                TranslationOutput::default()
+            }
+        }
+        "thread/tokenUsage/updated" => TranslationOutput::default(),
+        "item/started"
+        | "item/completed"
+        | "item/agentMessage/delta"
+        | "item/reasoning/textDelta"
+        | "item/reasoning/summaryTextDelta"
+        | "item/commandExecution/outputDelta"
+        | "item/fileChange/outputDelta"
+        | "error" => {
+            let mut agents_changed = ensure_child_registered(state, child_id);
+            let inner = match method {
+                "item/started" => translate_item_started(params),
+                "item/completed" => {
+                    let item_type = params["item"]["type"].as_str().unwrap_or("");
+                    if item_type == "userMessage" {
+                        translate_child_user_message(params)
+                    } else {
+                        translate_item_completed(params)
+                    }
+                }
+                "item/agentMessage/delta" => translate_agent_delta(params),
+                "item/reasoning/textDelta" | "item/reasoning/summaryTextDelta" => {
+                    translate_reasoning_delta(params)
+                }
+                "item/commandExecution/outputDelta" | "item/fileChange/outputDelta" => {
+                    translate_tool_output_delta(params)
+                }
+                "error" => translate_error_notification(params),
+                _ => TranslationOutput::default(),
+            };
+            let mut events: Vec<SessionEvent> = inner
+                .events
+                .into_iter()
+                .map(|e| SessionEvent::SubagentEvent {
+                    parent_id: child_id.to_owned(),
+                    event: Box::new(e),
+                })
+                .collect();
+            for event in &events {
+                if let SessionEvent::SubagentEvent { event, .. } = event
+                    && let SessionEvent::UserMessage { text, .. } = event.as_ref()
+                {
+                    agents_changed |= describe_placeholder_subagent(state, child_id, text);
+                }
+            }
+            if agents_changed {
+                events.push(SessionEvent::SubagentsChanged {
+                    subagents: state.subagents.clone(),
+                });
+            }
+            TranslationOutput {
+                events,
+                auto_responses: inner.auto_responses,
+                pending_approval: inner.pending_approval,
+                turn_finished: false,
+            }
+        }
+        _ => TranslationOutput::default(),
+    }
+}
+
+fn subagent_description(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(line.chars().take(80).collect())
+}
+
+fn describe_placeholder_subagent(state: &mut TranslatorState, id: &str, text: &str) -> bool {
+    let Some(description) = subagent_description(text) else {
+        return false;
+    };
+    match state.subagents.iter_mut().find(|a| a.id == id) {
+        Some(agent) if agent.description == "Sub-agent" => {
+            agent.description = description;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn ensure_child_registered(state: &mut TranslatorState, child_id: &str) -> bool {
+    if state.subagents.iter().any(|a| a.id == child_id) {
+        return false;
+    }
+    state.subagents.push(SubagentInfo {
+        id: child_id.to_owned(),
+        description: "Sub-agent".to_owned(),
+        status: SubagentStatus::Running,
+    });
+    true
+}
+
+fn mark_or_register_subagent(
+    state: &mut TranslatorState,
+    id: &str,
+    status: SubagentStatus,
+    only_from_running: bool,
+) -> bool {
+    if let Some(agent) = state.subagents.iter_mut().find(|a| a.id == id) {
+        if only_from_running && agent.status != SubagentStatus::Running {
+            return false;
+        }
+        if agent.status == status {
+            return false;
+        }
+        agent.status = status;
+        return true;
+    }
+    state.subagents.push(SubagentInfo {
+        id: id.to_owned(),
+        description: "Sub-agent".to_owned(),
+        status,
+    });
+    true
+}
+
+fn translate_child_user_message(params: &Value) -> TranslationOutput {
+    let content = &params["item"]["content"];
+    let text = content
+        .as_array()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|part| part["type"].as_str() == Some("text"))
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default();
+    TranslationOutput {
+        events: vec![SessionEvent::UserMessage {
+            text,
+            images: vec![],
+        }],
+        ..TranslationOutput::default()
+    }
+}
+
+fn translate_main_item_started(params: &Value) -> TranslationOutput {
+    let item_type = params["item"]["type"].as_str().unwrap_or("");
+    if item_type == "collabAgentToolCall" {
+        return translate_collab_item_started(params);
+    }
+    translate_item_started(params)
+}
+
+fn translate_collab_item_started(params: &Value) -> TranslationOutput {
+    let item = &params["item"];
+    let id = item["id"].as_str().unwrap_or("").to_owned();
+    let tool = item["tool"].as_str().unwrap_or("").to_owned();
+    let prompt = item["prompt"].clone();
+    let receivers = item["receiverThreadIds"].clone();
+    TranslationOutput {
+        events: vec![SessionEvent::ToolCall {
+            call_id: id,
+            kind: ToolKind::Other("Agent".into()),
+            title: tool,
+            input: json!({ "prompt": prompt, "receivers": receivers }),
+        }],
+        ..TranslationOutput::default()
+    }
+}
+
+fn translate_main_item_completed(
+    params: &Value,
+    state: &mut TranslatorState,
+) -> TranslationOutput {
+    let item_type = params["item"]["type"].as_str().unwrap_or("");
+    if item_type == "collabAgentToolCall" {
+        return translate_collab_item_completed(params, state);
+    }
+    translate_item_completed(params)
+}
+
+fn translate_collab_item_completed(
+    params: &Value,
+    state: &mut TranslatorState,
+) -> TranslationOutput {
+    let item = &params["item"];
+    let id = item["id"].as_str().unwrap_or("").to_owned();
+    let tool = item["tool"].as_str().unwrap_or("");
+    let status_str = item["status"].as_str().unwrap_or("");
+    let mut agents_changed = false;
+    if tool == "spawnAgent" {
+        if let Some(receivers) = item["receiverThreadIds"].as_array() {
+            let prompt_first_line = item["prompt"]
+                .as_str()
+                .and_then(subagent_description)
+                .unwrap_or_else(|| "Sub-agent".to_owned());
+            for tid in receivers {
+                let Some(tid) = tid.as_str() else { continue };
+                if let Some(agent) = state.subagents.iter_mut().find(|a| a.id == tid) {
+                    if agent.description == "Sub-agent" {
+                        agent.description = prompt_first_line.clone();
+                        agents_changed = true;
+                    }
+                    if agent.status != SubagentStatus::Running {
+                        agent.status = SubagentStatus::Running;
+                        agents_changed = true;
+                    }
+                } else {
+                    state.subagents.push(SubagentInfo {
+                        id: tid.to_owned(),
+                        description: prompt_first_line.clone(),
+                        status: SubagentStatus::Running,
+                    });
+                    agents_changed = true;
+                }
+            }
+        }
+    }
+    if let Some(agents_states) = item["agentsStates"].as_object() {
+        for (tid, agent_state) in agents_states {
+            let final_status = match agent_state["status"].as_str().unwrap_or("") {
+                "errored" | "notFound" | "interrupted" => Some(SubagentStatus::Failed),
+                "completed" | "shutdown" => Some(SubagentStatus::Completed),
+                _ => None,
+            };
+            if let Some(final_status) = final_status {
+                let changed = mark_or_register_subagent(state, tid, final_status, true);
+                if changed {
+                    agents_changed = true;
+                }
+            }
+        }
+    }
+    let output = item["agentsStates"]
+        .as_object()
+        .map(|states| {
+            states
+                .values()
+                .filter_map(|s| s["message"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    let is_error = status_str == "failed";
+    let mut events = Vec::new();
+    if agents_changed {
+        events.push(SessionEvent::SubagentsChanged {
+            subagents: state.subagents.clone(),
+        });
+    }
+    events.push(SessionEvent::ToolResult {
+        call_id: id,
+        output,
+        is_error,
+    });
+    TranslationOutput {
+        events,
+        ..TranslationOutput::default()
     }
 }
 
@@ -686,4 +974,149 @@ fn format_file_changes(changes: &[FileChangeEntry]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(state: &mut TranslatorState, lines: &[&str]) -> Vec<SessionEvent> {
+        lines
+            .iter()
+            .flat_map(|line| translate_line(line, state).events)
+            .collect()
+    }
+
+    fn make_state() -> TranslatorState {
+        let mut state = TranslatorState::new(PermissionMode::Ask);
+        translate_line(
+            r#"{"jsonrpc":"2.0","method":"thread/started","params":{"thread":{"id":"M","model":"codex-mini"}}}"#,
+            &mut state,
+        );
+        state
+    }
+
+    #[test]
+    fn child_turn_started_emits_nothing() {
+        let mut state = make_state();
+        let out = translate_line(
+            r#"{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"C","turn":{"id":"t1","status":"inProgress"}}}"#,
+            &mut state,
+        );
+        assert!(out.events.is_empty());
+        assert!(!out.turn_finished);
+        assert!(state.active_turn_id.is_none());
+    }
+
+    #[test]
+    fn child_turn_completed_does_not_set_turn_finished() {
+        let mut state = make_state();
+        feed(
+            &mut state,
+            &[r#"{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"C","turn":{"id":"t1","status":"inProgress"}}}"#],
+        );
+        let out = translate_line(
+            r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"C","turn":{"id":"t1","status":"completed"}}}"#,
+            &mut state,
+        );
+        assert!(!out.turn_finished);
+        assert!(out.events.iter().all(|e| !matches!(e, SessionEvent::TurnCompleted { .. })));
+        assert!(out.events.iter().any(|e| matches!(
+            e,
+            SessionEvent::SubagentsChanged { subagents }
+            if subagents.iter().any(|a| a.id == "C" && a.status == SubagentStatus::Completed)
+        )));
+    }
+
+    #[test]
+    fn child_events_wrapped_and_user_message_translated() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"C","item":{"type":"userMessage","id":"u1","content":[{"type":"text","text":"Run the shell command: echo PONG"}]}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"C","item":{"type":"agentMessage","id":"a1","text":"PONG"}}}"#,
+            ],
+        );
+        assert!(events.iter().all(|e| matches!(
+            e,
+            SessionEvent::SubagentEvent { parent_id, .. } if parent_id == "C"
+        ) || matches!(e, SessionEvent::SubagentsChanged { .. })));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::SubagentEvent { event, .. }
+            if matches!(event.as_ref(), SessionEvent::UserMessage { text, .. } if text == "Run the shell command: echo PONG")
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::SubagentEvent { event, .. }
+            if matches!(event.as_ref(), SessionEvent::AssistantMessage { .. })
+        )));
+    }
+
+    #[test]
+    fn spawn_agent_emits_subagents_changed_and_tool_call_result() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[
+                r#"{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"collabAgentToolCall","id":"exec-1","tool":"spawnAgent","status":"inProgress","senderThreadId":"M","receiverThreadIds":[],"prompt":"Run the shell command: echo PONG","agentsStates":{}}}}"#,
+                r#"{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"collabAgentToolCall","id":"exec-1","tool":"spawnAgent","status":"completed","senderThreadId":"M","receiverThreadIds":["C"],"prompt":"Run the shell command: echo PONG","agentsStates":{"C":{"status":"pendingInit","message":null}}}}}"#,
+            ],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolCall { kind: ToolKind::Other(k), title, .. }
+            if k == "Agent" && title == "spawnAgent"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::SubagentsChanged { subagents }
+            if subagents.iter().any(|a| a.id == "C" && a.status == SubagentStatus::Running && a.description == "Run the shell command: echo PONG")
+        )));
+        assert!(events.iter().any(|e| matches!(e, SessionEvent::ToolResult { call_id, .. } if call_id == "exec-1")));
+    }
+
+    #[test]
+    fn main_turn_completed_still_yields_turn_completed() {
+        let mut state = make_state();
+        feed(
+            &mut state,
+            &[r#"{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"M","turn":{"id":"t1","status":"inProgress"}}}"#],
+        );
+        let out = translate_line(
+            r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"M","turn":{"id":"t1","status":"completed"}}}"#,
+            &mut state,
+        );
+        assert!(out.turn_finished);
+        assert!(out.events.iter().any(|e| matches!(e, SessionEvent::TurnCompleted { .. })));
+    }
+
+    #[test]
+    fn child_unregistered_auto_registers_on_first_event() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[r#"{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"threadId":"NEW","itemId":"a1","delta":"hi"}}"#],
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::SubagentsChanged { subagents }
+            if subagents.iter().any(|a| a.id == "NEW" && a.status == SubagentStatus::Running)
+        )));
+    }
+
+    #[test]
+    fn child_prompt_names_a_subagent_spawned_without_collab_item() {
+        let mut state = make_state();
+        let events = feed(
+            &mut state,
+            &[r#"{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"NEW","item":{"type":"userMessage","id":"u1","content":[{"type":"text","text":"\nRodar o comando echo PONG\nsegunda linha"}]}}}"#],
+        );
+        let last = events.iter().rev().find_map(|e| match e {
+            SessionEvent::SubagentsChanged { subagents } => Some(subagents),
+            _ => None,
+        });
+        assert_eq!(last.unwrap()[0].description, "Rodar o comando echo PONG");
+    }
 }
