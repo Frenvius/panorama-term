@@ -6690,9 +6690,10 @@ async fn handle_conn(mut stream: TcpStream) {
         if len > 0 {
             let _ = stream.read_exact(&mut req_body).await;
         }
-        let resp_body = chat_sessions::handle(method.as_str(), cmd, query, &req_body).await;
+        let (status, resp_body) = chat_sessions::handle(method.as_str(), cmd, query, &req_body).await;
+        let reason = if status == 200 { "OK" } else { "Error" };
         let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             mobile::cors_origin(origin),
             resp_body.len(),
             resp_body

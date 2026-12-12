@@ -789,7 +789,7 @@ impl<W: Write> CodexCoordinator<W> {
             DriverCommand::ResolvePermission {
                 request_id,
                 decision,
-                mode: _,
+                mode,
                 message: _,
             } => {
                 let Some(rpc_id) = self.pending_approvals.get(&request_id).cloned() else {
@@ -808,6 +808,11 @@ impl<W: Write> CodexCoordinator<W> {
                     return false;
                 }
                 self.pending_approvals.remove(&request_id);
+                if decision != PermissionDecision::Deny
+                    && let Some(mode) = mode
+                {
+                    self.translator.set_permission_mode(mode);
+                }
                 self.emit(SessionEvent::PermissionResolved {
                     request_id,
                     decision,
@@ -1253,6 +1258,29 @@ mod tests {
                 SessionEvent::Exited { code: Some(0) },
             ]
         ));
+    }
+
+    #[test]
+    fn allow_with_accept_edits_mode_auto_approves_later_file_changes() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::StdoutLine(
+                json!({"id": 9, "method": "item/commandExecution/requestApproval", "params": {"itemId": "exec-1", "command": "echo hi", "cwd": "C:/w"}})
+                    .to_string(),
+            ),
+            InternalEvent::Command(DriverCommand::ResolvePermission {
+                request_id: "9".into(),
+                decision: PermissionDecision::Allow,
+                mode: Some(PermissionMode::AcceptEdits),
+                message: None,
+            }),
+            InternalEvent::StdoutLine(
+                json!({"id": 10, "method": "item/fileChange/requestApproval", "params": {"itemId": "edit-1"}}).to_string(),
+            ),
+            InternalEvent::StdoutClosed,
+        ]);
+        let (_, written) = run_coordinator(0, Vec::new(), input);
+        assert!(written.iter().any(|v| v["id"] == 10 && v["result"]["decision"] == "accept"));
     }
 
     #[test]

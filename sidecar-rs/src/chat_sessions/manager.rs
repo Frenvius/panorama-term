@@ -173,6 +173,7 @@ struct State {
     next_transition: u64,
     next_generation: u64,
     next_queue_id: u64,
+    open_checkpoints: HashMap<SessionId, usize>,
 }
 
 pub struct ChatSessions {
@@ -202,6 +203,7 @@ impl ChatSessions {
             next_transition: 1,
             next_generation: 1,
             next_queue_id: 1,
+            open_checkpoints: HashMap::new(),
         };
         Ok(Arc::new(Self {
             inner: Mutex::new(state),
@@ -474,11 +476,15 @@ impl ChatSessions {
                 .filter(|row| row.seq < cut_seq)
                 .map(|row| row.event.clone())
                 .collect();
-            let rolled_back = session.provider == Provider::Codex
-                && inner
+            let native_turn = (session.provider == Provider::Codex)
+                .then(|| native_turn_index(&rows, cut_seq, session.provider_session_id.as_deref()))
+                .flatten();
+            let rolled_back = native_turn.is_some_and(|native_turn| {
+                inner
                     .drivers
                     .get(&session_id)
-                    .is_some_and(|running| running.driver.rollback_conversation(turn).is_ok());
+                    .is_some_and(|running| running.driver.rollback_conversation(native_turn).is_ok())
+            });
             if !rolled_back {
                 Self::stop_driver(&mut inner, session_id);
                 session.provider_session_id = None;
@@ -1153,13 +1159,21 @@ impl ChatSessions {
             self.broadcast_session_locked(&inner, session_id);
         }
 
+        let new_messages = batch
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::UserMessage { .. }))
+            .count();
+        if new_messages > 0 {
+            self.capture_steered_starts(&inner, session_id, new_messages);
+        }
+
         if batch.iter().any(|event| {
             matches!(
                 event,
                 SessionEvent::TurnCompleted { .. } | SessionEvent::TurnInterrupted
             )
         }) {
-            self.capture_turn_checkpoint(&inner, session_id);
+            self.capture_turn_checkpoint(&mut inner, session_id);
         }
 
         if matches!(updated_status, Some(SessionStatus::Idle)) {
@@ -1270,7 +1284,7 @@ impl ChatSessions {
         }
     }
 
-    fn capture_turn_start(self: &Arc<Self>, inner: &State, session_id: SessionId) {
+    fn capture_turn_start(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
         let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
             return;
         };
@@ -1281,17 +1295,38 @@ impl ChatSessions {
             .iter()
             .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
             .count();
-        let _ = checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start);
+        if checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start).is_ok() {
+            inner.open_checkpoints.insert(session_id, turn);
+        }
     }
 
-    fn capture_turn_checkpoint(self: &Arc<Self>, inner: &State, session_id: SessionId) {
+    fn capture_steered_starts(self: &Arc<Self>, inner: &State, session_id: SessionId, new_messages: usize) {
         let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
             return;
         };
         let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
             return;
         };
-        let turn = match rows
+        let total = rows
+            .iter()
+            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+            .count();
+        for turn in total.saturating_sub(new_messages)..total {
+            if !checkpoint::has_ref(&cwd, &session_id, turn, CheckpointPhase::Start) {
+                let _ = checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start);
+            }
+        }
+    }
+
+    fn capture_turn_checkpoint(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
+        let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
+            return;
+        };
+        let opened = inner.open_checkpoints.remove(&session_id);
+        let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
+            return;
+        };
+        let last = match rows
             .iter()
             .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
             .count()
@@ -1300,7 +1335,8 @@ impl ChatSessions {
             Some(turn) => turn,
             None => return,
         };
-        let stats = match checkpoint::capture_end(&cwd, &session_id, turn) {
+        let turn = opened.map_or(last, |first| first.min(last));
+        let stats = match checkpoint::capture_end_range(&cwd, &session_id, turn, last) {
             Ok(stats) => stats,
             Err(_) => return,
         };
@@ -1828,6 +1864,45 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+// Maps a user-message cut to the provider thread's own turn index. Messages
+// sent while a turn is open were steered into it and own no provider turn, and
+// earlier threads (handoffs) do not count; None means no exact native target.
+fn native_turn_index(rows: &[StoredEvent], cut_seq: u64, thread_id: Option<&str>) -> Option<usize> {
+    let thread_id = thread_id?;
+    let started = rows.iter().position(|row| {
+        matches!(&row.event, SessionEvent::SessionStarted { provider_session_id, .. } if provider_session_id == thread_id)
+    })?;
+    let start = rows[..started]
+        .iter()
+        .rposition(|row| {
+            matches!(
+                row.event,
+                SessionEvent::TurnCompleted { .. }
+                    | SessionEvent::TurnInterrupted
+                    | SessionEvent::Exited { .. }
+                    | SessionEvent::SessionStarted { .. }
+            )
+        })
+        .map_or(0, |index| index + 1);
+    let mut turn_open = false;
+    let mut openers = 0;
+    for row in &rows[start..] {
+        match &row.event {
+            SessionEvent::UserMessage { .. } if row.seq == cut_seq => {
+                return (!turn_open).then_some(openers);
+            }
+            SessionEvent::UserMessage { .. } if !turn_open => openers += 1,
+            SessionEvent::TurnStarted => turn_open = true,
+            SessionEvent::TurnCompleted { .. }
+            | SessionEvent::TurnInterrupted
+            | SessionEvent::Exited { .. }
+            | SessionEvent::SessionStarted { .. } => turn_open = false,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn queued_prompts(inner: &State, session_id: SessionId) -> Vec<QueuedPrompt> {
     inner
         .turn_queue
@@ -2057,6 +2132,7 @@ mod tests {
             next_transition: 1,
             next_generation: 1,
             next_queue_id: 1,
+            open_checkpoints: HashMap::new(),
         }
     }
 
@@ -2224,5 +2300,35 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert!(recorded.lock().unwrap().iter().any(|entry| entry == "send:steered"));
+    }
+
+    #[test]
+    fn native_turn_index_skips_steers_and_earlier_threads() {
+        let user = |text: &str| SessionEvent::UserMessage { text: text.into(), images: vec![] };
+        let started = |id: &str| SessionEvent::SessionStarted { provider_session_id: id.into(), model: None };
+        let done = || SessionEvent::TurnCompleted { usage: None, cost_usd: None };
+        let rows: Vec<StoredEvent> = [
+            started("claude-1"),
+            user("claude turn"),
+            SessionEvent::TurnStarted,
+            done(),
+            user("first codex"),
+            started("thread-1"),
+            SessionEvent::TurnStarted,
+            user("steered"),
+            done(),
+            user("second codex"),
+            SessionEvent::TurnStarted,
+            done(),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, event)| stored(index as u64 + 1, event))
+        .collect();
+        assert_eq!(native_turn_index(&rows, 5, Some("thread-1")), Some(0));
+        assert_eq!(native_turn_index(&rows, 8, Some("thread-1")), None);
+        assert_eq!(native_turn_index(&rows, 10, Some("thread-1")), Some(1));
+        assert_eq!(native_turn_index(&rows, 2, Some("thread-1")), None);
+        assert_eq!(native_turn_index(&rows, 10, None), None);
     }
 }

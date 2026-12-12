@@ -472,14 +472,17 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
     }
 }
 
-pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> String {
+pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, String) {
     match cmd {
-        "catalog" => catalog().await,
-        "prefs" => prefs(method, body),
-        "history" => history(query).await,
-        "list" => list(),
-        "turn-diff" => turn_diff(query).await,
-        _ => json!({ "error": format!("unknown command: {cmd}") }).to_string(),
+        "catalog" => (200, catalog().await),
+        "prefs" => (200, prefs(method, body)),
+        "history" => (200, history(query).await),
+        "list" => (200, list()),
+        "turn-diff" => match turn_diff(query).await {
+            Ok(body) => (200, body),
+            Err((status, message)) => (status, json!({ "error": message }).to_string()),
+        },
+        _ => (404, json!({ "error": format!("unknown command: {cmd}") }).to_string()),
     }
 }
 
@@ -712,32 +715,22 @@ async fn history(query: &str) -> String {
     .unwrap_or_else(|error| json!({ "error": error.to_string() }).to_string())
 }
 
-async fn turn_diff(query: &str) -> String {
+async fn turn_diff(query: &str) -> Result<String, (u16, String)> {
     let params = crate::parse_query(query);
     let session_raw = params.get("sessionId").cloned().unwrap_or_default();
     let turn_raw = params.get("turn").cloned().unwrap_or_default();
     if session_raw.is_empty() {
-        return json!({ "error": "missing sessionId" }).to_string();
+        return Err((400, "missing sessionId".to_string()));
     }
-    let session_id = match session_raw.parse::<SessionId>() {
-        Ok(id) => id,
-        Err(_) => {
-            return json!({ "error": format!("invalid sessionId: {session_raw}") }).to_string();
-        }
-    };
-    let turn: usize = match turn_raw.parse() {
-        Ok(turn) => turn,
-        Err(_) => return json!({ "error": "invalid turn" }).to_string(),
-    };
-    let Some(mgr) = manager() else {
-        return json!({ "error": "chat sessions unavailable" }).to_string();
-    };
-    let outcome = tokio::task::spawn_blocking(move || mgr.turn_diff(session_id, turn)).await;
-    match outcome {
-        Ok(Ok(json)) => json,
-        Ok(Err(error)) => json!({ "error": error }).to_string(),
-        Err(error) => json!({ "error": error.to_string() }).to_string(),
-    }
+    let session_id = session_raw
+        .parse::<SessionId>()
+        .map_err(|_| (400, format!("invalid sessionId: {session_raw}")))?;
+    let turn: usize = turn_raw.parse().map_err(|_| (400, "invalid turn".to_string()))?;
+    let mgr = manager().ok_or((503, "chat sessions unavailable".to_string()))?;
+    tokio::task::spawn_blocking(move || mgr.turn_diff(session_id, turn))
+        .await
+        .map_err(|error| (500, error.to_string()))?
+        .map_err(|error| (500, error))
 }
 
 fn list() -> String {
@@ -750,4 +743,49 @@ fn list() -> String {
         .map(|session| json!({ "session": session }))
         .collect();
     json!(sessions).to_string()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(value: Value) -> ClientFrame {
+        serde_json::from_value(value).expect("client frame")
+    }
+
+    #[test]
+    fn wave_two_client_frames_match_the_ts_wire_shape() {
+        assert!(matches!(
+            parse(json!({"type": "permission", "requestId": "p", "decision": "allow", "mode": "accept_edits", "message": "go"})),
+            ClientFrame::Permission { request_id, mode: Some(mode), message: Some(message), .. }
+                if request_id == "p" && mode == "accept_edits" && message == "go"
+        ));
+        assert!(matches!(
+            parse(json!({"type": "answer", "requestId": "q", "answers": {"Which?": ["A", "B"]}})),
+            ClientFrame::Answer { request_id, answers } if request_id == "q" && answers["Which?"] == ["A", "B"]
+        ));
+        assert!(matches!(parse(json!({"type": "queue_remove", "id": "q1"})), ClientFrame::QueueRemove { id } if id == "q1"));
+        assert!(matches!(
+            parse(json!({"type": "queue_edit", "id": "q1", "text": "t"})),
+            ClientFrame::QueueEdit { id, text } if id == "q1" && text == "t"
+        ));
+        assert!(matches!(parse(json!({"type": "queue_steer", "id": "q2"})), ClientFrame::QueueSteer { id } if id == "q2"));
+        assert!(matches!(
+            parse(json!({"type": "steer", "text": "now"})),
+            ClientFrame::Steer { text, images } if text == "now" && images.is_empty()
+        ));
+        assert!(matches!(
+            parse(json!({"type": "revert", "turn": 2, "restore": "both"})),
+            ClientFrame::Revert { turn: 2, restore } if restore == "both"
+        ));
+    }
+
+    #[test]
+    fn queue_and_revert_server_frames_match_the_ts_wire_shape() {
+        let prompt = QueuedPrompt { id: "q1".into(), text: "t".into(), images: vec!["a.png".into()] };
+        assert_eq!(serde_json::to_value(&prompt).unwrap(), json!({"id": "q1", "text": "t", "images": ["a.png"]}));
+        assert_eq!(
+            serde_json::to_value(Frame::Reverted { turn: 1, prompt: "p".into() }).unwrap(),
+            json!({"type": "reverted", "turn": 1, "prompt": "p"})
+        );
+    }
 }

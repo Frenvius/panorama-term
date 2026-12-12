@@ -11,6 +11,7 @@ import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/c
 
 import React from 'react';
 
+import { turnDiffService } from '~/usecase/service/turnDiff.service';
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
 import { appendChatEvent, createChatRowsBuilder, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
@@ -32,7 +33,7 @@ export interface UseChatSessionResult {
   connected: boolean;
   error: string | null;
   runningSince: number | null;
-  restoredPrompt: string | null;
+  restoredPrompt: { text: string } | null;
   questionAnswers: ChatQuestionAnswers;
   open: (params: ChatOpenParams) => void;
   restart: (params: ChatOpenParams) => void;
@@ -75,7 +76,7 @@ export const useChatSession = (): UseChatSessionResult => {
   const [connected, setConnected] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
-  const [restoredPrompt, setRestoredPrompt] = React.useState<string | null>(null);
+  const [restoredPrompt, setRestoredPrompt] = React.useState<{ text: string } | null>(null);
   const [questionAnswers, setQuestionAnswers] = React.useState<ChatQuestionAnswers>({});
 
   const wsRef = React.useRef<WebSocket | null>(null);
@@ -174,7 +175,8 @@ export const useChatSession = (): UseChatSessionResult => {
         } else if (frame.type === 'error') {
           setError(frame.message);
         } else if (frame.type === 'reverted') {
-          setRestoredPrompt(frame.prompt);
+          if (sessionIdRef.current) turnDiffService.invalidate(sessionIdRef.current);
+          setRestoredPrompt({ text: frame.prompt });
         }
       },
       onClose: () => {

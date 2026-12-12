@@ -150,6 +150,28 @@ describe('buildChatRows new event types', () => {
     const rows = buildChatRows(events);
     expect(rows[1]).toMatchObject({ kind: 'turn', turn: 0, checkpoint: { turn: 0, files: 1, added: 2, removed: 0 } });
   });
+
+  test('turn rows number turns by user message like the sidecar so steered turns keep their checkpoint', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'user_message', text: 'first', images: [] },
+      { type: 'user_message', text: 'steer', images: [] },
+      { type: 'turn_completed', usage: null, cost_usd: null },
+      { type: 'checkpoint', turn: 1, files: 1, added: 3, removed: 0 },
+      { type: 'user_message', text: 'next', images: [] },
+      { type: 'turn_completed', usage: null, cost_usd: null },
+      { type: 'checkpoint', turn: 2, files: 1, added: 1, removed: 1 }
+    ];
+    const rows = buildChatRows(events);
+    expect(rows.map((row) => (row.kind === 'user' || row.kind === 'turn' ? `${row.kind}${row.turn}` : row.kind))).toEqual([
+      'user0',
+      'user1',
+      'turn1',
+      'user2',
+      'turn2'
+    ]);
+    expect(rows[2]).toMatchObject({ checkpoint: { turn: 1, added: 3 } });
+    expect(rows[4]).toMatchObject({ checkpoint: { turn: 2, added: 1 } });
+  });
 });
 
 describe('createChatRowsBuilder', () => {

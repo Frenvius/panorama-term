@@ -253,12 +253,13 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
           turnIndex++;
           break;
         }
-        const checkpoint = pendingCheckpoint !== null && pendingCheckpoint.turn === turnIndex ? pendingCheckpoint : null;
+        const turn = userTurn - 1;
+        const checkpoint = pendingCheckpoint !== null && pendingCheckpoint.turn === turn ? pendingCheckpoint : null;
         pendingCheckpoint = null;
         rows.push({
           id: `f${rows.length}`,
           kind: 'turn',
-          turn: turnIndex,
+          turn,
           usage: event.usage,
           costUsd: event.cost_usd,
           rateLimit: pendingRateLimit,

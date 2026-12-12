@@ -1,7 +1,6 @@
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatPermissionWireDecision } from '../../types';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
-import type { ChatQuestionAnswers } from '~/usecase/hooks/useChatSession';
 
 import React from 'react';
 import { Copy, ChevronRight } from 'lucide-react';
@@ -35,7 +34,7 @@ interface LogRowProps {
   sessionId: string | null;
   selected: boolean;
   expanded: boolean;
-  questionAnswers: ChatQuestionAnswers;
+  questionAnswer: Record<string, string[]> | undefined;
   onSelect: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onCopy: (row: ChatLogRow) => void;
@@ -82,7 +81,7 @@ const MarkdownText = ({ text }: MarkdownTextProps) => {
   );
 };
 
-const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswers, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
+const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswer, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
@@ -427,7 +426,7 @@ const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswers, onSe
         requestId={row.requestId}
         questions={row.questions}
         resolved={row.resolved}
-        answers={questionAnswers[row.requestId]}
+        answers={questionAnswer}
         onAnswer={onAnswer}
       />
     );
