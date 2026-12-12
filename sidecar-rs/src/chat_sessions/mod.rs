@@ -3,6 +3,8 @@ mod manager;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use std::collections::HashMap;
+
 use chat_session::{AgentSelection, Effort, PermissionDecision, PermissionMode, Provider, SessionId};
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -10,9 +12,22 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::WebSocketStream;
 
-pub use manager::{ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest};
+pub use manager::{
+    ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest, PermissionResolution, QueuedPrompt,
+};
 
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+const CLAUDE_PERMISSION_MODES: &[&str] = &["ask", "accept_edits", "auto", "bypass", "plan"];
+const CODEX_PERMISSION_MODES: &[&str] = &["ask", "accept_edits", "auto", "bypass"];
+const ACP_PERMISSION_MODES: &[&str] = &["ask", "accept_edits", "auto", "bypass", "plan"];
+
+fn steer_kind(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude | Provider::Codex => "native",
+        Provider::Antigravity => "interrupt",
+    }
+}
 
 pub fn manager() -> Option<Arc<ChatSessions>> {
     static MANAGER: OnceLock<Option<Arc<ChatSessions>>> = OnceLock::new();
@@ -49,6 +64,27 @@ enum ClientFrame {
         #[serde(rename = "requestId")]
         request_id: String,
         decision: String,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
+    },
+    Answer {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        #[serde(default)]
+        answers: HashMap<String, Vec<String>>,
+    },
+    #[serde(rename = "queue_remove")]
+    QueueRemove { id: String },
+    #[serde(rename = "queue_edit")]
+    QueueEdit { id: String, text: String },
+    #[serde(rename = "queue_steer")]
+    QueueSteer { id: String },
+    Steer {
+        text: String,
+        #[serde(default)]
+        images: Vec<String>,
     },
     Stop,
 }
@@ -107,6 +143,7 @@ fn parse_permission_mode(value: &str) -> Option<PermissionMode> {
         "acceptEdits" | "accept_edits" => Some(PermissionMode::AcceptEdits),
         "auto" => Some(PermissionMode::Auto),
         "bypass" | "bypassPermissions" | "bypass_permissions" => Some(PermissionMode::Bypass),
+        "plan" => Some(PermissionMode::Plan),
         _ => None,
     }
 }
@@ -199,6 +236,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                                     "session": outcome.session,
                                     "events": outcome.events,
                                     "queued": outcome.queued,
+                                    "queue": outcome.queue,
                                     "full": outcome.full,
                                 });
                                 if tx.send(Message::Text(snapshot.to_string())).await.is_err() {
@@ -246,7 +284,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             send_error(&mut tx, message).await;
                         }
                     }
-                    ClientFrame::Permission { request_id, decision } => {
+                    ClientFrame::Permission { request_id, decision, mode, message } => {
                         let Some(session_id) = attached else {
                             send_error(&mut tx, "no session attached".to_string()).await;
                             continue;
@@ -259,7 +297,91 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             send_error(&mut tx, format!("invalid decision: {decision}")).await;
                             continue;
                         };
-                        if let Err(message) = mgr.resolve_permission(session_id, request_id, parsed) {
+                        let parsed_mode = match mode.as_deref() {
+                            Some(raw) => match parse_permission_mode(raw) {
+                                Some(mode) => Some(mode),
+                                None => {
+                                    send_error(&mut tx, format!("invalid mode: {raw}")).await;
+                                    continue;
+                                }
+                            },
+                            None => None,
+                        };
+                        let resolution = PermissionResolution {
+                            request_id,
+                            decision: parsed,
+                            mode: parsed_mode,
+                            message,
+                        };
+                        if let Err(message) = mgr.resolve_permission(session_id, resolution) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Answer { request_id, answers } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        let pairs: Vec<(String, Vec<String>)> = answers
+                            .into_iter()
+                            .collect();
+                        if let Err(message) = mgr.answer_question(session_id, request_id, pairs) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::QueueRemove { id } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.remove_queued(session_id, id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::QueueEdit { id, text } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.edit_queued(session_id, id, text) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::QueueSteer { id } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.steer_queued(session_id, id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Steer { text, images } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.steer(session_id, text, images) {
                             send_error(&mut tx, message).await;
                         }
                     }
@@ -364,6 +486,8 @@ fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Ve
         "models": models,
         "defaultModel": catalog.default_model,
         "accounts": accounts,
+        "permissionModes": CLAUDE_PERMISSION_MODES,
+        "steer": steer_kind(Provider::Claude),
     })
 }
 
@@ -416,12 +540,19 @@ fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> 
     let default_model = configured
         .filter(|id| models.iter().any(|m| m["id"] == id.as_str()))
         .or_else(|| models.first().and_then(|m| m["id"].as_str().map(str::to_string)));
+    let permission_modes = match provider {
+        Provider::Claude => CLAUDE_PERMISSION_MODES,
+        Provider::Codex => CODEX_PERMISSION_MODES,
+        Provider::Antigravity => ACP_PERMISSION_MODES,
+    };
     json!({
         "provider": provider,
         "label": provider.label(),
         "models": models,
         "defaultModel": default_model,
         "accounts": accounts,
+        "permissionModes": permission_modes,
+        "steer": steer_kind(provider),
     })
 }
 

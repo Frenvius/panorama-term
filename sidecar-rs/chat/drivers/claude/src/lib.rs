@@ -180,6 +180,7 @@ fn permission_mode_name(mode: PermissionMode) -> &'static str {
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Auto => "auto",
         PermissionMode::Bypass => "bypassPermissions",
+        PermissionMode::Plan => "plan",
     }
 }
 
@@ -293,7 +294,7 @@ enum PendingControlKind {
 struct PendingControl {
     request_id: String,
     kind: PendingControlKind,
-    input: chat_session::UserInput,
+    input: Option<chat_session::UserInput>,
     started_at: std::time::Instant,
 }
 
@@ -306,6 +307,7 @@ struct ClaudeCoordinator<W: Write> {
     queue: VecDeque<chat_session::UserInput>,
     model: Option<String>,
     permissions: HashMap<String, Value>,
+    questions: HashMap<String, Value>,
     permission_mode: PermissionMode,
     busy: bool,
     request_number: u64,
@@ -332,6 +334,7 @@ impl<W: Write> ClaudeCoordinator<W> {
             queue: VecDeque::new(),
             model: None,
             permissions: HashMap::new(),
+            questions: HashMap::new(),
             permission_mode: PermissionMode::Ask,
             busy: false,
             request_number: 0,
@@ -482,7 +485,7 @@ impl<W: Write> ClaudeCoordinator<W> {
             self.pending_control = Some(PendingControl {
                 request_id: req_id,
                 kind: PendingControlKind::Model(input.selection.model.clone()),
-                input,
+                input: Some(input),
                 started_at: std::time::Instant::now(),
             });
             return true;
@@ -499,38 +502,22 @@ impl<W: Write> ClaudeCoordinator<W> {
             self.pending_control = Some(PendingControl {
                 request_id: req_id,
                 kind: PendingControlKind::Permission(new_mode),
-                input,
+                input: Some(input),
                 started_at: std::time::Instant::now(),
             });
             return true;
         }
-        let mut content = Vec::new();
-        if !input.text.is_empty() {
-            content.push(json!({"type":"text", "text":input.text}));
-        }
-        for path in &input.images {
-            let Some(mime) = chat_session::image_mime_type(path) else {
+        let value = match self.user_message_value(&input) {
+            Ok(value) => value,
+            Err(message) => {
                 return self.emit(SessionEvent::Error {
-                    message: format!("Unsupported image format: {}", path.display()),
+                    message,
                     class: None,
                     resets_at: None,
                 });
-            };
-            let bytes = match std::fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    return self.emit(SessionEvent::Error {
-                        message: format!("Cannot read image {}: {error}", path.display()),
-                        class: None,
-                        resets_at: None,
-                    });
-                }
-            };
-            content.push(json!({"type":"image", "source":{"type":"base64", "media_type":mime, "data":base64::engine::general_purpose::STANDARD.encode(bytes)}}));
-        }
-        if let Err(error) =
-            self.write_stdin(&json!({"type":"user","message":{"role":"user","content":content}}))
-        {
+            }
+        };
+        if let Err(error) = self.write_stdin(&value) {
             self.emit_error(format!("Cannot send to Claude: {error}"));
             return false;
         }
@@ -546,6 +533,22 @@ impl<W: Write> ClaudeCoordinator<W> {
             text: input.text,
             images,
         }) && self.emit(SessionEvent::TurnStarted)
+    }
+
+    fn user_message_value(&self, input: &chat_session::UserInput) -> Result<Value, String> {
+        let mut content = Vec::new();
+        if !input.text.is_empty() {
+            content.push(json!({"type":"text", "text":input.text}));
+        }
+        for path in &input.images {
+            let Some(mime) = chat_session::image_mime_type(path) else {
+                return Err(format!("Unsupported image format: {}", path.display()));
+            };
+            let bytes = std::fs::read(path)
+                .map_err(|error| format!("Cannot read image {}: {error}", path.display()))?;
+            content.push(json!({"type":"image", "source":{"type":"base64", "media_type":mime, "data":base64::engine::general_purpose::STANDARD.encode(bytes)}}));
+        }
+        Ok(json!({"type":"user","message":{"role":"user","content":content}}))
     }
 
     fn handle_control_ack(&mut self, value: &Value) -> bool {
@@ -576,7 +579,9 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.permission_mode = new_mode;
             }
         }
-        self.queue.push_front(pending.input);
+        if let Some(input) = pending.input {
+            self.queue.push_front(input);
+        }
         true
     }
 
@@ -586,9 +591,41 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.queue.push_back(input);
                 true
             }
+            DriverCommand::Steer(input) => {
+                if !self.busy {
+                    self.queue.push_back(input);
+                    return true;
+                }
+                let value = match self.user_message_value(&input) {
+                    Ok(value) => value,
+                    Err(message) => {
+                        return self.emit(SessionEvent::Error {
+                            message,
+                            class: None,
+                            resets_at: None,
+                        });
+                    }
+                };
+                if let Err(error) = self.write_stdin(&value) {
+                    self.emit_error(format!("Cannot steer Claude: {error}"));
+                    return false;
+                }
+                let images = input
+                    .images
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                self.emit(SessionEvent::UserMessage {
+                    text: input.text,
+                    images,
+                })
+            }
             DriverCommand::Interrupt => {
                 self.queue.clear();
                 self.permissions.clear();
+                if !self.cancel_pending_questions() {
+                    return false;
+                }
                 if !self.busy {
                     return true;
                 }
@@ -606,6 +643,8 @@ impl<W: Write> ClaudeCoordinator<W> {
             DriverCommand::ResolvePermission {
                 request_id,
                 decision,
+                mode,
+                message,
             } => {
                 let Some(request) = self.permissions.get(&request_id) else {
                     return self.emit(SessionEvent::Error {
@@ -626,7 +665,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                         json!({"behavior":"allow","updatedInput":request["input"]})
                     }
                     PermissionDecision::Deny => {
-                        json!({"behavior":"deny","message":"Denied by user"})
+                        json!({"behavior":"deny","message":message.unwrap_or_else(|| "Denied by user".to_string())})
                     }
                 };
                 if let Err(error) = self.write_stdin(
@@ -642,16 +681,76 @@ impl<W: Write> ClaudeCoordinator<W> {
                     return false;
                 }
                 self.permissions.remove(&request_id);
+                if matches!(decision, PermissionDecision::Allow | PermissionDecision::AllowForSession)
+                    && let Some(new_mode) = mode
+                    && new_mode != self.permission_mode
+                {
+                    self.request_number += 1;
+                    let mode_request_id = format!("req_{}", self.request_number);
+                    let request = json!({"type":"control_request","request_id":mode_request_id,"request":{"subtype":"set_permission_mode","mode":permission_mode_name(new_mode)}});
+                    if let Err(error) = self.write_stdin(&request) {
+                        self.emit_error(format!("Cannot change Claude permission mode: {error}"));
+                        return false;
+                    }
+                    self.pending_control = Some(PendingControl {
+                        request_id: mode_request_id,
+                        kind: PendingControlKind::Permission(new_mode),
+                        input: None,
+                        started_at: std::time::Instant::now(),
+                    });
+                }
                 self.emit(SessionEvent::PermissionResolved {
                     request_id,
                     decision,
                 })
+            }
+            DriverCommand::AnswerQuestion { request_id, answers } => {
+                let Some(request) = self.questions.get(&request_id) else {
+                    return self.emit(SessionEvent::Error {
+                        message: format!("Unknown question request: {request_id}"),
+                        class: None,
+                        resets_at: None,
+                    });
+                };
+                let mut updated_input = request["input"].clone();
+                let mut answer_map = serde_json::Map::new();
+                for (question, labels) in &answers {
+                    answer_map.insert(
+                        question.clone(),
+                        Value::Array(labels.iter().cloned().map(Value::String).collect()),
+                    );
+                }
+                updated_input["answers"] = Value::Object(answer_map);
+                if let Err(error) = self.write_stdin(
+                    &json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":{"behavior":"allow","updatedInput":updated_input}}}),
+                ) {
+                    self.emit_error(format!(
+                        "Cannot answer Claude question request: {error}"
+                    ));
+                    return false;
+                }
+                self.questions.remove(&request_id);
+                self.emit(SessionEvent::QuestionResolved { request_id })
             }
             DriverCommand::Shutdown => {
                 self.shutting_down = true;
                 false
             }
         }
+    }
+
+    fn cancel_pending_questions(&mut self) -> bool {
+        let request_ids: Vec<String> = self
+            .questions
+            .drain()
+            .map(|(request_id, _)| request_id)
+            .collect();
+        for request_id in request_ids {
+            if !self.emit(SessionEvent::QuestionResolved { request_id }) {
+                return false;
+            }
+        }
+        true
     }
 
     fn handle_line(&mut self, line: &str) -> bool {
@@ -672,7 +771,11 @@ impl<W: Write> ClaudeCoordinator<W> {
             && value["request"]["subtype"] == "can_use_tool"
             && let Some(id) = value["request_id"].as_str()
         {
-            self.permissions.insert(id.to_owned(), value["request"].clone());
+            if value["request"]["tool_name"].as_str() == Some("AskUserQuestion") {
+                self.questions.insert(id.to_owned(), value["request"].clone());
+            } else {
+                self.permissions.insert(id.to_owned(), value["request"].clone());
+            }
         }
         if value["type"] == "control_response"
             && let Some(resp_id) = value["response"]["request_id"].as_str()
@@ -708,6 +811,9 @@ impl<W: Write> ClaudeCoordinator<W> {
                     if !self.emit(SessionEvent::TurnInterrupted) {
                         return false;
                     }
+                    if !self.cancel_pending_questions() {
+                        return false;
+                    }
                 }
                 SessionEvent::TurnCompleted { .. } => {
                     self.busy = false;
@@ -718,6 +824,9 @@ impl<W: Write> ClaudeCoordinator<W> {
                         continue;
                     }
                     if !self.emit(event) {
+                        return false;
+                    }
+                    if !self.cancel_pending_questions() {
                         return false;
                     }
                 }
@@ -934,6 +1043,8 @@ mod tests {
         tx.send(Message::Command(DriverCommand::ResolvePermission {
             request_id: "perm-1".into(),
             decision: PermissionDecision::Allow,
+            mode: None,
+            message: None,
         }))
         .unwrap();
         drop(tx);
@@ -1149,6 +1260,8 @@ mod tests {
                 Message::Command(DriverCommand::ResolvePermission {
                     request_id: "perm-1".into(),
                     decision: PermissionDecision::Allow,
+                    mode: None,
+                    message: None,
                 }),
                 Message::StdoutClosed,
             ],
@@ -1199,6 +1312,8 @@ mod tests {
                     Message::Command(DriverCommand::ResolvePermission {
                         request_id: "probe-1".into(),
                         decision,
+                        mode: None,
+                        message: None,
                     }),
                     Message::StdoutClosed,
                 ],
@@ -1217,6 +1332,8 @@ mod tests {
                 Message::Command(DriverCommand::ResolvePermission {
                     request_id: "probe-1".into(),
                     decision: PermissionDecision::AllowForSession,
+                    mode: None,
+                    message: None,
                 }),
                 Message::StdoutClosed,
             ],
@@ -1387,5 +1504,222 @@ mod tests {
             Some("model-a"),
             "cache must not update on error"
         );
+    }
+
+    fn plain_selection() -> chat_session::TurnSelection {
+        chat_session::TurnSelection {
+            model: None,
+            effort: None,
+            permission_mode: PermissionMode::Ask,
+            fast: false,
+        }
+    }
+
+    #[test]
+    fn plan_mode_uses_the_plan_permission_flag() {
+        let request = StartRequest {
+            cwd: std::path::PathBuf::from("D:/work/app"),
+            model: None,
+            resume: None,
+            effort: None,
+            permission_mode: PermissionMode::Plan,
+            fast: false,
+            env: Vec::new(),
+            append_system_prompt: None,
+        };
+        let args = claude_args(&request);
+        let index = args
+            .iter()
+            .position(|arg| arg == "--permission-mode")
+            .expect("permission mode flag");
+        assert_eq!(args[index + 1], "plan");
+    }
+
+    #[test]
+    fn ask_user_question_emits_question_requested_and_answer_round_trips() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(
+                    r#"{"type":"control_request","request_id":"q-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"c","input":{"questions":[{"question":"Which one?","header":"Pick","options":[{"label":"Red","description":"warm"},{"label":"Blue","description":"cool"}],"multiSelect":true}]}}}"#
+                        .into(),
+                ),
+                Message::Command(DriverCommand::AnswerQuestion {
+                    request_id: "q-1".into(),
+                    answers: vec![("Which one?".to_string(), vec!["Red".to_string(), "Blue".to_string()])],
+                }),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["response"]["request_id"], "q-1");
+        assert_eq!(written[0]["response"]["response"]["behavior"], "allow");
+        assert_eq!(
+            written[0]["response"]["response"]["updatedInput"]["answers"],
+            json!({"Which one?": ["Red", "Blue"]})
+        );
+        assert_eq!(
+            written[0]["response"]["response"]["updatedInput"]["questions"][0]["question"],
+            "Which one?"
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::QuestionRequested { request_id, questions },
+                SessionEvent::QuestionResolved { request_id: resolved_id },
+                SessionEvent::Exited { code: Some(0) },
+            ] if request_id == "q-1"
+                && resolved_id == "q-1"
+                && questions.len() == 1
+                && questions[0].multi_select
+                && questions[0].options.len() == 2
+                && questions[0].options[0].description.as_deref() == Some("warm")
+        ));
+    }
+
+    #[test]
+    fn deny_propagates_the_message_as_the_reason() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(
+                    r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"c","input":{"command":"rm -rf x"}}}"#
+                        .into(),
+                ),
+                Message::Command(DriverCommand::ResolvePermission {
+                    request_id: "perm-1".into(),
+                    decision: PermissionDecision::Deny,
+                    mode: None,
+                    message: Some("keep planning".into()),
+                }),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written[0]["response"]["response"]["behavior"], "deny");
+        assert_eq!(written[0]["response"]["response"]["message"], "keep planning");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::PermissionResolved { decision: PermissionDecision::Deny, .. }
+        )));
+    }
+
+    #[test]
+    fn allow_with_mode_switches_the_permission_mode_live() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(
+                    r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","tool_use_id":"c","input":{"plan":"the plan"}}}"#
+                        .into(),
+                ),
+                Message::Command(DriverCommand::ResolvePermission {
+                    request_id: "perm-1".into(),
+                    decision: PermissionDecision::Allow,
+                    mode: Some(PermissionMode::AcceptEdits),
+                    message: None,
+                }),
+                Message::Line(
+                    r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1"}}"#
+                        .into(),
+                ),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        let mode_request = written
+            .iter()
+            .find(|entry| entry["request"]["subtype"] == "set_permission_mode")
+            .expect("set_permission_mode not sent");
+        assert_eq!(mode_request["request"]["mode"], "acceptEdits");
+        assert_eq!(written[0]["response"]["response"]["behavior"], "allow");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::PermissionResolved { request_id, .. } if request_id == "perm-1"
+        )));
+    }
+
+    #[test]
+    fn steer_writes_mid_turn_and_keeps_the_turn_running() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "first".into(),
+                    images: Vec::new(),
+                    selection: plain_selection(),
+                })),
+                Message::Command(DriverCommand::Steer(UserInput {
+                    text: "steered".into(),
+                    images: Vec::new(),
+                    selection: plain_selection(),
+                })),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written.len(), 2);
+        assert!(written.iter().all(|entry| entry["type"] == "user"));
+        assert_eq!(written[0]["message"]["content"][0]["text"], "first");
+        assert_eq!(written[1]["message"]["content"][0]["text"], "steered");
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::UserMessage { text: first, .. },
+                SessionEvent::TurnStarted,
+                SessionEvent::UserMessage { text: steered, .. },
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::Exited { code: Some(0) },
+            ] if first == "first" && steered == "steered"
+        ));
+    }
+
+    #[test]
+    fn steer_when_idle_behaves_like_send() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Steer(UserInput {
+                    text: "only".into(),
+                    images: Vec::new(),
+                    selection: plain_selection(),
+                })),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["message"]["content"][0]["text"], "only");
+        assert!(events.iter().any(|event| matches!(event, SessionEvent::TurnStarted)));
+    }
+
+    #[test]
+    fn interrupt_resolves_pending_questions() {
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(
+                    r#"{"type":"control_request","request_id":"q-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"c","input":{"questions":[{"question":"Which one?","header":"Pick","options":[],"multiSelect":false}]}}}"#
+                        .into(),
+                ),
+                Message::Command(DriverCommand::Interrupt),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::QuestionRequested { request_id, .. },
+                SessionEvent::QuestionResolved { request_id: resolved_id },
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::Exited { code: Some(0) },
+            ] if request_id == "q-1" && resolved_id == "q-1"
+        ));
     }
 }

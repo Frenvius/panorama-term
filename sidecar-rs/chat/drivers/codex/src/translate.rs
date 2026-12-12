@@ -1,8 +1,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use chat_session::{
-    CompactionTrigger, ErrorClass, PermissionMode, SessionEvent, SubagentInfo, SubagentStatus,
-    TodoItem, TodoStatus, ToolKind, Usage,
+    CompactionTrigger, ErrorClass, PermissionMode, Question, QuestionOption, SessionEvent,
+    SubagentInfo, SubagentStatus, TodoItem, TodoStatus, ToolKind, Usage,
 };
 
 use crate::protocol::{
@@ -16,11 +16,19 @@ pub struct PendingApproval {
     pub rpc_id: RequestId,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingQuestion {
+    pub request_id: String,
+    pub rpc_id: RequestId,
+    pub questions: Vec<Question>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TranslationOutput {
     pub events: Vec<SessionEvent>,
     pub auto_responses: Vec<Value>,
     pub pending_approval: Option<PendingApproval>,
+    pub pending_question: Option<PendingQuestion>,
     pub turn_finished: bool,
 }
 
@@ -245,6 +253,7 @@ fn translate_child_notification(
                 events,
                 auto_responses: inner.auto_responses,
                 pending_approval: inner.pending_approval,
+                pending_question: inner.pending_question,
                 turn_finished: false,
             }
         }
@@ -466,6 +475,7 @@ fn translate_request(
         "item/fileChange/requestApproval" => {
             translate_file_change_approval(id, params, state.permission_mode)
         }
+        "item/tool/requestUserInput" => translate_user_input_request(id, params),
         _ => TranslationOutput {
             auto_responses: vec![rpc_error_response(
                 id,
@@ -474,6 +484,62 @@ fn translate_request(
             )],
             ..TranslationOutput::default()
         },
+    }
+}
+
+fn translate_user_input_request(id: &RequestId, params: &Value) -> TranslationOutput {
+    let invalid = || TranslationOutput {
+        auto_responses: vec![rpc_error_response(
+            id,
+            -32602,
+            "invalid user input params",
+        )],
+        ..TranslationOutput::default()
+    };
+    let Some(entries) = params["questions"].as_array() else {
+        return invalid();
+    };
+    let questions: Vec<Question> = entries
+        .iter()
+        .filter_map(|entry| {
+            Some(Question {
+                id: entry["id"].as_str().map(str::to_owned),
+                question: entry["question"].as_str()?.to_owned(),
+                header: entry["header"].as_str().unwrap_or("").to_owned(),
+                options: entry["options"]
+                    .as_array()
+                    .map(|options| {
+                        options
+                            .iter()
+                            .filter_map(|option| {
+                                Some(QuestionOption {
+                                    label: option["label"].as_str()?.to_owned(),
+                                    description: option["description"]
+                                        .as_str()
+                                        .map(str::to_owned),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                multi_select: false,
+            })
+        })
+        .collect();
+    if questions.is_empty() {
+        return invalid();
+    }
+    TranslationOutput {
+        events: vec![SessionEvent::QuestionRequested {
+            request_id: id.to_string(),
+            questions: questions.clone(),
+        }],
+        pending_question: Some(PendingQuestion {
+            request_id: id.to_string(),
+            rpc_id: id.clone(),
+            questions,
+        }),
+        ..TranslationOutput::default()
     }
 }
 

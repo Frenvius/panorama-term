@@ -119,6 +119,8 @@ fn run_fake(
                 }
             }
             DriverCommand::ResolvePermission { .. } => {}
+            DriverCommand::Steer(_) => {}
+            DriverCommand::AnswerQuestion { .. } => {}
             DriverCommand::Shutdown => break,
         }
     }

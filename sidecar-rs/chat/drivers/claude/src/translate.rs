@@ -1,7 +1,8 @@
 use serde_json::Value;
 use chat_session::{
-    CompactionTrigger, ErrorClass, RateLimitWindow, SessionEvent, ShellInfo, ShellStatus,
-    SlashCommandInfo, SubagentInfo, SubagentStatus, TodoItem, TodoStatus, ToolKind, Usage,
+    CompactionTrigger, ErrorClass, Question, QuestionOption, RateLimitWindow, SessionEvent,
+    ShellInfo, ShellStatus, SlashCommandInfo, SubagentInfo, SubagentStatus, TodoItem, TodoStatus,
+    ToolKind, Usage,
 };
 
 #[derive(Default)]
@@ -116,6 +117,41 @@ fn todo_item(entry: &Value) -> Option<TodoItem> {
             _ => TodoStatus::Pending,
         },
     })
+}
+
+fn question_items(request: &Value) -> Vec<Question> {
+    request["input"]["questions"]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    Some(Question {
+                        id: None,
+                        question: entry["question"].as_str()?.to_owned(),
+                        header: entry["header"].as_str().unwrap_or("").to_owned(),
+                        options: entry["options"]
+                            .as_array()
+                            .map(|options| {
+                                options
+                                    .iter()
+                                    .filter_map(|option| {
+                                        Some(QuestionOption {
+                                            label: option["label"].as_str()?.to_owned(),
+                                            description: option["description"]
+                                                .as_str()
+                                                .map(str::to_owned),
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        multi_select: entry["multiSelect"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn rate_limit_window(entry: &Value) -> Option<RateLimitWindow> {
@@ -375,13 +411,22 @@ impl Translator {
             "control_request" if value["request"]["subtype"] == "can_use_tool" => {
                 let request = &value["request"];
                 let name = request["tool_name"].as_str().unwrap_or("");
-                events.push(SessionEvent::PermissionRequested {
-                    request_id: string(&value["request_id"]),
-                    call_id: request["tool_use_id"].as_str().map(str::to_owned),
-                    kind: kind(name),
-                    title: name.to_owned(),
-                    detail: string(&request["input"]),
-                });
+                let questions =
+                    if name == "AskUserQuestion" { question_items(request) } else { Vec::new() };
+                if !questions.is_empty() {
+                    events.push(SessionEvent::QuestionRequested {
+                        request_id: string(&value["request_id"]),
+                        questions,
+                    });
+                } else {
+                    events.push(SessionEvent::PermissionRequested {
+                        request_id: string(&value["request_id"]),
+                        call_id: request["tool_use_id"].as_str().map(str::to_owned),
+                        kind: kind(name),
+                        title: name.to_owned(),
+                        detail: string(&request["input"]),
+                    });
+                }
             }
             "rate_limit_event" => {
                 let info = &value["rate_limit_info"];
@@ -740,6 +785,31 @@ mod tests {
                 SessionEvent::ToolCall { .. },
                 SessionEvent::ProposedPlan { text },
             ] if text == "the plan text"
+        ));
+    }
+
+    #[test]
+    fn ask_user_question_control_request_emits_question_requested() {
+        let mut t = Translator::default();
+        let events = t.translate(
+            r#"{"type":"control_request","request_id":"q-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"c","input":{"questions":[{"question":"Which one?","header":"Pick","options":[{"label":"Red","description":"warm"}],"multiSelect":true}]}}}"#,
+        );
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::QuestionRequested { request_id, questions }]
+                if request_id == "q-1"
+                    && questions.len() == 1
+                    && questions[0].question == "Which one?"
+                    && questions[0].header == "Pick"
+                    && questions[0].multi_select
+                    && questions[0].id.is_none()
+        ));
+        let fallback = t.translate(
+            r#"{"type":"control_request","request_id":"q-2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"c","input":{}}}"#,
+        );
+        assert!(matches!(
+            &fallback[..],
+            [SessionEvent::PermissionRequested { request_id, .. }] if request_id == "q-2"
         ));
     }
 

@@ -248,6 +248,26 @@ pub struct Usage {
     pub cache_write_tokens: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub question: String,
+    #[serde(default)]
+    pub header: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<QuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SessionEvent {
@@ -353,6 +373,13 @@ pub enum SessionEvent {
     Notice {
         text: String,
     },
+    QuestionRequested {
+        request_id: String,
+        questions: Vec<Question>,
+    },
+    QuestionResolved {
+        request_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,6 +389,7 @@ pub enum PermissionMode {
     AcceptEdits,
     Auto,
     Bypass,
+    Plan,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -483,10 +511,17 @@ pub fn image_mime_type(path: &std::path::Path) -> Option<&'static str> {
 #[derive(Debug)]
 pub enum DriverCommand {
     Send(UserInput),
+    Steer(UserInput),
     Interrupt,
     ResolvePermission {
         request_id: String,
         decision: PermissionDecision,
+        mode: Option<PermissionMode>,
+        message: Option<String>,
+    },
+    AnswerQuestion {
+        request_id: String,
+        answers: Vec<(String, Vec<String>)>,
     },
     Shutdown,
 }
@@ -529,12 +564,32 @@ impl DriverSession {
         &self,
         request_id: String,
         decision: PermissionDecision,
+        mode: Option<PermissionMode>,
+        message: Option<String>,
     ) -> Result<(), DriverError> {
         self.commands
             .send(DriverCommand::ResolvePermission {
                 request_id,
                 decision,
+                mode,
+                message,
             })
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn answer_question(
+        &self,
+        request_id: String,
+        answers: Vec<(String, Vec<String>)>,
+    ) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::AnswerQuestion { request_id, answers })
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn steer(&self, input: UserInput) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::Steer(input))
             .map_err(|_| DriverError::Disconnected)
     }
 
@@ -579,6 +634,27 @@ mod tests {
         assert_eq!(
             json(SessionEvent::RateLimit { utilization: 0.5, resets_at: None, seven_day: None }),
             serde_json::json!({"type": "rate_limit", "utilization": 0.5, "resets_at": null})
+        );
+        assert_eq!(
+            json(SessionEvent::QuestionRequested {
+                request_id: "q".into(),
+                questions: vec![Question {
+                    id: None,
+                    question: "Which one?".into(),
+                    header: "Pick".into(),
+                    options: vec![QuestionOption { label: "Red".into(), description: None }],
+                    multi_select: false,
+                }],
+            }),
+            serde_json::json!({
+                "type": "question_requested",
+                "request_id": "q",
+                "questions": [{"question": "Which one?", "header": "Pick", "options": [{"label": "Red"}], "multi_select": false}]
+            })
+        );
+        assert_eq!(
+            json(SessionEvent::QuestionResolved { request_id: "q".into() }),
+            serde_json::json!({"type": "question_resolved", "request_id": "q"})
         );
     }
 
@@ -706,6 +782,22 @@ mod tests {
             },
             SessionEvent::Notice {
                 text: "model rerouted".into(),
+            },
+            SessionEvent::QuestionRequested {
+                request_id: "q".into(),
+                questions: vec![Question {
+                    id: Some("q1".into()),
+                    question: "Which one?".into(),
+                    header: "Pick".into(),
+                    options: vec![QuestionOption {
+                        label: "Red".into(),
+                        description: Some("warm".into()),
+                    }],
+                    multi_select: true,
+                }],
+            },
+            SessionEvent::QuestionResolved {
+                request_id: "q".into(),
             },
         ];
         for event in events {

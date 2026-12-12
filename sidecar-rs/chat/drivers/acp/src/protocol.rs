@@ -140,6 +140,7 @@ pub fn select_mode_id(mode: PermissionMode, available_modes: &[String]) -> Optio
         PermissionMode::AcceptEdits => &["accept-edits", "accept_edits", "acceptEdits"],
         PermissionMode::Auto => &["auto", "bypass"],
         PermissionMode::Bypass => &["bypass", "auto"],
+        PermissionMode::Plan => &["plan"],
     };
     for candidate in candidates {
         if available_modes
@@ -148,6 +149,12 @@ pub fn select_mode_id(mode: PermissionMode, available_modes: &[String]) -> Optio
         {
             return Some((*candidate).to_string());
         }
+    }
+    if mode == PermissionMode::Plan {
+        return available_modes
+            .iter()
+            .find(|available| available.to_lowercase().contains("plan"))
+            .cloned();
     }
     None
 }
@@ -290,4 +297,28 @@ pub fn rpc_error_response(id: &RequestId, code: i64, message: &str) -> Value {
             "message": message,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_mode_selects_advertised_plan_id() {
+        let modes = vec!["default".to_string(), "plan".to_string()];
+        assert_eq!(
+            select_mode_id(PermissionMode::Plan, &modes).as_deref(),
+            Some("plan")
+        );
+        let partial = vec!["default".to_string(), "plan-mode".to_string()];
+        assert_eq!(
+            select_mode_id(PermissionMode::Plan, &partial).as_deref(),
+            Some("plan-mode")
+        );
+        assert_eq!(select_mode_id(PermissionMode::Plan, &[]), None);
+        assert_eq!(
+            select_mode_id(PermissionMode::Ask, &modes).as_deref(),
+            Some("default")
+        );
+    }
 }
