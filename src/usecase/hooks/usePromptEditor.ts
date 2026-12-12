@@ -29,6 +29,7 @@ import {
 export interface PromptEditorController {
   focus: (caretEnd: boolean) => void;
   setPromptText: (text: string) => void;
+  getPrompt: () => DraftState;
 }
 
 interface UsePromptEditorParams {
@@ -207,7 +208,8 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
         el.focus({ preventScroll: true });
         if (caretEnd) placeCaretAtEnd(el);
       },
-      setPromptText: applyRewoundPrompt
+      setPromptText: applyRewoundPrompt,
+      getPrompt: () => cloneDraft(draftRef.current)
     };
   }
 

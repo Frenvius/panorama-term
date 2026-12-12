@@ -7,15 +7,13 @@ import React from 'react';
 import { EFFORTS, PERMISSION_MODES, PROVIDER_LABEL, PROVIDER_ORDER } from '~/components/Canvas/ChatTile/constants';
 import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
 import { NO_MATCH, slashScore } from '~/components/commons/PromptBar/suggestMatch';
+import { formatCombo, getBinding } from '~/usecase/util/keybindings';
 
 export const CHAT_HISTORY_KEY = 'chat:prompthistory';
 
 const CYCLED_PERMISSION_MODES: ChatPermissionMode[] = ['ask', 'accept_edits', 'auto'];
 
-const nextPermissionMode = (mode: ChatPermissionMode): ChatPermissionMode =>
-  CYCLED_PERMISSION_MODES[(CYCLED_PERMISSION_MODES.indexOf(mode) + 1) % CYCLED_PERMISSION_MODES.length];
-
-const IMAGE_MARKER_RE = /\[Image #\d+\]/g;
+export const IMAGE_MARKER_RE = /\[Image #\d+\]/g;
 
 const LOCAL_COMMANDS: ChatSlashCommand[] = [
   { name: '/new', description: 'Start a new conversation', argument_hint: null },
@@ -43,7 +41,6 @@ interface UseChatPromptSourceParams {
   toggleFavorite: (key: string) => void;
   session: ChatSession | null;
   chatState: ChatStateFold;
-  queued: number;
   pendingPermissionId: string | null;
   lastCost: number | null;
   send: (text: string, images: string[]) => boolean;
@@ -68,7 +65,6 @@ export const useChatPromptSource = ({
   toggleFavorite,
   session,
   chatState,
-  queued,
   pendingPermissionId,
   lastCost,
   send,
@@ -78,6 +74,8 @@ export const useChatPromptSource = ({
   viewSubagent
 }: UseChatPromptSourceParams): PromptBarSource => {
   const provider = catalog?.providers.find((p) => p.provider === selection.provider);
+  const supportsPlan = provider?.permissionModes.includes('plan') === true;
+  const cycleModes: ChatPermissionMode[] = supportsPlan ? [...CYCLED_PERMISSION_MODES, 'plan'] : CYCLED_PERMISSION_MODES;
   const modelId = selection.model ?? provider?.defaultModel ?? null;
   const knownModel = provider?.models.some((m) => m.id === selection.model) ?? true;
 
@@ -131,6 +129,9 @@ export const useChatPromptSource = ({
     [commands]
   );
 
+  const permissionOptions = PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label }));
+  if (supportsPlan) permissionOptions.push({ value: 'plan', label: 'Plan' });
+
   const allowedEfforts = model?.efforts?.length ? model.efforts : null;
   const effort = selection.effort ?? model?.defaultEffort ?? '';
   const effortOptions = (allowedEfforts ? EFFORTS.filter((e) => allowedEfforts.includes(e.value)) : EFFORTS).map((e) => ({
@@ -156,11 +157,12 @@ export const useChatPromptSource = ({
     if (!fastCapable) changeSelection({ fast: false });
   };
 
+  const steerCombo = formatCombo(getBinding('chat.steer'));
   const hint =
     pendingPermissionId !== null
       ? '[y] allow · [a] session · [n] deny'
       : running
-        ? 'Enter send · Shift+Enter newline · Esc interrupt'
+        ? `Enter queue · Shift+Enter newline · ${steerCombo} steer${provider?.steer === 'interrupt' ? ' (interrupts and resends)' : ''} · Esc interrupt`
         : 'Enter send · Shift+Enter newline';
 
   return {
@@ -168,7 +170,6 @@ export const useChatPromptSource = ({
     state: {
       placeholder: `Tell ${PROVIDER_LABEL[selection.provider]} what to do... (/ commands, up-arrow history)`,
       hint,
-      queued,
       draftKey: `chat:draft:${tileId}`,
       historyKey: CHAT_HISTORY_KEY,
       suggest: commands.length ? { slash: fetchSlash } : undefined,
@@ -192,7 +193,7 @@ export const useChatPromptSource = ({
         pickModel,
         toggleFavorite
       },
-      permissionOptions: PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label })),
+      permissionOptions,
       currentPermission: selection.permissionMode,
       subagents: chatState.subagents.map((s) => ({ id: s.id, status: s.status, description: s.description })),
       viewingSubagent,
@@ -207,7 +208,7 @@ export const useChatPromptSource = ({
       escape,
       setEffort: (id: string) => changeSelection({ effort: id as ChatEffort }),
       setPermissionMode: (mode: string) => changeSelection({ permissionMode: mode as ChatPermissionMode }),
-      cyclePermission: () => changeSelection({ permissionMode: nextPermissionMode(selection.permissionMode) }),
+      cyclePermission: () => changeSelection({ permissionMode: cycleModes[(cycleModes.indexOf(selection.permissionMode) + 1) % cycleModes.length] }),
       setAccount: (id: string) => changeSelection({ account: id }),
       viewSubagent
     }
