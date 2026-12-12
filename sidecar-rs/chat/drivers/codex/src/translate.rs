@@ -907,10 +907,11 @@ fn translate_item_completed(params: &Value) -> TranslationOutput {
             let output = item["result"]
                 .as_str()
                 .or_else(|| item["results"].as_str())
-                .unwrap_or("");
+                .map(str::to_owned)
+                .unwrap_or_else(|| web_search_results_text(&item["results"]));
             SessionEvent::ToolResult {
                 call_id: item_id(item),
-                output: output.to_owned(),
+                output,
                 is_error: matches!(item["status"].as_str(), Some("failed")),
             }
         }
@@ -1129,9 +1130,29 @@ fn plan_step_status(status: Option<&str>) -> TodoStatus {
     }
 }
 
+fn web_search_results_text(results: &Value) -> String {
+    let Some(results) = results.as_array() else {
+        return String::new();
+    };
+    results
+        .iter()
+        .filter_map(|entry| {
+            let title = entry["title"].as_str().filter(|title| !title.is_empty());
+            let url = entry["url"].as_str().filter(|url| !url.is_empty());
+            match (title, url) {
+                (Some(title), Some(url)) => Some(format!("{title}\n{url}")),
+                (Some(only), None) | (None, Some(only)) => Some(only.to_owned()),
+                (None, None) => None,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 fn translate_plan_updated(params: &Value) -> TranslationOutput {
-    let entries = params["plan"]["steps"]
+    let entries = params["plan"]
         .as_array()
+        .or_else(|| params["plan"]["steps"].as_array())
         .or_else(|| params["plan"]["entries"].as_array())
         .or_else(|| params["steps"].as_array());
     let Some(entries) = entries else {

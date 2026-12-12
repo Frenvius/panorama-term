@@ -270,7 +270,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         sessionId={session?.id ?? null}
         selected={row.id === selectedRowId}
         expanded={expandedIds.has(row.id)}
-        findQuery={matched ? find.query : undefined}
+        findQuery={matched ? find.query.trim() : undefined}
         findActive={matched && row.id === find.currentRowId}
         questionAnswer={row.kind === 'question' ? chat.questionAnswers[row.requestId] : undefined}
         onSelect={onSelectRow}

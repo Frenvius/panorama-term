@@ -152,10 +152,7 @@ fn replay_web_search_fixture_pairs_call_with_result() {
     )));
 }
 
-// The real webSearch item carries `results` as an array of objects and no `status`;
-// translate.rs:905-915 reads `result`/`results` as strings, so the output is empty.
 #[test]
-#[ignore = "translator mismatch: webSearch results are an array, translator expects a string"]
 fn web_search_result_should_render_search_results() {
     let events = replay(WEB_SEARCH_FIXTURE);
     assert!(events.iter().any(|event| matches!(
@@ -164,10 +161,7 @@ fn web_search_result_should_render_search_results() {
     )));
 }
 
-// translate.rs:1132-1139 reads `params.plan.steps`; the protocol sends `plan` as an
-// array of {step, status}, so no TodoList is emitted.
 #[test]
-#[ignore = "translator mismatch: turn/plan/updated sends plan as an array, translator expects an object"]
 fn plan_update_should_emit_todo_list() {
     let events = replay(SYNTHETIC_PLAN_FIXTURE);
     let expected = vec![

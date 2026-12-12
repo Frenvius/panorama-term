@@ -199,12 +199,16 @@ impl EventStore {
         from_seq: u64,
     ) -> Result<u64, StoreError> {
         let id = session_id.to_string();
-        let rowids = event_rowids(&self.conn, &id, Some(from_seq))?;
-        let deleted = self.conn.execute(
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rowids = event_rowids(&tx, &id, Some(from_seq))?;
+        let deleted = tx.execute(
             "DELETE FROM events WHERE session_id = ?1 AND seq >= ?2",
             params![id, from_seq],
         )?;
-        delete_search_rows(&self.conn, &rowids)?;
+        delete_search_rows(&tx, &rowids)?;
+        tx.commit()?;
         Ok(deleted as u64)
     }
 
@@ -699,6 +703,28 @@ mod tests {
 
         store.delete_session(session.id).unwrap();
         assert_eq!(store.search_messages("zebra", None, 50).unwrap().len(), 0);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn search_treats_fts_syntax_in_user_input_as_literal_text() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let session = make_session(Provider::Claude, "D:/proj", "syntax");
+        store.create_session(&session).unwrap();
+        store
+            .append_events(
+                session.id,
+                &[SessionEvent::UserMessage { text: "say \"hi\" AND NOT (foo) * bar:baz".into(), images: vec![] }],
+            )
+            .unwrap();
+        for query in ["\"", "\"\"", "AND", "(", ")", "*", "foo OR", "NEAR(", "col:x", "-", "^", "a", "''", "\\"] {
+            store.search_messages(query, None, 50).unwrap();
+        }
+        assert_eq!(store.search_messages("\"hi\" AND NOT (foo)", None, 50).unwrap().len(), 1);
+        assert_eq!(store.search_messages("bar:baz", None, 50).unwrap().len(), 1);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }
