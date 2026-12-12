@@ -133,6 +133,7 @@ export type ChatSessionEvent =
   | { type: 'proposed_plan'; text: string }
   | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
   | { type: 'notice'; text: string }
+  | { type: 'prompt_suggestion'; text: string }
   | { type: 'question_requested'; request_id: string; questions: ChatQuestion[] }
   | { type: 'question_resolved'; request_id: string }
   | { type: 'error'; message: string; class?: ChatErrorClass | null; resets_at?: number | null }

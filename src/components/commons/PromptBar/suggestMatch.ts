@@ -11,7 +11,7 @@ export const slashScore = (command: { name: string; desc: string; aliases?: stri
   return command.desc.toLowerCase().includes(query) ? 3 : NO_MATCH;
 };
 
-export const detectSuggestTrigger = (text: string, caret: number, argCommands: string[] = []): SuggestTrigger => {
+export const detectSuggestTrigger = (text: string, caret: number, argCommands: string[] = [], mentionEnabled = false): SuggestTrigger => {
   const before = text.slice(0, caret);
   const modelMatch = before.match(/^\/model\s+(\S*)$/);
   if (modelMatch) return { kind: 'model', query: modelMatch[1] ?? '' };
@@ -20,5 +20,9 @@ export const detectSuggestTrigger = (text: string, caret: number, argCommands: s
   const argMatch = before.match(/^(\/\S+)\s+(\S*)$/);
   if (argMatch?.[1] && argCommands.includes(argMatch[1])) return { kind: 'arg', query: argMatch[2] ?? '', command: argMatch[1] };
   if (/^\/\S*$/.test(before)) return { kind: 'slash', query: before.slice(1) };
+  if (mentionEnabled) {
+    const mention = before.match(/(?:^|\s)@(\S+)$/);
+    if (mention) return { kind: 'file', query: mention[1] ?? '' };
+  }
   return null;
 };

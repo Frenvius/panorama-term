@@ -6389,6 +6389,26 @@ async fn handle_conn(mut stream: TcpStream) {
         return;
     }
 
+    if path_only == "/files/search" {
+        let q = parse_query(query);
+        let cwd = q.get("cwd").cloned().unwrap_or_default();
+        let query_str = q.get("q").cloned().unwrap_or_default();
+        let limit = q.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(200).min(200);
+        let (status, body) =
+            match tokio::task::spawn_blocking(move || files::search_json(&cwd, &query_str, limit)).await {
+                Ok(Ok(value)) => ("200 OK", value.to_string()),
+                Ok(Err(message)) => ("400 Bad Request", serde_json::json!({ "error": message }).to_string()),
+                Err(_) => ("500 Internal Server Error", serde_json::json!({ "error": "search failed" }).to_string())
+            };
+        let resp = format!(
+            "HTTP/1.1 {status}\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
+        return;
+    }
+
     if path_only == "/agent/send" {
         let q = parse_query(query);
         let tid = q.get("tileId").cloned().unwrap_or_default();
