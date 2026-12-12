@@ -286,6 +286,11 @@ impl Driver for ClaudeDriver {
     }
 }
 
+enum QueuedSend {
+    Turn(chat_session::UserInput),
+    Compact,
+}
+
 enum PendingControlKind {
     Model(Option<String>),
     Permission(PermissionMode),
@@ -304,7 +309,7 @@ struct ClaudeCoordinator<W: Write> {
     stderr_handle: Option<JoinHandle<VecDeque<String>>>,
     events: mpsc::Sender<SessionEvent>,
     translator: Translator,
-    queue: VecDeque<chat_session::UserInput>,
+    queue: VecDeque<QueuedSend>,
     model: Option<String>,
     permissions: HashMap<String, Value>,
     questions: HashMap<String, Value>,
@@ -470,9 +475,29 @@ impl<W: Write> ClaudeCoordinator<W> {
             }
             return true;
         }
-        let Some(input) = self.queue.pop_front() else {
+        let Some(next) = self.queue.pop_front() else {
             return true;
         };
+        match next {
+            QueuedSend::Compact => self.send_compact(),
+            QueuedSend::Turn(input) => self.send_turn(input),
+        }
+    }
+
+    fn send_compact(&mut self) -> bool {
+        let value =
+            json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"/compact"}]}});
+        if let Err(error) = self.write_stdin(&value) {
+            self.emit_error(format!("Cannot send compaction to Claude: {error}"));
+            return false;
+        }
+        self.busy = true;
+        self.interrupted_turn = false;
+        self.interrupt_request_id = None;
+        self.emit(SessionEvent::TurnStarted)
+    }
+
+    fn send_turn(&mut self, input: chat_session::UserInput) -> bool {
         if input.selection.model != self.model {
             self.request_number += 1;
             let req_id = format!("req_{}", self.request_number);
@@ -580,7 +605,7 @@ impl<W: Write> ClaudeCoordinator<W> {
             }
         }
         if let Some(input) = pending.input {
-            self.queue.push_front(input);
+            self.queue.push_front(QueuedSend::Turn(input));
         }
         true
     }
@@ -588,12 +613,16 @@ impl<W: Write> ClaudeCoordinator<W> {
     fn handle_command(&mut self, command: DriverCommand) -> bool {
         match command {
             DriverCommand::Send(input) => {
-                self.queue.push_back(input);
+                self.queue.push_back(QueuedSend::Turn(input));
+                true
+            }
+            DriverCommand::Compact => {
+                self.queue.push_back(QueuedSend::Compact);
                 true
             }
             DriverCommand::Steer(input) => {
                 if !self.busy {
-                    self.queue.push_back(input);
+                    self.queue.push_back(QueuedSend::Turn(input));
                     return true;
                 }
                 let value = match self.user_message_value(&input) {
@@ -1435,6 +1464,7 @@ mod tests {
             fast: false,
             env: Vec::new(),
             append_system_prompt: None,
+            fork: None,
         };
         let args = claude_args(&request);
         assert!(!args.iter().any(|arg| arg == "--fast-mode"));
@@ -1530,6 +1560,7 @@ mod tests {
             fast: false,
             env: Vec::new(),
             append_system_prompt: None,
+            fork: None,
         };
         let args = claude_args(&request);
         let index = args
@@ -1699,6 +1730,62 @@ mod tests {
         assert_eq!(written.len(), 1);
         assert_eq!(written[0]["message"]["content"][0]["text"], "only");
         assert!(events.iter().any(|event| matches!(event, SessionEvent::TurnStarted)));
+    }
+
+    #[test]
+    fn compact_command_sends_slash_command_without_user_message_event() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Compact),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["message"]["content"][0]["text"], "/compact");
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::Exited { code: Some(0) },
+            ]
+        ));
+    }
+
+    #[test]
+    fn compact_waits_for_the_active_turn_to_complete() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "first".into(),
+                    images: Vec::new(),
+                    selection: plain_selection(),
+                })),
+                Message::Command(DriverCommand::Compact),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[0]["message"]["content"][0]["text"], "first");
+        assert_eq!(written[1]["message"]["content"][0]["text"], "/compact");
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::UserMessage { text: first, .. },
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::TurnStarted,
+                SessionEvent::TurnCompleted { .. },
+                SessionEvent::Exited { code: Some(0) },
+            ] if first == "first"
+        ));
     }
 
     #[test]

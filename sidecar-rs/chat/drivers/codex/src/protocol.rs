@@ -272,6 +272,29 @@ pub fn thread_revert_request(id: i64, thread_id: &str, before_turn_id: &str) -> 
     })
 }
 
+pub fn thread_compact_start_request(id: i64, thread_id: &str) -> Value {
+    json!({
+        "id": id,
+        "method": "thread/compact/start",
+        "params": {
+            "threadId": thread_id,
+        }
+    })
+}
+
+pub fn thread_fork_request(id: i64, thread_id: &str, last_turn_id: Option<&str>) -> Value {
+    let mut params = Map::new();
+    params.insert("threadId".to_string(), Value::String(thread_id.to_string()));
+    if let Some(last_turn_id) = last_turn_id {
+        params.insert("lastTurnId".to_string(), Value::String(last_turn_id.to_string()));
+    }
+    json!({
+        "id": id,
+        "method": "thread/fork",
+        "params": Value::Object(params),
+    })
+}
+
 pub fn approval_response(id: &RequestId, decision: ApprovalDecision) -> Value {
     json!({
         "id": id,

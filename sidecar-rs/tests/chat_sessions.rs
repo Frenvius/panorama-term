@@ -118,6 +118,20 @@ fn run_fake(
                     return;
                 }
             }
+            DriverCommand::Compact => {
+                if events_tx.send(SessionEvent::TurnStarted).is_err() {
+                    return;
+                }
+                if events_tx
+                    .send(SessionEvent::TurnCompleted {
+                        usage: None,
+                        cost_usd: None,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
             DriverCommand::ResolvePermission { .. } => {}
             DriverCommand::Steer(_) => {}
             DriverCommand::AnswerQuestion { .. } => {}

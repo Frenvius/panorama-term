@@ -1,4 +1,5 @@
 mod checkpoint;
+mod idle_compact;
 mod manager;
 
 use std::path::PathBuf;
@@ -36,6 +37,19 @@ fn conversation_rollback_capability(provider: Provider) -> &'static str {
         Provider::Codex => "native",
         Provider::Claude | Provider::Antigravity => "handoff",
     }
+}
+
+fn compact_capability(provider: Provider) -> bool {
+    match provider {
+        Provider::Claude | Provider::Codex => true,
+        Provider::Antigravity => false,
+    }
+}
+
+pub fn idle_compact_enabled(session_id: &SessionId) -> bool {
+    prefs_path()
+        .map(|path| load_prefs(&path).idle_compact.get(&session_id.to_string()).copied().unwrap_or(false))
+        .unwrap_or(false)
 }
 
 pub fn manager() -> Option<Arc<ChatSessions>> {
@@ -99,6 +113,10 @@ enum ClientFrame {
     Revert {
         turn: usize,
         restore: String,
+    },
+    Compact,
+    Fork {
+        turn: usize,
     },
 }
 
@@ -440,6 +458,38 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             }
                         }
                     }
+                    ClientFrame::Compact => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.compact(session_id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Fork { turn } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        let result =
+                            tokio::task::spawn_blocking(move || mgr.fork(session_id, turn)).await;
+                        match result {
+                            Ok(Ok(_)) => {}
+                            Ok(Err(message)) => send_error(&mut tx, message).await,
+                            Err(error) => {
+                                send_error(&mut tx, format!("fork failed: {error}")).await
+                            }
+                        }
+                    }
                 }
             }
             event = async {
@@ -477,6 +527,7 @@ pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, 
         "catalog" => (200, catalog().await),
         "prefs" => (200, prefs(method, body)),
         "history" => (200, history(query).await),
+        "search" => (200, search(query).await),
         "list" => (200, list()),
         "turn-diff" => match turn_diff(query).await {
             Ok(body) => (200, body),
@@ -535,6 +586,7 @@ fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Ve
         "conversationRollback": conversation_rollback_capability(Provider::Claude),
         "permissionModes": CLAUDE_PERMISSION_MODES,
         "steer": steer_kind(Provider::Claude),
+        "compact": compact_capability(Provider::Claude),
     })
 }
 
@@ -601,6 +653,7 @@ fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> 
         "conversationRollback": conversation_rollback_capability(provider),
         "permissionModes": permission_modes,
         "steer": steer_kind(provider),
+        "compact": compact_capability(provider),
     })
 }
 
@@ -620,6 +673,8 @@ struct Prefs {
     favorites: Vec<String>,
     #[serde(default, rename = "lastSelection")]
     last_selection: Option<SelectionWire>,
+    #[serde(default, rename = "idleCompact")]
+    idle_compact: HashMap<String, bool>,
 }
 
 fn prefs(method: &str, body: &[u8]) -> String {
@@ -651,6 +706,24 @@ fn prefs(method: &str, body: &[u8]) -> String {
             }
             current.last_selection = Some(wire);
         }
+        if let Some(idle) = value.get("idleCompact") {
+            let Some(map) = idle.as_object() else {
+                return json!({ "error": "idleCompact must be an object keyed by session id" }).to_string();
+            };
+            for (session_id, enabled) in map {
+                match enabled.as_bool() {
+                    Some(value) => {
+                        current.idle_compact.insert(session_id.clone(), value);
+                    }
+                    None => {
+                        return json!({
+                            "error": format!("idleCompact[{session_id}] must be a boolean")
+                        })
+                        .to_string();
+                    }
+                }
+            }
+        }
         if let Err(error) = save_prefs(&path, &current) {
             return json!({ "error": error }).to_string();
         }
@@ -658,6 +731,7 @@ fn prefs(method: &str, body: &[u8]) -> String {
     json!({
         "favorites": current.favorites,
         "lastSelection": current.last_selection,
+        "idleCompact": current.idle_compact,
     })
     .to_string()
 }
@@ -713,6 +787,28 @@ async fn history(query: &str) -> String {
     })
     .await
     .unwrap_or_else(|error| json!({ "error": error.to_string() }).to_string())
+}
+
+async fn search(query: &str) -> String {
+    let params = crate::parse_query(query);
+    let q = params.get("q").cloned().unwrap_or_default();
+    if q.trim().is_empty() {
+        return json!({ "error": "missing q" }).to_string();
+    }
+    let cwd = params.get("cwd").cloned().filter(|cwd| !cwd.is_empty());
+    let limit = params
+        .get("limit")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(50)
+        .clamp(1, 200);
+    let Some(mgr) = manager() else {
+        return json!({ "error": "chat sessions unavailable" }).to_string();
+    };
+    match tokio::task::spawn_blocking(move || mgr.search(&q, cwd.as_deref(), limit)).await {
+        Ok(Ok(hits)) => json!(hits).to_string(),
+        Ok(Err(error)) => json!({ "error": error }).to_string(),
+        Err(error) => json!({ "error": error.to_string() }).to_string(),
+    }
 }
 
 async fn turn_diff(query: &str) -> Result<String, (u16, String)> {
@@ -786,6 +882,23 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Frame::Reverted { turn: 1, prompt: "p".into() }).unwrap(),
             json!({"type": "reverted", "turn": 1, "prompt": "p"})
+        );
+    }
+
+    #[test]
+    fn compact_and_fork_client_frames_parse() {
+        assert!(matches!(parse(json!({"type": "compact"})), ClientFrame::Compact));
+        assert!(matches!(
+            parse(json!({"type": "fork", "turn": 2})),
+            ClientFrame::Fork { turn: 2 }
+        ));
+    }
+
+    #[test]
+    fn forked_server_frame_matches_the_ts_wire_shape() {
+        assert_eq!(
+            serde_json::to_value(Frame::Forked { session_id: "abc".into() }).unwrap(),
+            json!({"type": "forked", "sessionId": "abc"})
         );
     }
 }

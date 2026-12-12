@@ -316,6 +316,7 @@ fn permission_policy_and_decision_mappings_match_schema() {
         fast: false,
         env: Vec::new(),
         append_system_prompt: None,
+        fork: None,
     };
     let start_json = thread_start_request(2, &req);
     assert_eq!(start_json["method"], "thread/start");

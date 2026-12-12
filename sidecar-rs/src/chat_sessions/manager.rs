@@ -8,10 +8,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
     AgentSelection, ContextUsageInfo, ConversationState, Driver, DriverError, DriverSession,
-    EventStore, HANDOFF_TOKEN_BUDGET, ParkedThread, PermissionDecision, PermissionMode, Provider,
-    RequestedTurn, Session, SessionEvent, SessionId, SessionStatus, StartRequest, StoredEvent,
-    StoreError, Transition, TurnRequest, TurnSelection, UserInput, build_handoff,
-    decide_transition, strip_handoff, with_handoff,
+    EventStore, ForkSpec, HANDOFF_TOKEN_BUDGET, ParkedThread, PermissionDecision, PermissionMode,
+    Provider, RequestedTurn, SearchHit, Session, SessionEvent, SessionId, SessionStatus,
+    StartRequest, StoredEvent, StoreError, Transition, TurnRequest, TurnSelection, UserInput,
+    build_handoff, decide_transition, strip_handoff, with_handoff,
 };
 use driver_acp::AcpDriver;
 use driver_claude::ClaudeDriver;
@@ -20,6 +20,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::chat_sessions::checkpoint::{self, CheckpointPhase};
+use crate::chat_sessions::idle_compact;
 
 const CHANNEL_CAPACITY: usize = 256;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -42,22 +43,33 @@ pub struct QueuedPrompt {
     pub images: Vec<String>,
 }
 
+enum QueuedItem {
+    Turn(TurnRequest),
+    Compact,
+}
+
 struct QueuedTurn {
     id: String,
-    request: TurnRequest,
+    item: QueuedItem,
 }
 
 impl QueuedTurn {
     fn prompt(&self) -> QueuedPrompt {
-        QueuedPrompt {
-            id: self.id.clone(),
-            text: self.request.text.clone(),
-            images: self
-                .request
-                .images
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect(),
+        match &self.item {
+            QueuedItem::Turn(request) => QueuedPrompt {
+                id: self.id.clone(),
+                text: request.text.clone(),
+                images: request
+                    .images
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect(),
+            },
+            QueuedItem::Compact => QueuedPrompt {
+                id: self.id.clone(),
+                text: "/compact".to_string(),
+                images: Vec::new(),
+            },
         }
     }
 }
@@ -79,6 +91,10 @@ pub enum Frame {
     Reverted {
         turn: usize,
         prompt: String,
+    },
+    Forked {
+        #[serde(rename = "sessionId")]
+        session_id: String,
     },
 }
 
@@ -134,6 +150,21 @@ enum StoreCommand {
         from_seq: u64,
         reply: Option<Sender<Result<u64, StoreError>>>,
     },
+    DeleteSession {
+        session_id: SessionId,
+        reply: Option<Sender<Result<(), StoreError>>>,
+    },
+    Search {
+        query: String,
+        cwd: Option<String>,
+        limit: usize,
+        reply: Sender<Result<Vec<SearchHit>, StoreError>>,
+    },
+}
+
+enum PendingItem {
+    Send(UserInput),
+    Compact,
 }
 
 struct RunningDriver {
@@ -168,11 +199,14 @@ struct State {
     channels: HashMap<SessionId, broadcast::Sender<Frame>>,
     in_flight: HashMap<SessionId, u64>,
     turn_queue: HashMap<SessionId, Vec<QueuedTurn>>,
-    pending_inputs: HashMap<SessionId, Vec<UserInput>>,
+    pending_inputs: HashMap<SessionId, Vec<PendingItem>>,
     seed_contexts: HashMap<SessionId, String>,
+    fork_targets: HashMap<SessionId, ForkSpec>,
+    idle_generations: HashMap<SessionId, (u64, Instant)>,
     next_transition: u64,
     next_generation: u64,
     next_queue_id: u64,
+    next_idle_generation: u64,
     open_checkpoints: HashMap<SessionId, usize>,
 }
 
@@ -200,9 +234,12 @@ impl ChatSessions {
             turn_queue: HashMap::new(),
             pending_inputs: HashMap::new(),
             seed_contexts: HashMap::new(),
+            fork_targets: HashMap::new(),
+            idle_generations: HashMap::new(),
             next_transition: 1,
             next_generation: 1,
             next_queue_id: 1,
+            next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
         };
         Ok(Arc::new(Self {
@@ -304,6 +341,7 @@ impl ChatSessions {
 
     pub fn interrupt(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancel_idle_timer(&mut inner, session_id);
         let Some(running) = inner.drivers.get(&session_id) else {
             return Ok(());
         };
@@ -381,11 +419,14 @@ impl ChatSessions {
 
     pub fn steer_queued(self: &Arc<Self>, session_id: SessionId, id: String) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(request) = queue_take_item(&mut inner, session_id, &id) else {
+        let Some(item) = queue_take_item(&mut inner, session_id, &id) else {
             return Err(format!("queued prompt not found: {id}"));
         };
         self.broadcast_session_locked(&inner, session_id);
-        self.steer_input(&mut inner, session_id, request);
+        match item {
+            QueuedItem::Turn(request) => self.steer_input(&mut inner, session_id, request),
+            QueuedItem::Compact => return Err("A queued compaction cannot be steered.".to_string()),
+        }
         Ok(())
     }
 
@@ -400,15 +441,25 @@ impl ChatSessions {
 
     pub fn edit_queued(self: &Arc<Self>, session_id: SessionId, id: String, text: String) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !queue_edit_item(&mut inner, session_id, &id, &text) {
+        let Some(queued) = inner.turn_queue.get_mut(&session_id) else {
             return Err(format!("queued prompt not found: {id}"));
+        };
+        let Some(item) = queued.iter_mut().find(|item| item.id == id) else {
+            return Err(format!("queued prompt not found: {id}"));
+        };
+        match &mut item.item {
+            QueuedItem::Turn(request) => {
+                request.text = text;
+                self.broadcast_session_locked(&inner, session_id);
+                Ok(())
+            }
+            QueuedItem::Compact => Err("A queued compaction cannot be edited.".to_string()),
         }
-        self.broadcast_session_locked(&inner, session_id);
-        Ok(())
     }
 
     pub fn stop(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancel_idle_timer(&mut inner, session_id);
         inner.in_flight.remove(&session_id);
         inner.turn_queue.remove(&session_id);
         inner.pending_inputs.remove(&session_id);
@@ -436,6 +487,7 @@ impl ChatSessions {
         target: RevertTarget,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancel_idle_timer(&mut inner, session_id);
         if inner.in_flight.contains_key(&session_id) {
             return Err("Cannot revert while a turn is running.".to_string());
         }
@@ -547,6 +599,258 @@ impl ChatSessions {
         serde_json::to_string(&diff).map_err(|error| error.to_string())
     }
 
+    pub fn compact(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.compact_locked(&mut inner, session_id)
+    }
+
+    fn compact_locked(self: &Arc<Self>, inner: &mut State, session_id: SessionId) -> Result<(), String> {
+        let session = inner
+            .sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        if session.provider == Provider::Antigravity {
+            return Err("Compaction is not supported for this provider.".to_string());
+        }
+        self.cancel_idle_timer(inner, session_id);
+        let busy = inner.in_flight.contains_key(&session_id)
+            || inner
+                .turn_queue
+                .get(&session_id)
+                .is_some_and(|queued| !queued.is_empty())
+            || matches!(
+                session.status,
+                SessionStatus::Running | SessionStatus::AwaitingPermission
+            );
+        if busy {
+            self.push_queued_item(inner, session_id, QueuedItem::Compact);
+            return Ok(());
+        }
+        if let Some(running) = inner.drivers.get(&session_id) {
+            if let Err(DriverError::Disconnected) = running.driver.compact() {
+                inner.drivers.remove(&session_id);
+                self.record_error(
+                    inner,
+                    session_id,
+                    "Driver is no longer running to compact this session.".to_string(),
+                );
+            }
+            return Ok(());
+        }
+        inner
+            .pending_inputs
+            .entry(session_id)
+            .or_default()
+            .push(PendingItem::Compact);
+        self.start_pending_driver(inner, session_id, None);
+        Ok(())
+    }
+
+    pub fn fork(self: &Arc<Self>, session_id: SessionId, turn: usize) -> Result<SessionId, String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancel_idle_timer(&mut inner, session_id);
+        if inner.in_flight.contains_key(&session_id) {
+            return Err("Cannot fork while a turn is running.".to_string());
+        }
+        let session = inner
+            .sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        if matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::AwaitingPermission
+        ) {
+            return Err("Cannot fork while a turn is running.".to_string());
+        }
+        let rows = self.load_stored_rows_blocking(session_id)?;
+        let prompts: Vec<&StoredEvent> = rows
+            .iter()
+            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+            .collect();
+        let Some(user_event) = prompts.get(turn) else {
+            return Err(format!("Turn {turn} has no user message to fork."));
+        };
+        let cut_seq = prompts
+            .get(turn + 1)
+            .map_or_else(
+                || rows.last().map_or(user_event.seq, |row| row.seq),
+                |next| next.seq.saturating_sub(1),
+            );
+        let copied: Vec<SessionEvent> = rows
+            .iter()
+            .filter(|row| row.seq <= cut_seq)
+            .map(|row| row.event.clone())
+            .collect();
+
+        let new_id = SessionId::new();
+        let new_session = Session {
+            id: new_id,
+            provider: session.provider,
+            cwd: session.cwd.clone(),
+            title: session.title.clone(),
+            provider_session_id: None,
+            model: session.model.clone(),
+            account: session.account.clone(),
+            effort: session.effort,
+            permission_mode: session.permission_mode,
+            parked_threads: Vec::new(),
+            fast: session.fast,
+            commands: Vec::new(),
+            context: None,
+            subagents: Vec::new(),
+            shells: Vec::new(),
+            created_at: unix_timestamp(),
+            status: SessionStatus::Idle,
+        };
+        inner.sessions.insert(new_id, new_session.clone());
+        self.send_store(StoreCommand::CreateSession(new_session.clone()));
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::AppendEvents {
+            session_id: new_id,
+            events: copied.clone(),
+            reply: Some(reply_tx),
+        });
+        reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())?;
+
+        match session.provider {
+            Provider::Codex if session.provider_session_id.is_some() => {
+                let turn_count = fork_turn_count(&rows, cut_seq);
+                inner.fork_targets.insert(
+                    new_id,
+                    ForkSpec {
+                        thread_id: session.provider_session_id.clone().unwrap_or_default(),
+                        turn_count,
+                    },
+                );
+            }
+            _ => {
+                let seed = build_handoff(
+                    "This session was forked from an earlier point in the conversation. What happened before the fork, oldest first:",
+                    &copied,
+                    HANDOFF_TOKEN_BUDGET,
+                );
+                if let Some(seed) = seed {
+                    inner.seed_contexts.insert(new_id, seed);
+                }
+            }
+        }
+
+        self.broadcast_locked(
+            &inner,
+            session_id,
+            Frame::Forked {
+                session_id: new_id.to_string(),
+            },
+        );
+        Ok(new_id)
+    }
+
+    pub fn delete_session(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancel_idle_timer(&mut inner, session_id);
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::DeleteSession {
+            session_id,
+            reply: Some(reply_tx),
+        });
+        reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())?;
+        inner.sessions.remove(&session_id);
+        inner.channels.remove(&session_id);
+        inner.in_flight.remove(&session_id);
+        inner.turn_queue.remove(&session_id);
+        inner.pending_inputs.remove(&session_id);
+        inner.seed_contexts.remove(&session_id);
+        inner.fork_targets.remove(&session_id);
+        inner.idle_generations.remove(&session_id);
+        inner.open_checkpoints.remove(&session_id);
+        if let Some(running) = inner.drivers.remove(&session_id) {
+            let _ = running.driver.shutdown();
+        }
+        Ok(())
+    }
+
+    pub fn search(
+        &self,
+        query: &str,
+        cwd: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::Search {
+            query: query.to_string(),
+            cwd: cwd.map(str::to_string),
+            limit,
+            reply: reply_tx,
+        });
+        reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    fn cancel_idle_timer(&self, inner: &mut State, session_id: SessionId) {
+        inner.idle_generations.remove(&session_id);
+    }
+
+    fn maybe_arm_idle_compaction(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
+        let Some(session) = inner.sessions.get(&session_id).cloned() else {
+            return;
+        };
+        let enabled = crate::chat_sessions::idle_compact_enabled(&session.id);
+        if !idle_compact::should_arm(enabled, session.provider, session.context.as_ref()) {
+            return;
+        }
+        let generation = inner.next_idle_generation;
+        inner.next_idle_generation += 1;
+        inner.idle_generations.insert(session_id, (generation, Instant::now()));
+        let this = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(idle_compact::IDLE_COMPACT_DELAY).await;
+            this.apply_idle_compaction(session_id, generation);
+        });
+    }
+
+    fn apply_idle_compaction(self: &Arc<Self>, session_id: SessionId, generation: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let armed = inner
+            .idle_generations
+            .get(&session_id)
+            .is_some_and(|(armed_generation, armed_at)| {
+                *armed_generation == generation
+                    && idle_compact::timer_expired(armed_at.elapsed(), idle_compact::IDLE_COMPACT_DELAY)
+            });
+        if !armed {
+            return;
+        }
+        let still_idle = inner
+            .sessions
+            .get(&session_id)
+            .is_some_and(|session| matches!(session.status, SessionStatus::Idle));
+        let busy = inner.in_flight.contains_key(&session_id)
+            || inner
+                .turn_queue
+                .get(&session_id)
+                .is_some_and(|queued| !queued.is_empty());
+        if !still_idle || busy {
+            return;
+        }
+        if !crate::chat_sessions::idle_compact_enabled(&session_id) {
+            return;
+        }
+        if let Err(error) = self.compact_locked(&mut inner, session_id) {
+            eprintln!("panorama: idle compaction skipped for {session_id}: {error}");
+        }
+    }
+
     fn truncate_events(&self, session_id: SessionId, from_seq: u64) -> Result<(), String> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.send_store(StoreCommand::TruncateEvents {
@@ -574,6 +878,7 @@ impl ChatSessions {
         session_id: SessionId,
         request: TurnRequest,
     ) -> Result<(), String> {
+        self.cancel_idle_timer(inner, session_id);
         let has_queued = inner
             .turn_queue
             .get(&session_id)
@@ -625,17 +930,22 @@ impl ChatSessions {
     }
 
     fn push_queued(self: &Arc<Self>, inner: &mut State, session_id: SessionId, request: TurnRequest) {
+        self.push_queued_item(inner, session_id, QueuedItem::Turn(request));
+    }
+
+    fn push_queued_item(self: &Arc<Self>, inner: &mut State, session_id: SessionId, item: QueuedItem) {
         let id = format!("q{}", inner.next_queue_id);
         inner.next_queue_id += 1;
         inner
             .turn_queue
             .entry(session_id)
             .or_default()
-            .push(QueuedTurn { id, request });
+            .push(QueuedTurn { id, item });
         self.broadcast_session_locked(inner, session_id);
     }
 
     fn steer_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, request: TurnRequest) {
+        self.cancel_idle_timer(inner, session_id);
         let status = inner.sessions.get(&session_id).map(|session| session.status.clone());
         let running_turn = inner.drivers.contains_key(&session_id)
             && matches!(
@@ -655,7 +965,11 @@ impl ChatSessions {
             Some(Ok(())) => {}
             Some(Err(DriverError::Disconnected)) => {
                 inner.drivers.remove(&session_id);
-                inner.pending_inputs.entry(session_id).or_default().push(input);
+                inner
+                    .pending_inputs
+                    .entry(session_id)
+                    .or_default()
+                    .push(PendingItem::Send(input));
                 self.start_pending_driver(inner, session_id, None);
             }
             Some(Err(error)) => self.record_error(inner, session_id, error.to_string()),
@@ -671,7 +985,14 @@ impl ChatSessions {
             return;
         }
         for item in queued {
-            let _ = self.send_turn_locked(inner, session_id, item.request);
+            match item.item {
+                QueuedItem::Turn(request) => {
+                    let _ = self.send_turn_locked(inner, session_id, request);
+                }
+                QueuedItem::Compact => {
+                    let _ = self.compact_locked(inner, session_id);
+                }
+            }
         }
         self.broadcast_session_locked(inner, session_id);
     }
@@ -768,7 +1089,11 @@ impl ChatSessions {
         let drain_rx = Self::stop_driver(inner, session_id);
         self.apply_turn_settings(inner, session_id, &request);
         let input = request.into_input();
-        inner.pending_inputs.entry(session_id).or_default().push(input);
+        inner
+            .pending_inputs
+            .entry(session_id)
+            .or_default()
+            .push(PendingItem::Send(input));
         let epoch = Self::alloc_transition_gen(inner, session_id);
         if drain_rx.is_some() {
             let this = self.clone();
@@ -877,7 +1202,7 @@ impl ChatSessions {
             .pending_inputs
             .entry(session_id)
             .or_default()
-            .insert(0, input);
+            .insert(0, PendingItem::Send(input));
         self.start_pending_driver(&mut inner, session_id, Some(epoch));
     }
 
@@ -924,7 +1249,11 @@ impl ChatSessions {
             input
         };
 
-        inner.pending_inputs.entry(session_id).or_default().push(input);
+        inner
+            .pending_inputs
+            .entry(session_id)
+            .or_default()
+            .push(PendingItem::Send(input));
         self.start_pending_driver(inner, session_id, None);
     }
 
@@ -956,6 +1285,7 @@ impl ChatSessions {
         };
 
         let provider = session.provider;
+        let fork = inner.fork_targets.remove(&session_id);
         let request = StartRequest {
             cwd: session.cwd.clone(),
             model: session.model.clone(),
@@ -968,6 +1298,7 @@ impl ChatSessions {
                 OsString::from(session_id.to_string()),
             )],
             append_system_prompt: None,
+            fork,
         };
         let account = session.account.clone();
         session.status = SessionStatus::Running;
@@ -1016,8 +1347,12 @@ impl ChatSessions {
         let (_, empty_rx) = mpsc::channel();
         let events_rx = std::mem::replace(&mut driver.events, empty_rx);
 
-        for input in pending {
-            if let Err(error) = driver.send(input) {
+        for item in pending {
+            let outcome = match item {
+                PendingItem::Send(input) => driver.send(input),
+                PendingItem::Compact => driver.compact(),
+            };
+            if let Err(error) = outcome {
                 let _ = driver.shutdown();
                 self.mark_failed(&mut inner, session_id, error.to_string());
                 self.flush_queued_turns(&mut inner, session_id);
@@ -1178,6 +1513,17 @@ impl ChatSessions {
 
         if matches!(updated_status, Some(SessionStatus::Idle)) {
             self.flush_queued_turns(&mut inner, session_id);
+        }
+
+        let turn_completed = batch
+            .iter()
+            .any(|event| matches!(event, SessionEvent::TurnCompleted { .. }));
+        let still_idle = inner
+            .sessions
+            .get(&session_id)
+            .is_some_and(|session| matches!(session.status, SessionStatus::Idle));
+        if turn_completed && still_idle {
+            self.maybe_arm_idle_compaction(&mut inner, session_id);
         }
 
         true
@@ -1726,6 +2072,25 @@ fn spawn_store_worker(mut store: EventStore) -> Sender<StoreCommand> {
                             );
                         }
                     }
+                    StoreCommand::DeleteSession { session_id, reply } => {
+                        let result = store.delete_session(session_id);
+                        if let Some(reply) = reply {
+                            let _ = reply.send(result);
+                        } else if let Err(error) = &result {
+                            eprintln!(
+                                "panorama: failed to delete session {session_id}: {error}"
+                            );
+                        }
+                    }
+                    StoreCommand::Search {
+                        query,
+                        cwd,
+                        limit,
+                        reply,
+                    } => {
+                        let result = store.search_messages(&query, cwd.as_deref(), limit);
+                        let _ = reply.send(result);
+                    }
                 }
             }
         });
@@ -1903,6 +2268,28 @@ fn native_turn_index(rows: &[StoredEvent], cut_seq: u64, thread_id: Option<&str>
     None
 }
 
+fn fork_turn_count(rows: &[StoredEvent], cut_seq: u64) -> usize {
+    let mut turn_count = 0;
+    let mut pending_opener = false;
+    for row in rows.iter().filter(|row| row.seq <= cut_seq) {
+        match &row.event {
+            SessionEvent::UserMessage { .. } => pending_opener = true,
+            SessionEvent::TurnStarted => {
+                if pending_opener {
+                    turn_count += 1;
+                    pending_opener = false;
+                }
+            }
+            SessionEvent::TurnCompleted { .. }
+            | SessionEvent::TurnInterrupted
+            | SessionEvent::Exited { .. }
+            | SessionEvent::SessionStarted { .. } => pending_opener = false,
+            _ => {}
+        }
+    }
+    turn_count
+}
+
 fn queued_prompts(inner: &State, session_id: SessionId) -> Vec<QueuedPrompt> {
     inner
         .turn_queue
@@ -1920,21 +2307,10 @@ fn queue_remove_item(inner: &mut State, session_id: SessionId, id: &str) -> bool
     queued.len() != before
 }
 
-fn queue_edit_item(inner: &mut State, session_id: SessionId, id: &str, text: &str) -> bool {
-    let Some(queued) = inner.turn_queue.get_mut(&session_id) else {
-        return false;
-    };
-    let Some(item) = queued.iter_mut().find(|item| item.id == id) else {
-        return false;
-    };
-    item.request.text = text.to_string();
-    true
-}
-
-fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option<TurnRequest> {
+fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option<QueuedItem> {
     let queued = inner.turn_queue.get_mut(&session_id)?;
     let position = queued.iter().position(|item| item.id == id)?;
-    Some(queued.remove(position).request)
+    Some(queued.remove(position).item)
 }
 
 #[cfg(test)]
@@ -2129,9 +2505,12 @@ mod tests {
             turn_queue: HashMap::new(),
             pending_inputs: HashMap::new(),
             seed_contexts: HashMap::new(),
+            fork_targets: HashMap::new(),
+            idle_generations: HashMap::new(),
             next_transition: 1,
             next_generation: 1,
             next_queue_id: 1,
+            next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
         }
     }
@@ -2145,26 +2524,57 @@ mod tests {
     }
 
     #[test]
-    fn queue_edit_remove_and_take_work_on_queued_items() {
+    fn queue_remove_and_take_work_on_queued_items() {
         let id = SessionId::new();
         let mut inner = empty_state(id);
         inner.turn_queue.entry(id).or_default().push(QueuedTurn {
             id: "q1".to_string(),
-            request: turn_request("one"),
+            item: QueuedItem::Turn(turn_request("one")),
         });
         inner.turn_queue.entry(id).or_default().push(QueuedTurn {
             id: "q2".to_string(),
-            request: turn_request("two"),
+            item: QueuedItem::Turn(turn_request("two")),
         });
-        assert!(queue_edit_item(&mut inner, id, "q1", "edited one"));
-        assert_eq!(queued_prompts(&inner, id)[0].text, "edited one");
-        assert!(!queue_edit_item(&mut inner, id, "q9", "nope"));
         assert!(queue_remove_item(&mut inner, id, "q1"));
         assert!(!queue_remove_item(&mut inner, id, "q1"));
         assert_eq!(queued_prompts(&inner, id)[0].text, "two");
         let taken = queue_take_item(&mut inner, id, "q2");
-        assert_eq!(taken.map(|request| request.text).as_deref(), Some("two"));
+        assert!(matches!(taken, Some(QueuedItem::Turn(request)) if request.text == "two"));
         assert!(queue_take_item(&mut inner, id, "q2").is_none());
+    }
+
+    #[test]
+    fn queued_compaction_shows_as_a_compact_prompt_entry() {
+        let id = SessionId::new();
+        let mut inner = empty_state(id);
+        inner.turn_queue.entry(id).or_default().push(QueuedTurn {
+            id: "q1".to_string(),
+            item: QueuedItem::Compact,
+        });
+        assert_eq!(queued_prompts(&inner, id)[0].text, "/compact");
+    }
+
+    #[test]
+    fn fork_turn_count_counts_turn_openers_only() {
+        let user = |text: &str| SessionEvent::UserMessage { text: text.into(), images: vec![] };
+        let started = || SessionEvent::TurnStarted;
+        let done = || SessionEvent::TurnCompleted { usage: None, cost_usd: None };
+        let rows: Vec<StoredEvent> = [
+            user("first"),
+            started(),
+            done(),
+            user("steered into first"),
+            user("second"),
+            started(),
+            done(),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, event)| stored(index as u64 + 1, event))
+        .collect();
+        assert_eq!(fork_turn_count(&rows, 7), 2);
+        assert_eq!(fork_turn_count(&rows, 3), 1);
+        assert_eq!(fork_turn_count(&rows, 4), 1);
     }
 
     fn running_manager(tag: &str, status: SessionStatus) -> (Arc<ChatSessions>, SessionId, Receiver<DriverCommand>) {
@@ -2212,7 +2622,7 @@ mod tests {
             let mut inner = mgr.inner.lock().unwrap();
             inner.turn_queue.entry(id).or_default().push(QueuedTurn {
                 id: "q7".to_string(),
-                request: turn_request("queued text"),
+                item: QueuedItem::Turn(turn_request("queued text")),
             });
         }
         mgr.steer_queued(id, "q7".to_string()).unwrap();
@@ -2230,11 +2640,11 @@ mod tests {
             let mut inner = inner;
             inner.turn_queue.entry(id).or_default().push(QueuedTurn {
                 id: "q3".to_string(),
-                request: turn_request("pending text"),
+                item: QueuedItem::Turn(turn_request("pending text")),
             });
             inner.turn_queue.entry(id).or_default().push(QueuedTurn {
                 id: "q4".to_string(),
-                request: turn_request("other text"),
+                item: QueuedItem::Turn(turn_request("other text")),
             });
             queued_prompts(&inner, id)
         };
@@ -2300,6 +2710,196 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert!(recorded.lock().unwrap().iter().any(|entry| entry == "send:steered"));
+    }
+
+    #[test]
+    fn compact_routes_to_the_running_driver_when_idle() {
+        let (mgr, id, command_rx) = running_manager("compact-idle", SessionStatus::Idle);
+        mgr.compact(id).unwrap();
+        let command = command_rx.recv().unwrap();
+        assert!(matches!(command, DriverCommand::Compact));
+    }
+
+    #[test]
+    fn compact_queues_when_a_turn_is_running() {
+        let (mgr, id, _command_rx) = running_manager("compact-busy", SessionStatus::Running);
+        mgr.compact(id).unwrap();
+        let inner = mgr.inner.lock().unwrap();
+        let queue = queued_prompts(&inner, id);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].text, "/compact");
+    }
+
+    #[test]
+    fn compact_is_rejected_for_antigravity() {
+        let (mgr, id, _command_rx) = running_manager("compact-acp", SessionStatus::Idle);
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            if let Some(session) = inner.sessions.get_mut(&id) {
+                session.provider = Provider::Antigravity;
+            }
+        }
+        assert!(mgr.compact(id).is_err());
+    }
+
+    fn echo_starter(recorded: Arc<Mutex<Vec<String>>>) -> DriverStarter {
+        let recorder = recorded.clone();
+        Arc::new(move |_: Provider, _: Option<&str>, _: StartRequest| {
+            let (events_tx, events_rx) = mpsc::channel();
+            let (command_tx, command_rx) = mpsc::channel();
+            let recorder = recorder.clone();
+            thread::spawn(move || {
+                while let Ok(command) = command_rx.recv() {
+                    match command {
+                        DriverCommand::Send(input) => {
+                            recorder.lock().unwrap().push(format!("send:{}", input.text));
+                            let _ = events_tx.send(SessionEvent::UserMessage {
+                                text: input.text.clone(),
+                                images: Vec::new(),
+                            });
+                            let _ = events_tx.send(SessionEvent::TurnStarted);
+                            let _ = events_tx.send(SessionEvent::TurnCompleted {
+                                usage: None,
+                                cost_usd: None,
+                            });
+                        }
+                        DriverCommand::Compact => {
+                            recorder.lock().unwrap().push("compact".to_string());
+                        }
+                        DriverCommand::Shutdown => break,
+                        _ => {}
+                    }
+                }
+            });
+            Ok(DriverSession::new(events_rx, command_tx))
+        })
+    }
+
+    async fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+        for _ in 0..400 {
+            if let Some(value) = probe() {
+                return Some(value);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn fork_copies_events_up_to_the_turn_and_seeds_a_handoff() {
+        let dir = temp_data_dir("fork");
+        let recorded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(recorded)).unwrap();
+        let outcome = mgr
+            .open(OpenRequest {
+                session_id: None,
+                cwd: dir.join("cwd"),
+                selection: Some(AgentSelection {
+                    provider: Provider::Claude,
+                    account: None,
+                    model: None,
+                    effort: None,
+                    permission_mode: PermissionMode::Ask,
+                    fast: false,
+                }),
+                resume: None,
+                after_seq: None,
+            })
+            .unwrap();
+        let id = outcome.session.id;
+        mgr.send(id, turn_request("hello world")).unwrap();
+        let settled = wait_for(|| {
+            let inner = mgr.inner.lock().unwrap();
+            inner
+                .sessions
+                .get(&id)
+                .is_some_and(|session| matches!(session.status, SessionStatus::Idle))
+                .then_some(())
+        })
+        .await;
+        assert!(settled.is_some(), "the echo turn never settled");
+
+        let mut receiver = mgr
+            .inner
+            .lock()
+            .unwrap()
+            .channels
+            .get(&id)
+            .map(|sender| sender.subscribe())
+            .expect("session channel");
+        let new_id = mgr.fork(id, 0).unwrap();
+
+        {
+            let inner = mgr.inner.lock().unwrap();
+            assert!(inner.sessions.contains_key(&new_id));
+        }
+
+        let frame = receiver.recv().await.unwrap();
+        assert!(matches!(frame, Frame::Forked { session_id, .. } if session_id == new_id.to_string()));
+
+        {
+            let inner = mgr.inner.lock().unwrap();
+            let session = inner.sessions.get(&new_id).cloned().expect("forked session");
+            assert_eq!(session.provider, Provider::Claude);
+            assert_eq!(session.cwd, dir.join("cwd"));
+            assert!(session.provider_session_id.is_none());
+            let seed = inner.seed_contexts.get(&new_id).cloned().expect("fork seed");
+            assert!(seed.contains("hello world"));
+        }
+
+        let rows = wait_for(|| mgr.load_stored_rows_blocking(new_id).ok().filter(|rows| !rows.is_empty()))
+            .await
+            .expect("forked session events");
+        assert!(rows
+            .iter()
+            .any(|row| matches!(&row.event, SessionEvent::UserMessage { text, .. } if text == "hello world")));
+    }
+
+    #[tokio::test]
+    async fn fork_of_a_codex_session_targets_the_native_thread() {
+        let dir = temp_data_dir("fork-codex");
+        let mgr = ChatSessions::open_with_starter(
+            dir.clone(),
+            Arc::new(|_, _, _| Err(DriverError::Unavailable("unused".into()))),
+        )
+        .unwrap();
+        let id = SessionId::new();
+        let mut session = session_stub(id, SessionStatus::Idle);
+        session.provider = Provider::Codex;
+        session.provider_session_id = Some("thr-1".to_string());
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            inner.sessions.insert(id, session.clone());
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        mgr.send_store(StoreCommand::CreateSession(session));
+        let events = vec![
+            SessionEvent::UserMessage { text: "first".into(), images: vec![] },
+            SessionEvent::TurnStarted,
+            SessionEvent::TurnCompleted { usage: None, cost_usd: None },
+            SessionEvent::UserMessage { text: "second".into(), images: vec![] },
+            SessionEvent::TurnStarted,
+            SessionEvent::TurnCompleted { usage: None, cost_usd: None },
+        ];
+        mgr.send_store(StoreCommand::AppendEvents {
+            session_id: id,
+            events,
+            reply: Some(reply_tx),
+        });
+        reply_rx.recv().unwrap().unwrap();
+
+        let new_id = mgr.fork(id, 0).unwrap();
+        {
+            let inner = mgr.inner.lock().unwrap();
+            let target = inner.fork_targets.get(&new_id).cloned().expect("fork target");
+            assert_eq!(target.thread_id, "thr-1");
+            assert_eq!(target.turn_count, 1);
+            assert!(!inner.seed_contexts.contains_key(&new_id));
+        }
+        let rows = mgr.load_stored_rows_blocking(new_id).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(&rows[0].event, SessionEvent::UserMessage { text, .. } if text == "first"));
+        assert!(matches!(&rows[2].event, SessionEvent::TurnCompleted { .. }));
     }
 
     #[test]

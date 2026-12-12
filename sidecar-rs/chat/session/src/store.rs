@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::{Session, SessionEvent, SessionId};
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -24,6 +24,27 @@ pub struct StoredEvent {
     pub seq: u64,
     pub at: i64,
     pub event: SessionEvent,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub session_id: String,
+    pub title: String,
+    pub provider: String,
+    pub cwd: String,
+    pub seq: u64,
+    pub role: String,
+    pub snippet: String,
+    pub at: i64,
+}
+
+fn searchable_message(event: &SessionEvent) -> Option<(&'static str, &str)> {
+    match event {
+        SessionEvent::UserMessage { text, .. } => Some(("user", text)),
+        SessionEvent::AssistantMessage { text, .. } => Some(("assistant", text)),
+        _ => None,
+    }
 }
 
 pub struct EventStore {
@@ -121,13 +142,20 @@ impl EventStore {
                 stored.push(None);
                 continue;
             }
-            let (seq, at): (u64, i64) = tx.query_row(
+            let (seq, at, rowid): (u64, i64, i64) = tx.query_row(
                 "INSERT INTO events (session_id, seq, at, payload)
                  VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE session_id = ?1), CAST(unixepoch('subsec') * 1000 AS INTEGER), ?2)
-                 RETURNING seq, at",
+                 RETURNING seq, at, rowid",
                 params![id, serde_json::to_string(event)?],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
+            if let Some((role, text)) = searchable_message(event) {
+                tx.execute(
+                    "INSERT INTO message_search (rowid, session_id, seq, role, at, body)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![rowid, id, seq, role, at, text],
+                )?;
+            }
             stored.push(Some(StoredEvent {
                 seq,
                 at,
@@ -170,12 +198,151 @@ impl EventStore {
         session_id: SessionId,
         from_seq: u64,
     ) -> Result<u64, StoreError> {
+        let id = session_id.to_string();
+        let rowids = event_rowids(&self.conn, &id, Some(from_seq))?;
         let deleted = self.conn.execute(
             "DELETE FROM events WHERE session_id = ?1 AND seq >= ?2",
-            params![session_id.to_string(), from_seq],
+            params![id, from_seq],
         )?;
+        delete_search_rows(&self.conn, &rowids)?;
         Ok(deleted as u64)
     }
+
+    pub fn delete_session(&mut self, session_id: SessionId) -> Result<(), StoreError> {
+        let id = session_id.to_string();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rowids = event_rowids(&tx, &id, None)?;
+        tx.execute("DELETE FROM events WHERE session_id = ?1", [&id])?;
+        delete_search_rows(&tx, &rowids)?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", [&id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn search_messages(
+        &self,
+        query: &str,
+        cwd: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, StoreError> {
+        let trimmed = query.trim();
+        let pattern = format!("\"{}\"", trimmed.replace('"', "\"\""));
+        let mut hits = self.conn.prepare(
+            "SELECT message_search.session_id,
+                    json_extract(sessions.payload, '$.title'),
+                    json_extract(sessions.payload, '$.provider'),
+                    json_extract(sessions.payload, '$.cwd'),
+                    message_search.seq,
+                    message_search.role,
+                    message_search.body,
+                    message_search.at
+             FROM message_search
+             JOIN sessions ON sessions.id = message_search.session_id
+             WHERE message_search MATCH ?1
+               AND (?2 IS NULL OR json_extract(sessions.payload, '$.cwd') = ?2)
+             ORDER BY message_search.at DESC
+             LIMIT ?3",
+        )?;
+        let rows = hits.query_map(params![pattern, cwd, limit as i64], |row| {
+            search_hit_row(row, trimmed)
+        })?;
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(row?);
+        }
+        Ok(results)
+    }
+}
+
+fn search_hit_row(row: &rusqlite::Row, query: &str) -> rusqlite::Result<SearchHit> {
+    let body: String = row.get(6)?;
+    Ok(SearchHit {
+        session_id: row.get(0)?,
+        title: row.get(1)?,
+        provider: row.get(2)?,
+        cwd: row.get(3)?,
+        seq: row.get(4)?,
+        role: row.get(5)?,
+        snippet: make_snippet(&body, query),
+        at: row.get(7)?,
+    })
+}
+
+const SNIPPET_WINDOW: usize = 80;
+
+fn make_snippet(body: &str, query: &str) -> String {
+    let chars: Vec<char> = body.chars().collect();
+    let query_chars: Vec<char> = query.to_lowercase().chars().collect();
+    let lower: Vec<char> = body.to_lowercase().chars().collect();
+    let found = find_subsequence(&lower, &query_chars);
+    let (start, end) = match found {
+        Some(pos) => {
+            let s = pos.saturating_sub(SNIPPET_WINDOW);
+            let e = (pos + query_chars.len()).min(chars.len());
+            (s, e)
+        }
+        None => (0, SNIPPET_WINDOW.min(chars.len())),
+    };
+    let mut out = String::new();
+    if start > 0 {
+        out.push_str("...");
+    }
+    for i in start..end {
+        if found == Some(i) {
+            out.push('\u{1}');
+        }
+        out.push(chars[i]);
+        if let Some(pos) = found {
+            if i + 1 == pos + query_chars.len() {
+                out.push('\u{2}');
+            }
+        }
+    }
+    if end < chars.len() {
+        out.push_str("...");
+    }
+    out
+}
+
+fn find_subsequence(haystack: &[char], needle: &[char]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    (0..=haystack.len() - needle.len())
+        .find(|&start| haystack[start..start + needle.len()] == *needle)
+}
+
+fn event_rowids(
+    conn: &Connection,
+    session_id: &str,
+    from_seq: Option<u64>,
+) -> Result<Vec<i64>, StoreError> {
+    let mut stmt = match from_seq {
+        Some(_) => conn.prepare(
+            "SELECT rowid FROM events WHERE session_id = ?1 AND seq >= ?2",
+        )?,
+        None => conn.prepare("SELECT rowid FROM events WHERE session_id = ?1")?,
+    };
+    let mut rowids = Vec::new();
+    if let Some(from_seq) = from_seq {
+        for row in stmt.query_map(params![session_id, from_seq], |row| row.get::<_, i64>(0))? {
+            rowids.push(row?);
+        }
+    } else {
+        for row in stmt.query_map([session_id], |row| row.get::<_, i64>(0))? {
+            rowids.push(row?);
+        }
+    }
+    Ok(rowids)
+}
+
+fn delete_search_rows(conn: &Connection, rowids: &[i64]) -> Result<(), StoreError> {
+    for rowid in rowids {
+        conn.execute("DELETE FROM message_search WHERE rowid = ?1", [rowid])?;
+    }
+    Ok(())
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
@@ -208,6 +375,28 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
              WHERE json_type(payload, '$.parked_threads') IS NULL;",
         )?;
     }
+    if version < 4 {
+        tx.execute_batch(
+            "CREATE VIRTUAL TABLE message_search USING fts5(
+                 session_id UNINDEXED,
+                 seq UNINDEXED,
+                 role UNINDEXED,
+                 at UNINDEXED,
+                 body,
+                 tokenize = 'trigram'
+             );
+             INSERT INTO message_search (rowid, session_id, seq, role, at, body)
+             SELECT rowid, session_id, seq,
+                    CASE json_extract(payload, '$.type')
+                         WHEN 'user_message' THEN 'user'
+                         ELSE 'assistant'
+                    END,
+                    at,
+                    json_extract(payload, '$.text')
+             FROM events
+             WHERE json_extract(payload, '$.type') IN ('user_message', 'assistant_message');"
+        )?;
+    }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -217,6 +406,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::{Provider, SessionStatus};
+    use std::time::Duration;
 
     #[test]
     fn migration_from_empty_database() {
@@ -411,6 +601,137 @@ mod tests {
             vec![1, 2, 3]
         );
         assert_eq!(store.load_events(session.id).unwrap(), events.to_vec());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn make_session(provider: Provider, cwd: &str, title: &str) -> Session {
+        Session {
+            id: SessionId::new(),
+            provider,
+            cwd: cwd.into(),
+            title: title.into(),
+            provider_session_id: None,
+            model: None,
+            account: None,
+            effort: None,
+            permission_mode: None,
+            parked_threads: Vec::new(),
+            fast: false,
+            commands: Vec::new(),
+            context: None,
+            subagents: Vec::new(),
+            shells: Vec::new(),
+            created_at: 123,
+            status: SessionStatus::Idle,
+        }
+    }
+
+    #[test]
+    fn migration_backfills_search_index_from_existing_events() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL);
+             CREATE TABLE events (
+                 session_id TEXT NOT NULL REFERENCES sessions(id),
+                 seq INTEGER NOT NULL,
+                 at INTEGER NOT NULL,
+                 payload TEXT NOT NULL,
+                 PRIMARY KEY (session_id, seq)
+             );
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+        let session = make_session(Provider::Claude, "D:/proj", "legacy");
+        conn.execute(
+            "INSERT INTO sessions (id, payload) VALUES (?1, ?2)",
+            params![session.id.to_string(), serde_json::to_string(&session).unwrap()],
+        )
+        .unwrap();
+        let events = vec![
+            SessionEvent::UserMessage { text: "find the widget".into(), images: vec![] },
+            SessionEvent::AssistantMessage { message_id: "m".into(), text: "the widget is here".into() },
+            SessionEvent::TurnStarted,
+            SessionEvent::Notice { text: "ignored".into() },
+        ];
+        for (index, event) in events.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO events (session_id, seq, at, payload) VALUES (?1, ?2, ?3, ?4)",
+                params![session.id.to_string(), index as i64 + 1, 1_000 + index as i64, serde_json::to_string(event).unwrap()],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let store = EventStore::open(&path).unwrap();
+        let hits = store.search_messages("widget", None, 50).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].role, "assistant");
+        assert_eq!(hits[0].session_id, session.id.to_string());
+        assert_eq!(hits[0].title, "legacy");
+        assert_eq!(hits[0].provider, "claude");
+        assert_eq!(hits[0].cwd, "D:/proj");
+        assert!(hits.iter().all(|hit| hit.snippet.contains('\u{1}') && hit.snippet.contains('\u{2}')));
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn search_index_follows_insert_truncate_and_delete() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let session = make_session(Provider::Codex, "D:/proj", "index");
+        store.create_session(&session).unwrap();
+        let events = vec![
+            SessionEvent::UserMessage { text: "zebra crossing".into(), images: vec![] },
+            SessionEvent::AssistantMessage { message_id: "m".into(), text: "zebras roam".into() },
+        ];
+        store.append_events(session.id, &events).unwrap();
+        assert_eq!(store.search_messages("zebra", None, 50).unwrap().len(), 2);
+
+        store.truncate_events(session.id, 2).unwrap();
+        assert_eq!(store.search_messages("zebra", None, 50).unwrap().len(), 1);
+
+        store.append_events(session.id, &[SessionEvent::UserMessage { text: "zebra again".into(), images: vec![] }]).unwrap();
+        assert_eq!(store.search_messages("zebra", None, 50).unwrap().len(), 2);
+
+        store.delete_session(session.id).unwrap();
+        assert_eq!(store.search_messages("zebra", None, 50).unwrap().len(), 0);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn search_orders_by_recency_and_filters_by_cwd() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let older = make_session(Provider::Claude, "D:/old", "older");
+        let newer = make_session(Provider::Claude, "D:/new", "newer");
+        store.create_session(&older).unwrap();
+        store.create_session(&newer).unwrap();
+        store.append_events(
+            older.id,
+            &[SessionEvent::UserMessage { text: "needle in old".into(), images: vec![] }],
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        store.append_events(
+            newer.id,
+            &[SessionEvent::UserMessage { text: "needle in new".into(), images: vec![] }],
+        )
+        .unwrap();
+
+        let hits = store.search_messages("needle", None, 50).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].session_id, newer.id.to_string());
+        assert_eq!(hits[1].session_id, older.id.to_string());
+
+        let scoped = store.search_messages("needle", Some("D:/new"), 50).unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].session_id, newer.id.to_string());
         drop(store);
         std::fs::remove_file(path).unwrap();
     }
