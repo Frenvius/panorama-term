@@ -6,7 +6,7 @@ export interface PromptBarSuggestion {
   color?: string;
   subtext?: string;
   takesArg?: boolean;
-  icon: 'cmd' | 'model' | 'effort';
+  icon: 'cmd' | 'model' | 'effort' | 'file' | 'dir';
 }
 
 export interface PromptBarEffortOption {
@@ -56,6 +56,7 @@ export interface PromptBarSuggestFetchers {
   model?: (query: string) => PromptBarSuggestion[];
   effort?: (query: string) => PromptBarSuggestion[];
   arg?: (query: string, command: string) => PromptBarSuggestion[];
+  file?: (query: string) => PromptBarSuggestion[] | Promise<PromptBarSuggestion[]>;
 }
 
 export interface PromptBarOverlay {
@@ -80,6 +81,7 @@ export interface PromptBarState {
   historyKey?: string;
   argCommands?: Record<string, string[]>;
   suggest?: PromptBarSuggestFetchers;
+  mentionCwd?: string;
   effortOptions?: PromptBarEffortOption[];
   currentEffort?: string;
   modelButtonLabel?: string;

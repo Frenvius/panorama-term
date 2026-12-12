@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Brain, SquareTerminal } from 'lucide-react';
+import { Bot, Brain, File, Folder, SquareTerminal } from 'lucide-react';
 
 import type { PromptSuggestion, AgentSuggestHandle } from '../types';
 
@@ -8,7 +8,7 @@ import styles from './styles.module.scss';
 interface SuggestProps {
   query: string;
   onClose: () => void;
-  fetchFn: (query: string) => PromptSuggestion[];
+  fetchFn: (query: string) => PromptSuggestion[] | Promise<PromptSuggestion[]>;
   onSelect: (item: PromptSuggestion, submit?: boolean) => void;
   onHighlight?: (item: PromptSuggestion) => void;
 }
@@ -18,7 +18,25 @@ const Suggest = React.forwardRef<AgentSuggestHandle, SuggestProps>(
     const listRef = React.useRef<HTMLDivElement>(null);
     const [selected, setSelected] = React.useState(0);
 
-    const items = React.useMemo(() => fetchFn(query), [fetchFn, query]);
+    const evaluated = React.useMemo(() => fetchFn(query), [fetchFn, query]);
+    const isAsync = evaluated instanceof Promise;
+    const [asyncItems, setAsyncItems] = React.useState<PromptSuggestion[]>([]);
+    const items = isAsync ? asyncItems : evaluated;
+
+    React.useEffect(() => {
+      if (!isAsync) return;
+      let cancelled = false;
+      void (evaluated as Promise<PromptSuggestion[]>)
+        .then((next) => {
+          if (!cancelled) setAsyncItems(next);
+        })
+        .catch(() => {
+          if (!cancelled) setAsyncItems([]);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [evaluated, isAsync]);
 
     React.useEffect(() => {
       setSelected(0);
@@ -101,6 +119,8 @@ const Suggest = React.forwardRef<AgentSuggestHandle, SuggestProps>(
               {item.icon === 'model' && <Bot size={13} className={styles.icon} />}
               {item.icon === 'effort' && <Brain size={13} className={styles.icon} style={{ color: item.color }} />}
               {item.icon === 'cmd' && <SquareTerminal size={13} className={styles.icon} />}
+              {item.icon === 'file' && <File size={13} className={styles.icon} />}
+              {item.icon === 'dir' && <Folder size={13} className={styles.icon} />}
               <span className={styles.display} style={item.color ? { color: item.color } : undefined}>
                 {item.display}
               </span>

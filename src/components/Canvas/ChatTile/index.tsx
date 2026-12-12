@@ -76,7 +76,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [isWatching, tile.id]
   );
 
-  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
     useChatSession({ onForked, onEvents: onChatEvents });
   sessionRef.current = session;
 
@@ -382,7 +382,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     chatState,
     pendingPermissionId,
     lastCost,
+    cwd: tile.cwd ?? '',
     send: sendMessage,
+    compact: sendCompact,
     newChat,
     interrupt,
     viewingSubagent,
@@ -490,6 +492,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (!active) onActivate(tile.id);
   };
 
+  const preventDragDefault = (e: React.DragEvent) => {
+    e.preventDefault();
+  };
+
   const modelLabel = (provider: ChatProvider, model: string | null | undefined) => {
     const entry = catalog?.providers.find((p) => p.provider === provider);
     const id = model ?? entry?.defaultModel ?? null;
@@ -544,7 +550,17 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const findActions: ChatFindActions = { onQuery: changeFindQuery, onStep: stepFind, onClose: closeFind };
 
   return (
-    <div ref={rootRef} className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onKeyDownCapture={onTileKeyDownCapture} onPointerDown={onPointerDown}>
+    <div
+      ref={rootRef}
+      className={styles.root}
+      data-chat-tile={tile.id}
+      tabIndex={0}
+      onKeyDown={onTileKeyDown}
+      onKeyDownCapture={onTileKeyDownCapture}
+      onPointerDown={onPointerDown}
+      onDragOver={preventDragDefault}
+      onDrop={preventDragDefault}
+    >
       <ChatLog
         chat={context}
         find={find}

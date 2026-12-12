@@ -1,9 +1,12 @@
 import type { ChatAgentSelection, ChatCatalog, ChatCatalogModel, ChatEffort, ChatPermissionMode, ChatProvider, ChatSession, ChatSlashCommand } from '~/domain/interfaces/chatSession.interface';
 import type { PromptBarSource, PromptBarSuggestion } from '~/domain/interfaces/promptBar.interface';
 import type { ChatStateFold } from '~/usecase/converter/chatSession.converter';
+import type { CwdFileHit } from '~/adapter/fs/fs.client';
 
 import React from 'react';
 
+import { fuzzyMatch } from '~/usecase/util/fuzzy';
+import { searchCwdFiles } from '~/adapter/fs/fs.client';
 import { EFFORTS, PERMISSION_MODES, PROVIDER_LABEL, PROVIDER_ORDER } from '~/components/Canvas/ChatTile/constants';
 import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
 import { NO_MATCH, slashScore } from '~/components/commons/PromptBar/suggestMatch';
@@ -20,6 +23,8 @@ const LOCAL_COMMANDS: ChatSlashCommand[] = [
   { name: '/clear', description: 'Clear the conversation and start fresh', argument_hint: null }
 ];
 
+const COMPACT_COMMAND: ChatSlashCommand = { name: '/compact', description: 'Compact the conversation context', argument_hint: null };
+
 const LOCAL_COMMAND_NAMES = new Set(LOCAL_COMMANDS.map((c) => c.name));
 
 const TERMINAL_ONLY_COMMANDS = new Set(
@@ -32,6 +37,8 @@ const TERMINAL_ONLY_COMMANDS = new Set(
   ].map((name) => `/${name}`)
 );
 
+const COMPACT_HIDDEN = new Set([...TERMINAL_ONLY_COMMANDS, '/compact']);
+
 interface UseChatPromptSourceParams {
   tileId: string;
   catalog: ChatCatalog | null;
@@ -43,7 +50,9 @@ interface UseChatPromptSourceParams {
   chatState: ChatStateFold;
   pendingPermissionId: string | null;
   lastCost: number | null;
+  cwd: string;
   send: (text: string, images: string[]) => boolean;
+  compact: () => boolean;
   newChat: () => void;
   interrupt: () => void;
   viewingSubagent: string;
@@ -56,6 +65,14 @@ const contextWindowLabel = (tokens: number): string =>
 
 const moreRank = (model: ChatCatalogModel): number => (model.section === 'more' ? 1 : 0);
 
+const rankFileHits = (hits: CwdFileHit[], query: string): PromptBarSuggestion[] =>
+  hits
+    .map((hit) => ({ hit, score: fuzzyMatch(query, hit.path) }))
+    .filter((entry): entry is { hit: CwdFileHit; score: number[] } => entry.score !== null)
+    .sort((a, b) => a.score[0] - b.score[0] || a.hit.path.length - b.hit.path.length || a.hit.path.localeCompare(b.hit.path))
+    .slice(0, 50)
+    .map(({ hit }) => ({ id: hit.path, display: hit.path, icon: hit.dir ? 'dir' : 'file' }));
+
 export const useChatPromptSource = ({
   tileId,
   catalog,
@@ -67,7 +84,9 @@ export const useChatPromptSource = ({
   chatState,
   pendingPermissionId,
   lastCost,
+  cwd,
   send,
+  compact,
   newChat,
   interrupt,
   viewingSubagent,
@@ -88,18 +107,24 @@ export const useChatPromptSource = ({
   const accounts = provider?.accounts ?? [];
   const running = session?.status === 'running';
   const providerCommands = chatState.commands.length ? chatState.commands : session?.commands ?? [];
-  const commands = React.useMemo(
-    () => [
-      ...LOCAL_COMMANDS,
-      ...providerCommands.filter((c) => !LOCAL_COMMAND_NAMES.has(c.name) && !TERMINAL_ONLY_COMMANDS.has(c.name))
-    ],
-    [providerCommands]
-  );
+  const commandList = React.useMemo(() => {
+    const locals = provider?.compact ? [...LOCAL_COMMANDS, COMPACT_COMMAND] : LOCAL_COMMANDS;
+    const names = new Set(locals.map((c) => c.name));
+    const blocked = provider?.compact ? TERMINAL_ONLY_COMMANDS : COMPACT_HIDDEN;
+    return {
+      all: [...locals, ...providerCommands.filter((c) => !names.has(c.name) && !blocked.has(c.name))],
+      names
+    };
+  }, [providerCommands, provider?.compact]);
 
   const submit = async (text: string, images: string[]) => {
     const message = text.replace(IMAGE_MARKER_RE, '').trim();
     if (LOCAL_COMMAND_NAMES.has(message)) {
       newChat();
+      return;
+    }
+    if (message === '/compact') {
+      if (!compact()) throw new Error('chat session not connected');
       return;
     }
     if (!send(message, images)) throw new Error('chat session not connected');
@@ -114,7 +139,7 @@ export const useChatPromptSource = ({
   const fetchSlash = React.useCallback(
     (query: string): PromptBarSuggestion[] => {
       const q = query.toLowerCase();
-      return commands
+      return commandList.all
         .map((c) => ({ c, score: slashScore({ name: c.name, desc: c.description ?? '' }, q) }))
         .filter(({ score }) => score < NO_MATCH)
         .sort((a, b) => a.score - b.score)
@@ -123,10 +148,21 @@ export const useChatPromptSource = ({
           display: c.name,
           subtext: [c.description, c.argument_hint].filter(Boolean).join(' · ') || undefined,
           icon: 'cmd',
-          takesArg: !LOCAL_COMMAND_NAMES.has(c.name)
+          takesArg: !commandList.names.has(c.name)
         }));
     },
-    [commands]
+    [commandList]
+  );
+
+  const fetchFiles = React.useCallback(
+    (query: string): Promise<PromptBarSuggestion[]> => {
+      const q = query.trim();
+      if (!q) return Promise.resolve([]);
+      return searchCwdFiles(cwd, q, 100)
+        .then((hits) => rankFileHits(hits, q))
+        .catch(() => [] as PromptBarSuggestion[]);
+    },
+    [cwd]
   );
 
   const permissionOptions = PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label }));
@@ -170,9 +206,11 @@ export const useChatPromptSource = ({
     state: {
       placeholder: `Tell ${PROVIDER_LABEL[selection.provider]} what to do... (/ commands, up-arrow history)`,
       hint,
+      ghost: chatState.suggestion ?? undefined,
       draftKey: `chat:draft:${tileId}`,
       historyKey: CHAT_HISTORY_KEY,
-      suggest: commands.length ? { slash: fetchSlash } : undefined,
+      suggest: commandList.all.length ? { slash: fetchSlash, file: fetchFiles } : undefined,
+      mentionCwd: session?.cwd ?? cwd,
       effortOptions,
       currentEffort: effort,
       modelButtonLabel: windowLabel ? `${modelName} · ${windowLabel}` : modelName,

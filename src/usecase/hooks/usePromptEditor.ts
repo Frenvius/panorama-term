@@ -2,9 +2,11 @@ import type { PromptBarSource } from '~/domain/interfaces/promptBar.interface';
 import type { AgentSuggestHandle, ContentPart, DraftState, PromptSuggestion, SuggestTrigger } from '~/components/commons/PromptBar/types';
 
 import React from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 
 import { getPref, removePref, setPref } from '~/usecase/util/prefs';
 import { errorText, showToast } from '~/usecase/util/toasts';
+import { readFileBytes } from '~/adapter/fs/fs.client';
 import { writeTempImage } from '~/adapter/clipboard/clipboard.client';
 import { detectSuggestTrigger } from '~/components/commons/PromptBar/suggestMatch';
 import { DOUBLE_ESC_MS } from '~/components/commons/PromptBar/constants';
@@ -40,6 +42,16 @@ interface UsePromptEditorParams {
 }
 
 type UndoSnap = { text: string; images: string[]; caret: number };
+
+const IMAGE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  avif: 'image/avif'
+};
 
 const sameSnap = (a: UndoSnap, b: UndoSnap): boolean =>
   a.text === b.text && a.images.length === b.images.length && a.images.every((p, i) => p === b.images[i]);
@@ -105,6 +117,9 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
   const ghostRaw = state.ghost ?? '';
   const ghost = isEmpty && ghostRaw !== spentSuggestion ? ghostRaw : '';
   const argCommands = Object.keys(state.argCommands ?? {});
+  const mentionCwd = state.mentionCwd ?? null;
+  const mentionEnabled = state.suggest?.file != null;
+  const tileId = source.identity.tileId;
 
   const liveSnap = (): UndoSnap => {
     const el = editorRef.current;
@@ -340,12 +355,12 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     draftRef.current = next;
     prevSnapRef.current = liveSnap();
     histIdxRef.current = null;
-    if (!next.text.startsWith('/') || !suggestEnabled) {
+    if (!suggestEnabled) {
       setSuggest(null);
       return;
     }
     const caret = getCaretOffset(el) ?? next.text.length;
-    setSuggest(detectSuggestTrigger(next.text, caret, argCommands));
+    setSuggest(detectSuggestTrigger(next.text, caret, argCommands, mentionEnabled));
   };
 
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -417,9 +432,74 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     histIdxRef.current = null;
 
     const cur = draftRef.current;
-    if (cur.text.startsWith('/') && suggestEnabled) setSuggest(detectSuggestTrigger(cur.text, getCaretOffset(el) ?? cur.text.length, argCommands));
+    if (suggestEnabled) setSuggest(detectSuggestTrigger(cur.text, getCaretOffset(el) ?? cur.text.length, argCommands, mentionEnabled));
     else setSuggest(null);
   };
+
+  const handleDrop = React.useCallback(
+    async (paths: string[]) => {
+      const el = editorRef.current;
+      if (!el || paths.length === 0) return;
+      const root = (mentionCwd ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const relative = (path: string): string => {
+        const normalized = path.replace(/\\/g, '/');
+        if (root !== '' && normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1);
+        return normalized;
+      };
+      const images: string[] = [];
+      const mentions: string[] = [];
+      for (const path of paths) {
+        const mime = IMAGE_MIME[/\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''];
+        if (mime) {
+          try {
+            const buf = await readFileBytes(path);
+            imgSeqRef.current += 1;
+            images.push(await writeTempImage(new Blob([buf], { type: mime }), `${Date.now()}_${imgSeqRef.current}`));
+          } catch (err) {
+            showToast({ kind: 'error', message: 'Could not attach image', detail: errorText(err) });
+          }
+        } else {
+          mentions.push(relative(path));
+        }
+      }
+      if (images.length === 0 && mentions.length === 0) return;
+      const cur = draftRef.current;
+      const needsSpace = cur.text.length > 0 && !/\s$/.test(cur.text);
+      const markers = images.map((_, i) => `[Image #${cur.images.length + i + 1}]`).join('');
+      const mentionText = mentions.map((m) => `@${m} `).join('');
+      const next = { text: `${cur.text}${needsSpace ? ' ' : ''}${mentionText}${markers}`, images: [...cur.images, ...images] };
+      commitDraft(next);
+      histIdxRef.current = null;
+    },
+    [mentionCwd]
+  );
+
+  const isDropOverTile = (position: { x: number; y: number }): boolean => {
+    const scale = window.devicePixelRatio || 1;
+    const hit = document.elementFromPoint(position.x / scale, position.y / scale);
+    return hit?.closest('[data-chat-tile]')?.getAttribute('data-chat-tile') === tileId;
+  };
+
+  React.useEffect(() => {
+    if (mentionCwd === null || !active) return;
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((e) => {
+        if (e.payload.type !== 'drop') return;
+        if (!isDropOverTile(e.payload.position)) return;
+        void handleDrop(e.payload.paths);
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [mentionCwd, active, handleDrop, tileId]);
 
   const acceptGhost = () => {
     const next = { text: ghostRaw, images: [] };
@@ -442,6 +522,25 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     else if (hasArgs) setSuggest({ kind: 'arg', query: '', command: name });
     else setSuggest(null);
     if (doSubmit) submitDraft();
+  };
+
+  const onFileSelect = (item: PromptSuggestion) => {
+    const el = editorRef.current;
+    const trigger = suggest;
+    if (!el || trigger?.kind !== 'file') return;
+    const text = draftRef.current.text;
+    const caret = getCaretOffset(el) ?? text.length;
+    const tokenStart = caret - trigger.query.length - 1;
+    if (tokenStart < 0 || !text.startsWith('@', tokenStart) || text.slice(tokenStart + 1, caret) !== trigger.query) {
+      setSuggest(null);
+      return;
+    }
+    const before = text.slice(0, tokenStart);
+    const after = text.slice(caret);
+    const next = { text: `${before}@${item.display} ${after}`, images: [...draftRef.current.images] };
+    commitDraft(next);
+    setSuggest(null);
+    setCaretOffset(el, before.length + item.display.length + 2);
   };
 
   const onArgSelect = (item: PromptSuggestion, submit?: boolean) => {
@@ -606,6 +705,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     handlePaste,
     onKeyDown,
     onSlashSelect,
+    onFileSelect,
     onArgSelect,
     onEffortSelect,
     onModelSelect,

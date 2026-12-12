@@ -372,6 +372,7 @@ export interface ChatStateFold {
   context: ChatContextUsage | null;
   subagents: ChatSubagent[];
   shells: ChatShell[];
+  suggestion: string | null;
 }
 
 export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
@@ -379,6 +380,7 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
   let context: ChatContextUsage | null = null;
   let subagents: ChatSubagent[] = [];
   let shells: ChatShell[] = [];
+  let suggestion: string | null = null;
   for (const event of events) {
     switch (event.type) {
       case 'commands_available':
@@ -393,11 +395,17 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
       case 'shells_changed':
         shells = event.shells;
         break;
+      case 'prompt_suggestion':
+        suggestion = event.text;
+        break;
+      case 'user_message':
+        suggestion = null;
+        break;
       default:
         break;
     }
   }
-  return { commands, context, subagents, shells };
+  return { commands, context, subagents, shells, suggestion };
 };
 
 export const subagentEvents = (events: ChatSessionEvent[], parentId: string): ChatSessionEvent[] =>

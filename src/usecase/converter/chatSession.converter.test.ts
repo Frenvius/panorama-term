@@ -2,7 +2,7 @@ import type { ChatSessionEvent, ChatWireEvent } from '~/domain/interfaces/chatSe
 
 import { describe, expect, test } from 'bun:test';
 
-import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq, foldChatState } from '~/usecase/converter/chatSession.converter';
 
 describe('buildChatRows reasoning', () => {
   test('merges thinking deltas of one message into a single row', () => {
@@ -202,5 +202,33 @@ describe('focusRowIdForSeq', () => {
   test('returns null for unknown seq and non-message events', () => {
     expect(focusRowIdForSeq(wires, 99)).toBeNull();
     expect(focusRowIdForSeq([{ seq: 4, event: { type: 'turn_started' } }], 4)).toBeNull();
+  });
+});
+
+describe('foldChatState suggestion', () => {
+  test('null when no prompt suggestion events arrived', () => {
+    const folded = foldChatState([{ type: 'user_message', text: 'hi', images: [] }]);
+    expect(folded.suggestion).toBeNull();
+  });
+
+  test('latest prompt suggestion wins', () => {
+    const folded = foldChatState([
+      { type: 'prompt_suggestion', text: 'first' },
+      { type: 'prompt_suggestion', text: 'second' }
+    ]);
+    expect(folded.suggestion).toBe('second');
+  });
+
+  test('user message clears the suggestion', () => {
+    const folded = foldChatState([
+      { type: 'prompt_suggestion', text: 'first' },
+      { type: 'user_message', text: 'hi', images: [] }
+    ]);
+    expect(folded.suggestion).toBeNull();
+  });
+
+  test('prompt suggestion does not create chat log rows', () => {
+    const rows = buildChatRows([{ type: 'prompt_suggestion', text: 'suggest' }]);
+    expect(rows).toEqual([]);
   });
 });
