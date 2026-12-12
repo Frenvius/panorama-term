@@ -24,6 +24,30 @@ export interface ChatTileProps {
 export interface ChatTileControls {
   newChat: () => void;
   resume: (entry: ChatHistoryEntry) => void;
+  openSession: (sessionId: string, seq: number) => void;
+}
+
+export interface ChatFindState {
+  open: boolean;
+  query: string;
+  current: number;
+  focusKey: number;
+  currentRowId: string | null;
+  matchIds: Set<string>;
+}
+
+export interface ChatFindActions {
+  onQuery: (query: string) => void;
+  onStep: (delta: number) => void;
+  onClose: () => void;
+}
+
+export const OPEN_CHAT_TILE_EVENT = 'panorama:open-chat-tile';
+
+export interface OpenChatTileRequest {
+  cwd?: string;
+  nearTileId?: string;
+  sessionId: string;
 }
 
 export type ChatPermissionWireDecision = 'allow' | 'allowForSession' | 'deny';

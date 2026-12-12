@@ -1,7 +1,7 @@
 import type { VirtualItem } from '@tanstack/react-virtual';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
-import type { ChatPermissionWireDecision, ChatTileContext } from '../types';
+import type { ChatFindActions, ChatFindState, ChatPermissionWireDecision, ChatTileContext } from '../types';
 
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -9,12 +9,16 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 
 import LogRow from './LogRow';
 import styles from './styles.module.scss';
+import FindBar from './FindBar';
 import HandoffNotice from './HandoffNotice';
 import RevertChoice from './RevertChoice';
 import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 
 interface ChatLogProps {
   chat: ChatTileContext;
+  find: ChatFindState;
+  findActions: ChatFindActions;
+  focusRowId: string | null;
   onToggleExpand: (rowId: string) => void;
   onSelectRow: (id: string | null) => void;
   scrollToBottomRef: React.MutableRefObject<(() => void) | null>;
@@ -69,7 +73,7 @@ const buildDisplayItems = (rows: ChatLogRow[]): DisplayItem[] => {
   return items;
 };
 
-const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatLogProps) => {
+const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatLogProps) => {
   const { rows, selectedRowId, expandedIds, session } = chat;
   const cwd = session?.cwd ?? '';
   const hasHandoff = chat.handoff !== null;
@@ -207,6 +211,40 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     virtualizer.scrollToIndex(index, { align: 'auto' });
   }, [selectedRowId, virtualizer]);
 
+  const revealRow = React.useCallback(
+    (rowId: string) => {
+      const index = rowItemIndexRef.current.get(rowId);
+      if (index === undefined) return;
+      const item = displayItems[index];
+      if (item && item.kind === 'group') setExpandedGroupIds((prev) => new Set(prev).add(item.id));
+      virtualizer.scrollToIndex(index, { align: 'center' });
+      onSelectRow(rowId);
+    },
+    [displayItems, virtualizer, onSelectRow]
+  );
+
+  const appliedFocusRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (focusRowId === null) {
+      appliedFocusRef.current = null;
+      return;
+    }
+    if (appliedFocusRef.current === focusRowId) return;
+    appliedFocusRef.current = focusRowId;
+    revealRow(focusRowId);
+  }, [focusRowId, revealRow]);
+
+  const appliedFindRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (find.currentRowId === null) {
+      appliedFindRef.current = null;
+      return;
+    }
+    if (appliedFindRef.current === find.currentRowId) return;
+    appliedFindRef.current = find.currentRowId;
+    revealRow(find.currentRowId);
+  }, [find.currentRowId, revealRow]);
+
   const stickyPrompt = stickyPromptId === null ? null : rows.find((row) => row.id === stickyPromptId) ?? null;
 
   const rollback = session ? chat.catalog?.providers.find((p) => p.provider === session.provider)?.conversationRollback : undefined;
@@ -221,22 +259,27 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     });
   }, []);
 
-  const renderRow = (row: ChatLogRow) => (
-    <LogRow
-      key={row.id}
-      row={row}
-      cwd={cwd}
-      sessionId={session?.id ?? null}
-      selected={row.id === selectedRowId}
-      expanded={expandedIds.has(row.id)}
-      questionAnswer={row.kind === 'question' ? chat.questionAnswers[row.requestId] : undefined}
-      onSelect={onSelectRow}
-      onToggleExpand={onToggleExpand}
-      onCopy={chat.copyRow}
-      onResolve={resolvePermission}
-      onAnswer={chat.sendAnswer}
-    />
-  );
+  const renderRow = (row: ChatLogRow) => {
+    const matched = find.matchIds.has(row.id);
+    return (
+      <LogRow
+        key={row.id}
+        row={row}
+        cwd={cwd}
+        sessionId={session?.id ?? null}
+        selected={row.id === selectedRowId}
+        expanded={expandedIds.has(row.id)}
+        findQuery={matched ? find.query : undefined}
+        findActive={matched && row.id === find.currentRowId}
+        questionAnswer={row.kind === 'question' ? chat.questionAnswers[row.requestId] : undefined}
+        onSelect={onSelectRow}
+        onToggleExpand={onToggleExpand}
+        onCopy={chat.copyRow}
+        onResolve={resolvePermission}
+        onAnswer={chat.sendAnswer}
+      />
+    );
+  };
 
   const renderGroup = (item: Extract<DisplayItem, { kind: 'group' }>) => {
     const isExpanded = expandedGroupIds.has(item.id);
@@ -290,24 +333,37 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   };
 
   return (
-    <div ref={scrollRef} className={styles.log} onScroll={onScroll}>
-      <div className={styles.stickyAnchor}>
-        {!atBottom && stickyPrompt?.kind === 'user' && (
-          <button type="button" className={styles.stickyPrompt} onClick={jumpToStickyPrompt} title={stickyPrompt.text}>
-            <span className={styles.stickyCaret}>❯</span>
-            <span className={styles.stickyText}>{stickyPrompt.text}</span>
+    <div className={styles.logWrap}>
+      {find.open && (
+        <FindBar
+          query={find.query}
+          current={find.current}
+          total={find.matchIds.size}
+          focusKey={find.focusKey}
+          onQuery={findActions.onQuery}
+          onStep={findActions.onStep}
+          onClose={findActions.onClose}
+        />
+      )}
+      <div ref={scrollRef} className={styles.log} onScroll={onScroll}>
+        <div className={styles.stickyAnchor}>
+          {!atBottom && stickyPrompt?.kind === 'user' && (
+            <button type="button" className={styles.stickyPrompt} onClick={jumpToStickyPrompt} title={stickyPrompt.text}>
+              <span className={styles.stickyCaret}>❯</span>
+              <span className={styles.stickyText}>{stickyPrompt.text}</span>
+            </button>
+          )}
+        </div>
+        <div className={styles.virtualList} style={{ height: virtualizer.getTotalSize() }}>
+          {virtualItems.map(renderVirtualItem)}
+        </div>
+        {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
+        {!atBottom && (
+          <button type="button" className={styles.jumpPill} onClick={scrollToBottom}>
+            {'↓'} Jump to bottom
           </button>
         )}
       </div>
-      <div className={styles.virtualList} style={{ height: virtualizer.getTotalSize() }}>
-        {virtualItems.map(renderVirtualItem)}
-      </div>
-      {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
-      {!atBottom && (
-        <button type="button" className={styles.jumpPill} onClick={scrollToBottom}>
-          {'↓'} Jump to bottom
-        </button>
-      )}
     </div>
   );
 };

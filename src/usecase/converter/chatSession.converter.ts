@@ -11,7 +11,8 @@ import type {
   ChatSubagent,
   ChatTodoItem,
   ChatToolKind,
-  ChatUsage
+  ChatUsage,
+  ChatWireEvent
 } from '~/domain/interfaces/chatSession.interface';
 
 export interface ChatCheckpoint {
@@ -401,3 +402,14 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
 
 export const subagentEvents = (events: ChatSessionEvent[], parentId: string): ChatSessionEvent[] =>
   events.flatMap((e) => (e.type === 'subagent_event' && e.parent_id === parentId ? [e.event] : []));
+
+export const focusRowIdForSeq = (wires: ChatWireEvent[], seq: number): string | null => {
+  const index = wires.findIndex((wire) => wire.seq === seq);
+  if (index === -1) return null;
+  const event = wires[index].event;
+  if (event.type === 'assistant_message' || event.type === 'assistant_text_delta') return `a${event.message_id}`;
+  if (event.type !== 'user_message') return null;
+  const prefix = wires.slice(0, index + 1).map((wire) => wire.event);
+  const rows = createChatRowsBuilder()(prefix);
+  return rows[rows.length - 1]?.id ?? null;
+};

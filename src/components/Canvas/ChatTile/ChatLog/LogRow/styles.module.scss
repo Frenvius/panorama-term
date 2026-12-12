@@ -589,3 +589,15 @@
     color: var(--text-1);
   }
 }
+
+.findHit {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 2px;
+  color: inherit;
+}
+
+.findHitActive {
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+  border-radius: 2px;
+  color: inherit;
+}

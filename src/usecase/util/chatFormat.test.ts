@@ -6,7 +6,10 @@ import {
   errorHint,
   formatDuration,
   isCollapsibleToolKind,
+  lastAssistantText,
+  notificationPreview,
   patchDiffLines,
+  rowSearchText,
   toolMainArg,
   toolResultSummary
 } from './chatFormat';
@@ -162,4 +165,43 @@ test('errorHint covers usage limit, long prompt and auth', () => {
   expect(errorHint('prompt_too_long', null)).toBe('context too long - compact to continue');
   expect(errorHint('auth', null)).toBe('sign in again to continue');
   expect(errorHint(null, null)).toBe('');
+});
+
+test('rowSearchText covers user, assistant and tool title/summary only', () => {
+  expect(rowSearchText({ id: 'u0', kind: 'user', text: 'hello world', images: [], turn: 0 })).toBe('hello world');
+  expect(rowSearchText({ id: 'am1', kind: 'assistant', messageId: 'm1', text: 'hi there', streaming: false })).toBe('hi there');
+  const tool = {
+    id: 't1',
+    kind: 'tool',
+    callId: 'c1',
+    toolKind: 'command',
+    title: 'Bash',
+    input: { command: 'ls' },
+    output: 'file.txt',
+    status: 'ok'
+  } as const;
+  const text = rowSearchText(tool);
+  expect(text).toContain('Bash');
+  expect(text).toContain('file.txt');
+  expect(rowSearchText({ id: 'p1', kind: 'permission', requestId: 'r', callId: null, toolKind: 'command', title: 'x', detail: 'y', decision: null })).toBe('');
+});
+
+test('lastAssistantText picks the latest assistant text from a batch', () => {
+  expect(lastAssistantText([{ type: 'assistant_message', message_id: 'm1', text: 'first' }, { type: 'turn_completed', usage: null, cost_usd: null }])).toBe('first');
+  expect(
+    lastAssistantText([
+      { type: 'assistant_text_delta', message_id: 'm1', text: 'ab' },
+      { type: 'assistant_text_delta', message_id: 'm1', text: 'cd' },
+      { type: 'turn_completed', usage: null, cost_usd: null }
+    ])
+  ).toBe('abcd');
+  expect(lastAssistantText([{ type: 'tool_call', call_id: 'c1', kind: 'command', title: 'x', input: null }])).toBe('');
+});
+
+test('notificationPreview sanitizes whitespace and truncates at 200 chars', () => {
+  expect(notificationPreview('  a\n\nb  ')).toBe('a b');
+  expect(notificationPreview('line1\u0000line2')).toBe('line1 line2');
+  const long = notificationPreview('x'.repeat(250));
+  expect(long).toHaveLength(200);
+  expect(long.endsWith('...')).toBe(true);
 });

@@ -44,6 +44,8 @@ export type CommandId =
   | 'chat.allowSession'
   | 'chat.deny'
   | 'chat.revert'
+  | 'chat.fork'
+  | 'chat.find'
   | 'chat.interrupt'
   | 'chat.steer'
   | 'chat.scrollBottom'
@@ -102,6 +104,8 @@ export const KEYBINDINGS: Command[] = [
   { id: 'chat.allowSession', label: 'Chat: allow for session', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.deny', label: 'Chat: deny permission', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.revert', label: 'Chat: revert selected turn', group: 'Chat tile', defaultCombo: 'r' },
+  { id: 'chat.fork', label: 'Chat: fork selected turn', group: 'Chat tile', defaultCombo: 'f' },
+  { id: 'chat.find', label: 'Chat: find in thread', group: 'Chat tile', defaultCombo: 'mod+f' },
   { id: 'chat.interrupt', label: 'Chat: interrupt', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.steer', label: 'Chat: steer running turn', group: 'Chat tile', defaultCombo: 'mod+enter' },
   { id: 'chat.scrollBottom', label: 'Chat: scroll to bottom', group: 'Chat tile', defaultCombo: 'ctrl+end' },

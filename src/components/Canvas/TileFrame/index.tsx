@@ -29,7 +29,7 @@ import BranchMenu from '~/components/Canvas/TileFrame/BranchMenu';
 import HistoryMenu from '~/components/Canvas/TileFrame/HistoryMenu';
 import ChatHistoryMenu from '~/components/Canvas/ChatTile/HistoryMenu';
 import type { ChatTileControls } from '~/components/Canvas/ChatTile/types';
-import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { ChatHistoryEntry, ChatSearchHit } from '~/domain/interfaces/chatSession.interface';
 import { hasHistory, resumeCommand } from '~/usecase/util/agentHistory';
 import { reportAgent } from '~/usecase/util/tileActivity';
 import { useTileRestart } from '~/usecase/util/tileRestart';
@@ -228,6 +228,10 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const resumeChat = (entry: ChatHistoryEntry) => {
     setHistoryMenu(null);
     chatControls.current?.resume(entry);
+  };
+  const openChatHit = (hit: ChatSearchHit) => {
+    setHistoryMenu(null);
+    chatControls.current?.openSession(hit.sessionId, hit.seq);
   };
   const closeHistory = () => setHistoryMenu(null);
   const openHistory = (e: React.MouseEvent) => {
@@ -1056,7 +1060,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
           onClose={closeHistory}
         />
       )}
-      {historyMenu && chat && tile.cwd && <ChatHistoryMenu cwd={tile.cwd} onClose={closeHistory} onPick={resumeChat} />}
+      {historyMenu && chat && tile.cwd && <ChatHistoryMenu cwd={tile.cwd} onClose={closeHistory} onPick={resumeChat} onOpenHit={openChatHit} />}
       {killMenu && (
         <ContextMenu
           x={killMenu.x}

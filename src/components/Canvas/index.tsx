@@ -13,6 +13,7 @@ import FrameBar, { type FrameBoardProp, type FrameBarActions } from '~/component
 import Minimap from '~/components/Canvas/Minimap';
 import CommandBar from '~/components/Canvas/CommandBar';
 import HistoryMenu from '~/components/Canvas/ChatTile/HistoryMenu';
+import { OPEN_CHAT_TILE_EVENT, type OpenChatTileRequest } from '~/components/Canvas/ChatTile/types';
 import SplitHandle from '~/components/Canvas/SplitHandle';
 import TileFrame from '~/components/Canvas/TileFrame';
 import Workbench, { type WorkbenchHandlers } from '~/components/Workbench';
@@ -302,6 +303,18 @@ const Canvas = () => {
   tilesR.current = tiles;
   const framesR = React.useRef(frames);
   framesR.current = frames;
+
+  React.useEffect(() => {
+    const onOpenChatTile = (e: Event) => {
+      const req = (e as CustomEvent<OpenChatTileRequest>).detail;
+      const near = tilesR.current.find((t) => t.id === req.nearTileId);
+      const at = near ? { x: near.x + near.width + TILE_GAP + CHAT_WIDTH / 2, y: near.y + near.height / 2 } : undefined;
+      addChatTile(at, req.cwd, undefined, req.sessionId);
+    };
+    window.addEventListener(OPEN_CHAT_TILE_EVENT, onOpenChatTile);
+    return () => window.removeEventListener(OPEN_CHAT_TILE_EVENT, onOpenChatTile);
+  }, [addChatTile]);
+
   const dragId = linkDrag?.srcId ?? null;
   const allRuns = useOrchRuns();
   const [newBoard, setNewBoard] = React.useState<{ repo: string; nearTileId?: string; frameId?: string } | null>(null);
@@ -425,7 +438,12 @@ const Canvas = () => {
       return true;
     }
     if (cmd === 'editor.save') return dispatchSave().handled;
-    if (cmd === 'editor.find') return requestFind();
+    if (cmd === 'editor.find') {
+      const active = tilesR.current.find((t) => t.id === activeTileRef.current);
+      if (active?.type === 'chat') return false;
+      return requestFind();
+    }
+    if (cmd === 'chat.find') return false;
     if (cmd === 'editor.preview') return requestPreview();
     if (cmd === 'view.resetZoom') {
       resetZoom();
