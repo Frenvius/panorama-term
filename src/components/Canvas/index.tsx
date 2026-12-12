@@ -65,7 +65,7 @@ import { touchTile } from '~/usecase/util/tileRecency';
 import { getCanvasSidebarMode, CANVAS_SIDEBAR_MODE_EVENT } from '~/usecase/util/canvasSidebars';
 import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import { tabKey, openTab, pinTab, type OpenRequest } from '~/usecase/util/editorTabs';
-import type { FsBox } from '~/domain/interfaces/canvas.interface';
+import type { FsBox, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { EditorTab } from '~/domain/interfaces/editor.interface';
 import type { PanelId } from '~/domain/interfaces/dock.interface';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
@@ -724,7 +724,7 @@ const Canvas = () => {
 
   const patchOrchTile = React.useCallback((id: string, patch: { runId?: string; boardTitle?: string }) => patchTile(id, patch), [patchTile]);
   const patchChatTile = React.useCallback(
-    (id: string, patch: { chatSessionId?: string; autoTitle?: string }) => patchTile(id, patch),
+    (id: string, patch: ChatTilePatch) => patchTile(id, patch),
     [patchTile]
   );
 

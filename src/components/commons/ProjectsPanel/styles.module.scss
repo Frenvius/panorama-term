@@ -481,6 +481,8 @@
 .tileIcon {
   display: flex;
   flex: none;
+  justify-content: center;
+  width: 13px;
   color: var(--text-muted);
 }
 

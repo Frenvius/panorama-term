@@ -3,6 +3,8 @@ import type { ProjectViewState } from '~/domain/interfaces/projectView.interface
 
 export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch' | 'chat';
 
+export type ChatTilePatch = Pick<Tile, 'chatSessionId' | 'autoTitle' | 'chatProvider'>;
+
 export interface Tile {
   id: string;
   type: TileType;
@@ -23,6 +25,7 @@ export interface Tile {
   workspacePath?: string;
   ptySessionId?: string;
   chatSessionId?: string;
+  chatProvider?: ChatProvider;
   chatResumeProvider?: ChatProvider;
   chatResumeId?: string;
   color?: string;

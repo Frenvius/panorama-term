@@ -79,10 +79,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
 
   React.useEffect(() => {
     if (!session) return;
-    if (session.id !== tile.chatSessionId || session.title !== tile.autoTitle) {
-      onPatchTile({ chatSessionId: session.id, autoTitle: session.title });
+    if (session.id !== tile.chatSessionId || session.title !== tile.autoTitle || session.provider !== tile.chatProvider) {
+      onPatchTile({ chatSessionId: session.id, autoTitle: session.title, chatProvider: session.provider });
     }
-  }, [session, tile.chatSessionId, tile.autoTitle, onPatchTile]);
+  }, [session, tile.chatSessionId, tile.autoTitle, tile.chatProvider, onPatchTile]);
 
   const changeSelection = React.useCallback((patch: Partial<ChatAgentSelection>) => {
     setSelection((prev) => {

@@ -4,14 +4,14 @@ import type {
   ChatProvider,
   ChatSession
 } from '~/domain/interfaces/chatSession.interface';
-import type { Tile } from '~/domain/interfaces/canvas.interface';
+import type { Tile, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatTileProps {
   tile: Tile;
   active: boolean;
   onActivate: (id: string) => void;
-  onPatchTile: (patch: { chatSessionId?: string; autoTitle?: string }) => void;
+  onPatchTile: (patch: ChatTilePatch) => void;
 }
 
 export type ChatPermissionWireDecision = 'allow' | 'allowForSession' | 'deny';

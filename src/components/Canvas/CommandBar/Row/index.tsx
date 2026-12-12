@@ -15,8 +15,8 @@ import {
   StickyNote,
   SquareDashed,
   SquareKanban,
-  SquareTerminal,
-  MessageSquare
+  MessageSquare,
+  SquareTerminal
 } from 'lucide-react';
 
 import styles from './styles.module.scss';

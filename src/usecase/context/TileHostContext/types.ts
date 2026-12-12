@@ -2,7 +2,7 @@ import type { EditorView } from '@codemirror/view';
 
 import React from 'react';
 
-import type { FsBox } from '~/domain/interfaces/canvas.interface';
+import type { FsBox, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
 import type { SpaceMeta } from '~/domain/interfaces/space.interface';
@@ -53,7 +53,7 @@ export interface TileActions {
   onNoteTitle: (id: string, title: string) => void;
   onLink: (noteId: string, termId: string) => void;
   onPatchOrchTile: (id: string, patch: { runId?: string; boardTitle?: string }) => void;
-  onPatchChatTile: (id: string, patch: { chatSessionId?: string; autoTitle?: string }) => void;
+  onPatchChatTile: (id: string, patch: ChatTilePatch) => void;
   onNoteChange: (id: string, content: string) => void;
   unlinkTerm: (noteId: string, termId: string) => void;
   unlinkNote: (noteId: string, termId: string) => void;

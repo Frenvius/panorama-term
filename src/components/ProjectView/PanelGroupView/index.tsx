@@ -79,7 +79,10 @@ const renderTileTypeIcon = (tile: Tile, agentType: AgentType | null) => {
   if (tile.type === 'code') return <GitCompare size={13} strokeWidth={1.75} />;
   if (tile.type === 'note') return <StickyNote size={13} strokeWidth={1.75} />;
   if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
-  if (tile.type === 'chat') return <MessageSquare size={13} strokeWidth={1.75} />;
+  if (tile.type === 'chat') {
+    const provider = tile.chatProvider ?? tile.chatResumeProvider;
+    return provider ? renderAgentIcon(provider) : <MessageSquare size={13} strokeWidth={1.75} />;
+  }
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };
 

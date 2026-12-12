@@ -29,9 +29,9 @@ import {
   ClipboardCopy,
   SquareDashed,
   SquareKanban,
-  MessageSquare,
   SquareTerminal,
-  TriangleAlert
+  TriangleAlert,
+  MessageSquare
 } from 'lucide-react';
 
 import styles from './styles.module.scss';
@@ -39,6 +39,7 @@ import { useListReorder } from './useListReorder';
 import { useChildReorder } from './useChildReorder';
 import ContextMenu from '~/components/commons/ContextMenu';
 import PillTabs from '~/components/commons/PillTabs';
+import AgentLogo from '~/components/commons/AgentLogo';
 import { tileLabel } from '~/usecase/util/title';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { revealPath } from '~/adapter/shell/shell.client';
@@ -73,12 +74,18 @@ const savedCollapsed = (): Set<string> => {
   }
 };
 
+const renderChatIcon = (tile: Tile) => {
+  const provider = tile.chatProvider ?? tile.chatResumeProvider;
+  if (provider) return <AgentLogo agent={provider} size={12} />;
+  return <MessageSquare size={13} strokeWidth={1.75} />;
+};
+
 const renderTileIcon = (tile: Tile) => {
   if (tile.type === 'note') return <StickyNote size={13} strokeWidth={1.75} />;
   if (tile.type === 'code') return <GitCompare size={13} strokeWidth={1.75} />;
   if (tile.type === 'editor') return <FileCode size={13} strokeWidth={1.75} />;
   if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
-  if (tile.type === 'chat') return <MessageSquare size={13} strokeWidth={1.75} />;
+  if (tile.type === 'chat') return renderChatIcon(tile);
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };
 
