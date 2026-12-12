@@ -1,5 +1,7 @@
+import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatPermissionWireDecision } from '../../types';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatQuestionAnswers } from '~/usecase/hooks/useChatSession';
 
 import React from 'react';
 import { Copy, ChevronRight } from 'lucide-react';
@@ -7,15 +9,19 @@ import { Copy, ChevronRight } from 'lucide-react';
 import UserImage from '../UserImage';
 import InlineDiff from '../InlineDiff';
 import styles from './styles.module.scss';
+import TurnDiff from '../TurnDiff';
 import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
+import QuestionBlock from '../QuestionBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
-import { toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
+import { errorHint, toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
 import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import {
   DECISION_LABEL,
+  TODO_GLYPHS,
+  checkpointLabel,
   fileEditDiffs,
   formatTokens,
   interruptedFooterLabel,
@@ -26,12 +32,15 @@ import {
 interface LogRowProps {
   row: ChatLogRow;
   cwd: string;
+  sessionId: string | null;
   selected: boolean;
   expanded: boolean;
+  questionAnswers: ChatQuestionAnswers;
   onSelect: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onCopy: (row: ChatLogRow) => void;
-  onResolve: (decision: ChatPermissionWireDecision) => void;
+  onResolve: (decision: ChatPermissionWireDecision, mode?: ChatPermissionMode, message?: string) => void;
+  onAnswer: (requestId: string, answers: Record<string, string[]>) => void;
 }
 
 const followLink = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -73,9 +82,11 @@ const MarkdownText = ({ text }: MarkdownTextProps) => {
   );
 };
 
-const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy, onResolve }: LogRowProps) => {
+const LogRow = ({ row, cwd, sessionId, selected, expanded, questionAnswers, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
+  const [feedbackOpen, setFeedbackOpen] = React.useState(false);
+  const [feedbackText, setFeedbackText] = React.useState('');
 
   const copyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -103,6 +114,27 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
   const resolveDeny = (e: React.MouseEvent) => {
     e.stopPropagation();
     onResolve('deny');
+  };
+
+  const approveEdits = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onResolve('allow', 'accept_edits');
+  };
+
+  const approveAsk = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onResolve('allow', 'ask');
+  };
+
+  const toggleFeedback = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setFeedbackOpen((open) => !open);
+  };
+
+  const submitFeedback = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    onResolve('deny', undefined, feedbackText.trim());
   };
 
   const toggleDiffClick = (e: React.MouseEvent) => {
@@ -268,6 +300,7 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
     );
   } else if (row.kind === 'permission') {
     const pending = row.decision === null;
+    const isPlanPermission = row.title === 'ExitPlanMode';
     shellClass = pending ? `${styles.row} ${styles.permissionPending}` : `${styles.row} ${styles.permissionResolved}`;
     content = (
       <div className={styles.permission}>
@@ -276,7 +309,29 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
           <span className={styles.permissionTitle}>{row.title}</span>
         </div>
         {row.detail && <div className={styles.permissionDetail}>{row.detail}</div>}
-        {row.decision === null ? (
+        {row.decision === null && isPlanPermission ? (
+          <div className={styles.permissionButtons}>
+            <button type="button" className={`${styles.permissionButton} ${styles.allow}`} onClick={approveEdits}>
+              [y] approve · accept edits
+            </button>
+            <button type="button" className={`${styles.permissionButton} ${styles.allowSession}`} onClick={approveAsk}>
+              [a] approve · keep asking
+            </button>
+            <button type="button" className={`${styles.permissionButton} ${styles.deny}`} onClick={toggleFeedback}>
+              [n] feedback
+            </button>
+            {feedbackOpen && (
+              <input
+                className={styles.feedbackInput}
+                value={feedbackText}
+                onChange={(e) => setFeedbackText(e.target.value)}
+                onKeyDown={submitFeedback}
+                placeholder="feedback, enter to deny"
+                autoFocus
+              />
+            )}
+          </div>
+        ) : row.decision === null ? (
           <div className={styles.permissionButtons}>
             <button type="button" className={`${styles.permissionButton} ${styles.allow}`} onClick={resolveAllow}>
               [y] allow
@@ -302,7 +357,15 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
         <div className={styles.gutterContent}>
           <div className={styles.turnFooter} title={tooltip || undefined}>
             {'✻'} {label}
+            {row.checkpoint !== null &&
+              row.checkpoint.files > 0 && (
+                <button type="button" className={styles.checkpointToggle} onClick={toggleExpandClick}>
+                  {' '}
+                  {checkpointLabel(row.checkpoint)}
+                </button>
+              )}
           </div>
+          {row.checkpoint !== null && expanded && sessionId !== null && <TurnDiff sessionId={sessionId} turn={row.checkpoint.turn} />}
         </div>
       </div>
     );
@@ -318,11 +381,65 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
         </div>
       </div>
     );
+  } else if (row.kind === 'todo') {
+    content = (
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletDim}>●</span>
+        <div className={styles.todoList}>
+          {row.items.map((item, index) => (
+            <div key={index} className={item.status === 'completed' ? styles.todoDone : item.status === 'in_progress' ? styles.todoActive : styles.todoPending}>
+              <span className={styles.todoGlyph}>{TODO_GLYPHS[item.status]}</span>
+              <span className={styles.todoText}>{item.text}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  } else if (row.kind === 'plan') {
+    content = (
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletDim}>●</span>
+        <div className={styles.gutterContent}>
+          <div className={styles.planLabel}>plan</div>
+          <MarkdownText text={row.text} />
+        </div>
+      </div>
+    );
+  } else if (row.kind === 'compacted') {
+    content = (
+      <div className={styles.compacted}>
+        {'── '}
+        context compacted
+        {row.preTokens !== null ? ` · ${formatTokens(row.preTokens)} tokens` : ''}
+        {' ──'}
+      </div>
+    );
+  } else if (row.kind === 'notice') {
+    content = (
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletDim}>‣</span>
+        <div className={styles.noticeText}>{row.text}</div>
+      </div>
+    );
+  } else if (row.kind === 'question') {
+    content = (
+      <QuestionBlock
+        requestId={row.requestId}
+        questions={row.questions}
+        resolved={row.resolved}
+        answers={questionAnswers[row.requestId]}
+        onAnswer={onAnswer}
+      />
+    );
   } else if (row.kind === 'error') {
+    const hint = errorHint(row.errorClass, row.resetsAt);
     content = (
       <div className={styles.gutterRow}>
         <span className={styles.bulletError}>●</span>
-        <div className={`${styles.gutterContent} ${styles.errorText}`}>{row.message}</div>
+        <div className={`${styles.gutterContent} ${styles.errorText}`}>
+          {row.message}
+          {hint && <span className={styles.errorHint}> · {hint}</span>}
+        </div>
       </div>
     );
   }

@@ -9,6 +9,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import LogRow from './LogRow';
 import styles from './styles.module.scss';
 import HandoffNotice from './HandoffNotice';
+import RevertChoice from './RevertChoice';
 import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 
 interface ChatLogProps {
@@ -206,6 +207,9 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
 
   const stickyPrompt = stickyPromptId === null ? null : rows.find((row) => row.id === stickyPromptId) ?? null;
 
+  const rollback = session ? chat.catalog?.providers.find((p) => p.provider === session.provider)?.conversationRollback : undefined;
+  const conversationSupported = rollback !== 'unsupported';
+
   const toggleGroup = React.useCallback((groupId: string) => {
     setExpandedGroupIds((prev) => {
       const next = new Set(prev);
@@ -220,12 +224,15 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
       key={row.id}
       row={row}
       cwd={cwd}
+      sessionId={session?.id ?? null}
       selected={row.id === selectedRowId}
       expanded={expandedIds.has(row.id)}
+      questionAnswers={chat.questionAnswers}
       onSelect={onSelectRow}
       onToggleExpand={onToggleExpand}
       onCopy={chat.copyRow}
       onResolve={resolvePermission}
+      onAnswer={chat.sendAnswer}
     />
   );
 
@@ -248,6 +255,18 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     );
   };
 
+  const renderUserRow = (row: Extract<ChatLogRow, { kind: 'user' }>) => (
+    <div>
+      {renderRow(row)}
+      <RevertChoice
+        turn={row.turn}
+        conversationSupported={conversationSupported}
+        onConfirm={(restore) => chat.revert(row.turn, restore)}
+        onCancel={chat.cancelRevert}
+      />
+    </div>
+  );
+
   const renderVirtualItem = (item: VirtualItem) => {
     const display = displayItems[item.index];
     if (!display) return null;
@@ -259,7 +278,11 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
         className={styles.virtualItem}
         style={{ transform: `translateY(${item.start}px)` }}
       >
-        {display.kind === 'row' ? renderRow(display.row) : renderGroup(display)}
+        {display.kind === 'row' ? (
+          display.row.kind === 'user' && chat.revertRowId === display.row.id ? renderUserRow(display.row) : renderRow(display.row)
+        ) : (
+          renderGroup(display)
+        )}
       </div>
     );
   };

@@ -3,12 +3,14 @@ import React from 'react';
 import type {
   ChatAgentSelection,
   ChatCatalog,
+  ChatPermissionMode,
   ChatProvider,
   ChatSession,
   ChatHistoryEntry
 } from '~/domain/interfaces/chatSession.interface';
 import type { Tile, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatQuestionAnswers } from '~/usecase/hooks/useChatSession';
 
 export interface ChatTileProps {
   tile: Tile;
@@ -51,7 +53,13 @@ export interface ChatTileContext {
   expandedIds: Set<string>;
   lastCost: number | null;
   pendingPermissionId: string | null;
-  resolvePending: (decision: ChatPermissionWireDecision) => void;
+  revertRowId: string | null;
+  questionAnswers: ChatQuestionAnswers;
+  resolvePending: (decision: ChatPermissionWireDecision, mode?: ChatPermissionMode, message?: string) => void;
+  sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
+  revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
+  startRevert: () => void;
+  cancelRevert: () => void;
   changeSelection: (patch: Partial<ChatAgentSelection>) => void;
   toggleFavorite: (key: string) => void;
   selectRow: (delta: number) => void;

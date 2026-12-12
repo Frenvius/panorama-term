@@ -1,16 +1,34 @@
 import type {
+  ChatCompactionTrigger,
   ChatContextUsage,
+  ChatErrorClass,
   ChatPermissionDecision,
+  ChatQuestion,
+  ChatRateLimitWindow,
   ChatSessionEvent,
   ChatShell,
   ChatSlashCommand,
   ChatSubagent,
+  ChatTodoItem,
   ChatToolKind,
   ChatUsage
 } from '~/domain/interfaces/chatSession.interface';
 
+export interface ChatCheckpoint {
+  turn: number;
+  files: number;
+  added: number;
+  removed: number;
+}
+
+export interface ChatTurnRateLimit {
+  utilization: number;
+  resetsAt: number | null;
+  sevenDay: ChatRateLimitWindow | null;
+}
+
 export type ChatLogRow =
-  | { id: string; kind: 'user'; text: string; images: string[] }
+  | { id: string; kind: 'user'; text: string; images: string[]; turn: number }
   | { id: string; kind: 'assistant'; messageId: string; text: string; streaming: boolean }
   | { id: string; kind: 'reasoning'; messageId: string; text: string | null; tokens: number | null }
   | {
@@ -36,14 +54,21 @@ export type ChatLogRow =
   | {
       id: string;
       kind: 'turn';
+      turn: number;
       usage: ChatUsage | null;
       costUsd: number | null;
-      rateLimit: { utilization: number; resetsAt: number | null } | null;
+      rateLimit: ChatTurnRateLimit | null;
+      checkpoint: ChatCheckpoint | null;
       startedAt: number | null;
       completedAt: number | null;
     }
   | { id: string; kind: 'interrupted'; startedAt: number | null; completedAt: number | null }
-  | { id: string; kind: 'error'; message: string };
+  | { id: string; kind: 'error'; message: string; errorClass: ChatErrorClass | null; resetsAt: number | null }
+  | { id: string; kind: 'todo'; items: ChatTodoItem[] }
+  | { id: string; kind: 'plan'; text: string }
+  | { id: string; kind: 'compacted'; trigger: ChatCompactionTrigger | null; preTokens: number | null }
+  | { id: string; kind: 'notice'; text: string }
+  | { id: string; kind: 'question'; requestId: string; questions: ChatQuestion[]; resolved: boolean };
 
 export interface TurnStamp {
   startedAt: number | null;
@@ -116,13 +141,18 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
   const byCall = new Map<string, number>();
   const byReasoning = new Map<string, number>();
   const byRequest = new Map<string, number>();
-  let pendingRateLimit: { utilization: number; resetsAt: number | null } | null = null;
+  const byTodo = new Map<number, number>();
+  const byPlan = new Map<number, number>();
+  let pendingRateLimit: ChatTurnRateLimit | null = null;
+  let pendingCheckpoint: ChatCheckpoint | null = null;
   let turnIndex = 0;
+  let userTurn = 0;
 
   for (const event of events) {
     switch (event.type) {
       case 'user_message':
-        rows.push({ id: `u${rows.length}`, kind: 'user', text: event.text, images: event.images ?? [] });
+        rows.push({ id: `u${rows.length}`, kind: 'user', text: event.text, images: event.images ?? [], turn: userTurn });
+        userTurn++;
         break;
       case 'assistant_text_delta': {
         const existing = byMessage.get(event.message_id);
@@ -223,12 +253,16 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
           turnIndex++;
           break;
         }
+        const checkpoint = pendingCheckpoint !== null && pendingCheckpoint.turn === turnIndex ? pendingCheckpoint : null;
+        pendingCheckpoint = null;
         rows.push({
           id: `f${rows.length}`,
           kind: 'turn',
+          turn: turnIndex,
           usage: event.usage,
           costUsd: event.cost_usd,
           rateLimit: pendingRateLimit,
+          checkpoint,
           startedAt: stamp?.startedAt ?? null,
           completedAt: stamp?.completedAt ?? null
         });
@@ -248,7 +282,7 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
         break;
       }
       case 'rate_limit': {
-        pendingRateLimit = { utilization: event.utilization, resetsAt: event.resets_at };
+        pendingRateLimit = { utilization: event.utilization, resetsAt: event.resets_at, sevenDay: event.seven_day ?? null };
         for (let i = rows.length - 1; i >= 0; i--) {
           const r = rows[i];
           if (r.kind === 'turn') {
@@ -259,9 +293,64 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
         }
         break;
       }
-      case 'error':
-        rows.push({ id: `e${rows.length}`, kind: 'error', message: event.message });
+      case 'checkpoint': {
+        const checkpoint: ChatCheckpoint = { turn: event.turn, files: event.files, added: event.added, removed: event.removed };
+        let attached = false;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const r = rows[i];
+          if (r.kind === 'turn' && r.turn === checkpoint.turn && r.checkpoint === null) {
+            rows[i] = { ...r, checkpoint };
+            attached = true;
+            break;
+          }
+        }
+        if (!attached) pendingCheckpoint = checkpoint;
         break;
+      }
+      case 'error':
+        rows.push({ id: `e${rows.length}`, kind: 'error', message: event.message, errorClass: event.class ?? null, resetsAt: event.resets_at ?? null });
+        break;
+      case 'todo_list': {
+        const existing = byTodo.get(turnIndex);
+        if (existing !== undefined) {
+          const row = rows[existing];
+          if (row.kind === 'todo') rows[existing] = { ...row, items: event.items };
+          break;
+        }
+        byTodo.set(turnIndex, rows.length);
+        rows.push({ id: `td${turnIndex}`, kind: 'todo', items: event.items });
+        break;
+      }
+      case 'proposed_plan': {
+        const existing = byPlan.get(turnIndex);
+        if (existing !== undefined) {
+          const row = rows[existing];
+          if (row.kind === 'plan') rows[existing] = { ...row, text: event.text };
+          break;
+        }
+        byPlan.set(turnIndex, rows.length);
+        rows.push({ id: `pl${turnIndex}`, kind: 'plan', text: event.text });
+        break;
+      }
+      case 'compacted':
+        rows.push({ id: `c${rows.length}`, kind: 'compacted', trigger: event.trigger ?? null, preTokens: event.pre_tokens ?? null });
+        break;
+      case 'notice':
+        rows.push({ id: `n${rows.length}`, kind: 'notice', text: event.text });
+        break;
+      case 'question_requested': {
+        byRequest.set(event.request_id, rows.length);
+        rows.push({ id: `q${event.request_id}`, kind: 'question', requestId: event.request_id, questions: event.questions, resolved: false });
+        break;
+      }
+      case 'question_resolved': {
+        const index = byRequest.get(event.request_id);
+        if (index !== undefined) {
+          const row = rows[index];
+          if (row.kind === 'question') rows[index] = { ...row, resolved: true };
+        }
+        break;
+      }
       case 'session_started':
       case 'turn_started':
       case 'exited':
@@ -270,10 +359,6 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
       case 'subagents_changed':
       case 'shells_changed':
       case 'subagent_event':
-      case 'todo_list':
-      case 'proposed_plan':
-      case 'compacted':
-      case 'notice':
         break;
     }
   }

@@ -1,5 +1,6 @@
 import type {
   ChatAgentSelection,
+  ChatPermissionMode,
   ChatProvider,
   ChatSession,
   ChatSessionEvent,
@@ -19,6 +20,8 @@ export interface ChatOpenParams {
   resume?: { provider: ChatProvider; providerSessionId: string };
 }
 
+export type ChatQuestionAnswers = Record<string, Record<string, string[]>>;
+
 export interface UseChatSessionResult {
   session: ChatSession | null;
   rows: ChatLogRow[];
@@ -27,11 +30,15 @@ export interface UseChatSessionResult {
   connected: boolean;
   error: string | null;
   runningSince: number | null;
+  restoredPrompt: string | null;
+  questionAnswers: ChatQuestionAnswers;
   open: (params: ChatOpenParams) => void;
   restart: (params: ChatOpenParams) => void;
   send: (text: string, images: string[], selection: ChatAgentSelection) => boolean;
   interrupt: () => void;
-  resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny') => void;
+  resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny', mode?: ChatPermissionMode, message?: string) => void;
+  sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
+  revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
   stop: () => void;
   close: () => void;
   viewingSubagent: string;
@@ -61,6 +68,8 @@ export const useChatSession = (): UseChatSessionResult => {
   const [connected, setConnected] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
+  const [restoredPrompt, setRestoredPrompt] = React.useState<string | null>(null);
+  const [questionAnswers, setQuestionAnswers] = React.useState<ChatQuestionAnswers>({});
 
   const wsRef = React.useRef<WebSocket | null>(null);
   const paramsRef = React.useRef<ChatOpenParams | null>(null);
@@ -155,6 +164,8 @@ export const useChatSession = (): UseChatSessionResult => {
           setQueued(frame.queued);
         } else if (frame.type === 'error') {
           setError(frame.message);
+        } else if (frame.type === 'reverted') {
+          setRestoredPrompt(frame.prompt);
         }
       },
       onClose: () => {
@@ -205,6 +216,8 @@ export const useChatSession = (): UseChatSessionResult => {
       setEvents([]);
       setSession(null);
       setRunningSince(null);
+      setRestoredPrompt(null);
+      setQuestionAnswers({});
       open({ cwd: params.cwd, selection: params.selection });
     },
     [open, cancelPending]
@@ -222,10 +235,26 @@ export const useChatSession = (): UseChatSessionResult => {
     sendChatFrame(ws, { type: 'interrupt' });
   }, []);
 
-  const resolvePermission = React.useCallback((requestId: string, decision: 'allow' | 'allowForSession' | 'deny') => {
+  const resolvePermission = React.useCallback(
+    (requestId: string, decision: 'allow' | 'allowForSession' | 'deny', mode?: ChatPermissionMode, message?: string) => {
+      const ws = wsRef.current;
+      if (!ws) return;
+      sendChatFrame(ws, { type: 'permission', requestId, decision, mode, message });
+    },
+    []
+  );
+
+  const sendAnswer = React.useCallback((requestId: string, answers: Record<string, string[]>) => {
+    setQuestionAnswers((prev) => ({ ...prev, [requestId]: answers }));
     const ws = wsRef.current;
     if (!ws) return;
-    sendChatFrame(ws, { type: 'permission', requestId, decision });
+    sendChatFrame(ws, { type: 'answer', requestId, answers });
+  }, []);
+
+  const revert = React.useCallback((turn: number, restore: 'files' | 'conversation' | 'both') => {
+    const ws = wsRef.current;
+    if (!ws) return;
+    sendChatFrame(ws, { type: 'revert', turn, restore });
   }, []);
 
   const stop = React.useCallback(() => {
@@ -263,5 +292,26 @@ export const useChatSession = (): UseChatSessionResult => {
   );
   const viewSubagent = React.useCallback((id: string) => setViewingSubagent((prev) => (prev === id ? '' : id)), []);
 
-  return { session, rows, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, stop, close, viewingSubagent: viewing, viewSubagent };
+  return {
+    session,
+    rows,
+    chatState,
+    queued,
+    connected,
+    error,
+    runningSince,
+    restoredPrompt,
+    questionAnswers,
+    open,
+    restart,
+    send,
+    interrupt,
+    resolvePermission,
+    sendAnswer,
+    revert,
+    stop,
+    close,
+    viewingSubagent: viewing,
+    viewSubagent
+  };
 };

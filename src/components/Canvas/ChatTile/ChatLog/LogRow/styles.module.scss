@@ -393,6 +393,93 @@
   cursor: default;
 }
 
+.checkpointToggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-strong);
+  }
+}
+
+.todoList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.todoPending {
+  display: flex;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.todoActive {
+  display: flex;
+  gap: 4px;
+  color: var(--text-strong);
+  font-size: 12px;
+
+  .todoGlyph {
+    color: var(--accent);
+  }
+}
+
+.todoDone {
+  display: flex;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-decoration: line-through;
+}
+
+.todoText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.planLabel {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.compacted {
+  color: var(--text-dim);
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.noticeText {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.errorHint {
+  color: var(--text-dim);
+}
+
+.feedbackInput {
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--border-1);
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-1);
+  outline: none;
+  min-width: 160px;
+
+  &::placeholder {
+    color: var(--text-dim);
+  }
+}
+
 .turnInterrupted {
   color: var(--chat-warning);
   cursor: default;

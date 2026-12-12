@@ -43,6 +43,7 @@ export type CommandId =
   | 'chat.allow'
   | 'chat.allowSession'
   | 'chat.deny'
+  | 'chat.revert'
   | 'chat.interrupt'
   | 'chat.scrollBottom'
   | 'prompt.hide'
@@ -99,6 +100,7 @@ export const KEYBINDINGS: Command[] = [
   { id: 'chat.allow', label: 'Chat: allow permission', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.allowSession', label: 'Chat: allow for session', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.deny', label: 'Chat: deny permission', group: 'Chat tile', defaultCombo: '' },
+  { id: 'chat.revert', label: 'Chat: revert selected turn', group: 'Chat tile', defaultCombo: 'r' },
   { id: 'chat.interrupt', label: 'Chat: interrupt', group: 'Chat tile', defaultCombo: '' },
   { id: 'chat.scrollBottom', label: 'Chat: scroll to bottom', group: 'Chat tile', defaultCombo: 'ctrl+end' },
   { id: 'prompt.hide', label: 'Prompt bar: hide or restore', group: 'Prompt bar', defaultCombo: '' },

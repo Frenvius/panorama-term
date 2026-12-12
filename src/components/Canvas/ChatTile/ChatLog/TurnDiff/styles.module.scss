@@ -1,0 +1,26 @@
+.turnDiff {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fileBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filePath {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.loading,
+.unavailable,
+.empty,
+.truncated {
+  color: var(--text-dim);
+  font-size: 12px;
+}
