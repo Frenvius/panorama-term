@@ -1,4 +1,10 @@
 import type { ChatToolKind } from '~/domain/interfaces/chatSession.interface';
+import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+
+export interface ChatDiffStat {
+  added: number;
+  removed: number;
+}
 
 export const SPINNER_GLYPHS = ['·', '✢', '✳', '✶', '✻', '✽'] as const;
 export const SPINNER_VERBS = ['Working', 'Churning', 'Cooking', 'Thinking'] as const;
@@ -142,3 +148,23 @@ export const toolResultSummary = (title: string, kind: ChatToolKind, input: unkn
   }
   return '';
 };
+
+const lineCount = (value: unknown): number => (typeof value === 'string' && value ? value.split('\n').length : 0);
+
+const editDiff = (input: Record<string, unknown>): ChatDiffStat => {
+  if (Array.isArray(input.edits)) {
+    return input.edits.reduce<ChatDiffStat>((sum, edit) => {
+      const part = editDiff((edit && typeof edit === 'object' ? edit : {}) as Record<string, unknown>);
+      return { added: sum.added + part.added, removed: sum.removed + part.removed };
+    }, { added: 0, removed: 0 });
+  }
+  if ('old_string' in input) return { added: lineCount(input.new_string), removed: lineCount(input.old_string) };
+  return { added: lineCount(input.content), removed: 0 };
+};
+
+export const chatDiffStat = (rows: ChatLogRow[]): ChatDiffStat =>
+  rows.reduce<ChatDiffStat>((sum, row) => {
+    if (row.kind !== 'tool' || row.toolKind !== 'file_edit' || row.status !== 'ok') return sum;
+    const part = editDiff((row.input && typeof row.input === 'object' ? row.input : {}) as Record<string, unknown>);
+    return { added: sum.added + part.added, removed: sum.removed + part.removed };
+  }, { added: 0, removed: 0 });

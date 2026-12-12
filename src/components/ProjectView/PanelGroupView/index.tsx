@@ -3,6 +3,8 @@ import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import type { TerminalRestart } from '~/domain/interfaces/pty.interface';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
+import type { ChatTileControls } from '~/components/Canvas/ChatTile/types';
+import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import type { PanelGroupViewState, PanelGroupViewHandlers } from '../types';
 
 import React from 'react';
@@ -332,8 +334,15 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     setDiffs((prev) => ({ ...prev, [tileId]: nextDiff }));
   };
 
+  const chatControls = React.useRef<ChatTileControls | null>(null);
+  const resumeActiveChat = (entry: ChatHistoryEntry) => chatControls.current?.resume(entry);
+
   const restartActiveTerm = (command?: string) => {
     if (!activeTile) return;
+    if (activeTile.type === 'chat') {
+      chatControls.current?.newChat();
+      return;
+    }
     const id = activeTile.id;
     setRestarts((prev) => ({
       ...prev,
@@ -360,6 +369,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
   const toolbarHandlers: PanelToolbarHandlers = {
     onToggleRaw: toggleActiveNoteRaw,
     onRestart: restartActiveTerm,
+    onResumeChat: resumeActiveChat,
     onPatchTile: handlers.onPatchTile,
     onCwd: handlers.onCwd,
     onOpenDiff: handlers.onOpenDiff,
@@ -605,7 +615,14 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
 
           {activeTile?.type === 'chat' && (
             <div className={styles.contentSlot}>
-              <ChatTile tile={activeTile} active={isFocused} onActivate={onNoteActivate} onPatchTile={onChatPatch} />
+              <ChatTile
+                tile={activeTile}
+                active={isFocused}
+                onActivate={onNoteActivate}
+                onPatchTile={onChatPatch}
+                onDiff={onTermClaudeDiff(activeTile.id)}
+                controlsRef={chatControls}
+              />
             </div>
           )}
 

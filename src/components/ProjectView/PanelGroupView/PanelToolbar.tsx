@@ -2,6 +2,7 @@ import type { NoteTab } from '~/usecase/util/noteTabs';
 import type { RunPhase } from '~/domain/interfaces/run.interface';
 import type { NoteTabActions } from '~/components/Canvas/NoteTabs';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
+import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
@@ -38,11 +39,13 @@ import { revealPath } from '~/adapter/shell/shell.client';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { isMarkdownFile } from '~/usecase/util/codeEditor';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
+import { useHeaderParts } from '~/usecase/hooks/useHeaderParts';
 import { operationTag } from '~/usecase/util/repoOperation';
 import { noteTheme, noteSwatch, NOTE_SWATCHES, NOTE_DEFAULT_COLOR } from '~/usecase/util/note';
 import BranchMenu from '~/components/Canvas/TileFrame/BranchMenu';
 import { withBody, setFrontField } from '~/usecase/util/noteMeta';
 import HistoryMenu from '~/components/Canvas/TileFrame/HistoryMenu';
+import ChatHistoryMenu from '~/components/Canvas/ChatTile/HistoryMenu';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { hasHistory, resumeCommand } from '~/usecase/util/agentHistory';
 import { notifyClaude } from '~/components/commons/Notifications/bridge';
@@ -52,6 +55,7 @@ import { isDirty, requestFind, requestSave, subscribeDirty, requestPreview } fro
 export interface PanelToolbarHandlers {
   onToggleRaw: () => void;
   onRestart: (command?: string) => void;
+  onResumeChat: (entry: ChatHistoryEntry) => void;
   onPatchTile: (tileId: string, patch: Partial<Tile>) => void;
   onCwd: (tileId: string, cwd: string, branch?: string) => void;
   onOpenDiff: (root: string, filePath: string, opts?: { sideSplit?: boolean }) => void;
@@ -106,6 +110,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
   const isCode = tile.type === 'code';
   const isEditor = tile.type === 'editor';
   const runView = Boolean(tile.runCwd);
+  const parts = useHeaderParts();
 
   const [restarting, setRestarting] = React.useState(false);
   const [runMenu, setRunMenu] = React.useState<{ x: number; y: number } | null>(null);
@@ -141,8 +146,9 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     handlers.onCwd(tile.id, tile.cwd, repoLabel);
   }, [isTerm, repo, repoLabel, tile.id, tile.cwd, tile.branch, handlers]);
 
-  const runCwd = isTerm ? (tile.runCwd ?? tile.cwd) : undefined;
-  const runTile = isTerm ? (runView ? tile.ptySessionId?.replace(/^(run|build):/, '') : tile.id) : undefined;
+  const runHost = isTerm || isChat;
+  const runCwd = runHost ? (tile.runCwd ?? tile.cwd) : undefined;
+  const runTile = runHost ? (runView ? tile.ptySessionId?.replace(/^(run|build):/, '') : tile.id) : undefined;
   const viewKind = runView && tile.ptySessionId?.startsWith('build:') ? ('build' as const) : ('run' as const);
   const run = useRun(runCwd, runTile, viewKind);
   const build = useRun(runView ? undefined : runCwd, runView ? undefined : tile.id, 'build');
@@ -152,8 +158,8 @@ const PanelToolbar = (props: PanelToolbarProps) => {
   const building = build.status.state === 'running';
   const buildOk = build.status.state === 'exited' && (build.status.exitCode ?? 0) === 0;
   const buildFailed = build.status.state === 'exited' && (build.status.exitCode ?? 0) !== 0 && !build.status.stoppedByUser;
-  const showRunBtn = isTerm && !runView && Boolean(tile.cwd) && (run.commands.length > 0 || run.status.state !== 'none');
-  const showBuildBtn = isTerm && !runView && Boolean(tile.cwd) && (build.commands.length > 0 || build.status.state !== 'none');
+  const showRunBtn = parts.run && runHost && !runView && Boolean(tile.cwd) && (run.commands.length > 0 || run.status.state !== 'none');
+  const showBuildBtn = parts.build && runHost && !runView && Boolean(tile.cwd) && (build.commands.length > 0 || build.status.state !== 'none');
 
   React.useEffect(() => {
     if (!run.crashed) return;
@@ -290,6 +296,11 @@ const PanelToolbar = (props: PanelToolbarProps) => {
   };
 
   const historyAgent = hasHistory(agentType) && tile.cwd ? agentType : null;
+  const hasHistoryButton = Boolean(historyAgent) || (isChat && Boolean(tile.cwd));
+  const resumeChat = (entry: ChatHistoryEntry) => {
+    setHistoryMenu(null);
+    handlers.onResumeChat(entry);
+  };
   const openHistory = (e: React.MouseEvent) => {
     e.stopPropagation();
     setHistoryMenu(menuAtButton(e));
@@ -426,7 +437,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     <div className={toolbarClass} style={toolbarStyle}>
       {(isTerm || isChat) && (
         <>
-          {(tile.runCwd || tile.cwd) && (
+          {parts.folder && (tile.runCwd || tile.cwd) && (
             <div className={styles.pathGroup}>
               <button
                 type="button"
@@ -448,7 +459,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
             </div>
           )}
 
-          {branchLabel && (
+          {parts.branch && branchLabel && (
             <button
               type="button"
               className={styles.branchChip}
@@ -476,11 +487,11 @@ const PanelToolbar = (props: PanelToolbarProps) => {
         </>
       )}
 
-      {isTerm && (
+      {runHost && (
         <>
           <span className={styles.toolbarSpacer} />
 
-          {!runView && diff && (
+          {parts.diff && !runView && diff && (
             <span className={styles.diffStat}>
               <span className={styles.diffAdd}>+{diff.a}</span>
               <span className={styles.diffDel}>-{diff.r}</span>
@@ -568,7 +579,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
             </span>
           )}
 
-          {!runView && historyAgent && (
+          {parts.history && !runView && hasHistoryButton && (
             <button
               type="button"
               className={historyMenu ? `${styles.toolBtn} ${styles.toolActive}` : styles.toolBtn}
@@ -580,13 +591,13 @@ const PanelToolbar = (props: PanelToolbarProps) => {
             </button>
           )}
 
-          {!runView && (
+          {parts.restart && !runView && (
             <button
               type="button"
               className={styles.toolBtn}
               onClick={triggerRestart}
-              aria-label="Restart terminal"
-              data-tooltip={restarting ? 'Restarting' : 'Restart shell'}
+              aria-label={isChat ? 'New conversation' : 'Restart terminal'}
+              data-tooltip={isChat ? 'New conversation' : restarting ? 'Restarting' : 'Restart shell'}
             >
               <RotateCw size={13} strokeWidth={2} className={restarting ? styles.spin : undefined} />
             </button>
@@ -769,6 +780,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
           onClose={closeHistory}
         />
       )}
+      {historyMenu && isChat && tile.cwd && <ChatHistoryMenu cwd={tile.cwd} onClose={closeHistory} onPick={resumeChat} />}
       {branchAnchor &&
         tile.cwd &&
         ReactDOM.createPortal(

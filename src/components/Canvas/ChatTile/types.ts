@@ -1,8 +1,11 @@
+import React from 'react';
+
 import type {
   ChatAgentSelection,
   ChatCatalog,
   ChatProvider,
-  ChatSession
+  ChatSession,
+  ChatHistoryEntry
 } from '~/domain/interfaces/chatSession.interface';
 import type { Tile, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
@@ -12,6 +15,13 @@ export interface ChatTileProps {
   active: boolean;
   onActivate: (id: string) => void;
   onPatchTile: (patch: ChatTilePatch) => void;
+  onDiff?: (added: number, removed: number) => void;
+  controlsRef?: React.MutableRefObject<ChatTileControls | null>;
+}
+
+export interface ChatTileControls {
+  newChat: () => void;
+  resume: (entry: ChatHistoryEntry) => void;
 }
 
 export type ChatPermissionWireDecision = 'allow' | 'allowForSession' | 'deny';

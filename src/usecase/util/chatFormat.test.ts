@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import {
+  chatDiffStat,
   buildGroupSummary,
   formatDuration,
   isCollapsibleToolKind,
@@ -101,4 +102,27 @@ test('toolResultSummary for Read by kind', () => {
 test('toolResultSummary error returns first line', () => {
   const summary = toolResultSummary('Bash', 'command', {}, 'error: file not found\nmore details', true);
   expect(summary).toBe('error: file not found');
+});
+
+test('chatDiffStat sums finished edits and writes only', () => {
+  const tool = (id: string, input: unknown, status: 'running' | 'ok' | 'error' = 'ok') => ({
+    id,
+    kind: 'tool' as const,
+    callId: id,
+    toolKind: 'file_edit' as const,
+    title: 'Edit',
+    input,
+    output: '',
+    status
+  });
+  expect(
+    chatDiffStat([
+      tool('a', { old_string: 'x\ny', new_string: 'x\ny\nz' }),
+      tool('b', { content: 'one\ntwo' }),
+      tool('c', { edits: [{ old_string: 'p', new_string: '' }, { old_string: '', new_string: 'q' }] }),
+      tool('d', { old_string: 'skip', new_string: 'skip' }, 'error'),
+      tool('e', { content: 'skip' }, 'running')
+    ])
+  ).toEqual({ added: 6, removed: 3 });
+  expect(chatDiffStat([])).toEqual({ added: 0, removed: 0 });
 });

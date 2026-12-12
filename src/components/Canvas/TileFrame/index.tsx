@@ -20,14 +20,16 @@ import { joinTabs, nameTabs, noteTabs } from '~/usecase/util/noteTabs';
 import type { NoteTab } from '~/usecase/util/noteTabs';
 import type { NoteTabActions } from '~/components/Canvas/NoteTabs';
 import { writeNote } from '~/adapter/notes/notes.client';
-import ClaudeLogo from '~/components/commons/ClaudeLogo';
-import { KimiLogo, PiLogo, CodexLogo, OpenCodeLogo, AntigravityLogo, GenericAgentLogo } from '~/components/commons/AgentIcons';
+import AgentLogo from '~/components/commons/AgentLogo';
 import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import ContextMenu from '~/components/commons/ContextMenu';
 import CrashNotice from '~/components/commons/CrashNotice';
 import ErrorBoundary from '~/components/commons/ErrorBoundary';
 import BranchMenu from '~/components/Canvas/TileFrame/BranchMenu';
 import HistoryMenu from '~/components/Canvas/TileFrame/HistoryMenu';
+import ChatHistoryMenu from '~/components/Canvas/ChatTile/HistoryMenu';
+import type { ChatTileControls } from '~/components/Canvas/ChatTile/types';
+import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import { hasHistory, resumeCommand } from '~/usecase/util/agentHistory';
 import { reportAgent } from '~/usecase/util/tileActivity';
 import { useTileRestart } from '~/usecase/util/tileRestart';
@@ -160,7 +162,12 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     setRestart((r) => ({ key: r.key + 1, command }));
     setRestarting(true);
   };
-  const restartTile = () => restartWith();
+  const chat = tile.type === 'chat';
+  const chatControls = React.useRef<ChatTileControls | null>(null);
+  const restartTile = () => {
+    if (chat) chatControls.current?.newChat();
+    else restartWith();
+  };
   useTileRestart(tile.id, restartWith);
 
   React.useEffect(() => {
@@ -180,6 +187,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const toggleFullscreen = () => onToggleFullscreen(tile.id);
   const oscTitle = tile.oscTitle ? stripStarPrefix(tile.oscTitle).trim() : '';
   const spinning = !tile.userTitle && agentBusy && hasSpinnerPrefix(oscTitle);
+  const headerAgent = chat ? tile.chatProvider ?? tile.chatResumeProvider : agentType && !spinning ? agentType : undefined;
   const label = tile.runCwd
     ? tile.userTitle || tile.autoTitle || 'run'
     : tile.type === 'orch'
@@ -195,8 +203,9 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const code = tile.type === 'code';
   const editor = tile.type === 'editor';
   const runView = Boolean(tile.runCwd);
-  const runCwd = tile.type === 'term' ? tile.runCwd ?? tile.cwd : undefined;
-  const runTile = tile.type === 'term' ? (runView ? tile.ptySessionId?.replace(/^(run|build):/, '') : tile.id) : undefined;
+  const runHost = tile.type === 'term' || chat;
+  const runCwd = runHost ? tile.runCwd ?? tile.cwd : undefined;
+  const runTile = runHost ? (runView ? tile.ptySessionId?.replace(/^(run|build):/, '') : tile.id) : undefined;
   const viewKind = runView && tile.ptySessionId?.startsWith('build:') ? ('build' as const) : ('run' as const);
   const run = useRun(runCwd, runTile, viewKind);
   const build = useRun(runView ? undefined : runCwd, runView ? undefined : tile.id, 'build');
@@ -205,8 +214,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const building = build.status.state === 'running';
   const buildOk = build.status.state === 'exited' && (build.status.exitCode ?? 0) === 0;
   const buildFailed = build.status.state === 'exited' && (build.status.exitCode ?? 0) !== 0 && !build.status.stoppedByUser;
-  const showRunBtn = parts.run && tile.type === 'term' && !runView && Boolean(tile.cwd) && (run.commands.length > 0 || run.status.state !== 'none');
-  const showBuildBtn = parts.build && tile.type === 'term' && !runView && Boolean(tile.cwd) && (build.commands.length > 0 || build.status.state !== 'none');
+  const showRunBtn = parts.run && runHost && !runView && Boolean(tile.cwd) && (run.commands.length > 0 || run.status.state !== 'none');
+  const showBuildBtn = parts.build && runHost && !runView && Boolean(tile.cwd) && (build.commands.length > 0 || build.status.state !== 'none');
   const [runMenu, setRunMenu] = React.useState<{ x: number; y: number } | null>(null);
   const [buildMenu, setBuildMenu] = React.useState<{ x: number; y: number } | null>(null);
   const [killMenu, setKillMenu] = React.useState<{ x: number; y: number } | null>(null);
@@ -215,6 +224,11 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const closeKillMenu = () => setKillMenu(null);
   const [historyMenu, setHistoryMenu] = React.useState<{ x: number; y: number } | null>(null);
   const historyAgent = hasHistory(agentType) && tile.cwd ? agentType : null;
+  const hasHistoryButton = Boolean(historyAgent) || (chat && Boolean(tile.cwd));
+  const resumeChat = (entry: ChatHistoryEntry) => {
+    setHistoryMenu(null);
+    chatControls.current?.resume(entry);
+  };
   const closeHistory = () => setHistoryMenu(null);
   const openHistory = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -443,7 +457,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     setMenuInContent(inContent);
     setMenu({ x: e.clientX, y: e.clientY });
     const cwd = tile.cwd;
-    if (tile.type === 'term' && cwd) {
+    if (runHost && cwd) {
       if (!ides.length) setIdesLoading(true);
       void detectIdes(cwd).then((list) => {
         setIdes(list);
@@ -736,15 +750,9 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
             />
           ) : (
             <span className={styles.title} data-empty={note && !noteTitle} onDoubleClick={startTitleEdit}>
-              {agentType && !spinning && parts.icon && (
+              {headerAgent && parts.icon && (
                 <span className={styles.claudeMark} style={{ display: 'inline-flex', alignItems: 'center', marginRight: '4px' }}>
-                  {agentType === 'antigravity' && <AntigravityLogo size={11} />}
-                  {agentType === 'codex' && <CodexLogo size={11} />}
-                  {agentType === 'opencode' && <OpenCodeLogo size={11} />}
-                  {agentType === 'pi' && <PiLogo size={11} />}
-                  {agentType === 'kimi' && <KimiLogo size={11} />}
-                  {agentType === 'generic' && <GenericAgentLogo size={11} />}
-                  {agentType === 'claude' && <ClaudeLogo size={11} />}
+                  <AgentLogo agent={headerAgent} size={11} />
                 </span>
               )}
               <span className={styles.label}>{noteLabel ?? label}</span>
@@ -890,7 +898,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 <Copy size={13} strokeWidth={2} />
               </button>
             )}
-            {!note && !runView && !fullscreen && parts.history && historyAgent && (
+            {!note && !runView && !fullscreen && parts.history && hasHistoryButton && (
               <button
                 className={historyMenu ? `${styles.action} ${styles.linked}` : styles.action}
                 onClick={openHistory}
@@ -927,8 +935,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
               <button
                 className={styles.action}
                 onClick={restartTile}
-                aria-label="Restart terminal"
-                data-tooltip={restarting ? 'Restarting' : 'Restart shell'}
+                aria-label={chat ? 'New conversation' : 'Restart terminal'}
+                data-tooltip={chat ? 'New conversation' : restarting ? 'Restarting' : 'Restart shell'}
               >
                 <RotateCw size={13} strokeWidth={2} className={restarting ? styles.spin : undefined} />
               </button>
@@ -1000,6 +1008,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 active={active}
                 onActivate={onActivate}
                 onPatchTile={(patch) => onPatchChatTile(tile.id, patch)}
+                onDiff={onClaudeDiff}
+                controlsRef={chatControls}
               />
             )}
             {!note && !code && !editor && !term && tile.type !== 'orch' && tile.type !== 'chat' && (
@@ -1046,6 +1056,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
           onClose={closeHistory}
         />
       )}
+      {historyMenu && chat && tile.cwd && <ChatHistoryMenu cwd={tile.cwd} onClose={closeHistory} onPick={resumeChat} />}
       {killMenu && (
         <ContextMenu
           x={killMenu.x}

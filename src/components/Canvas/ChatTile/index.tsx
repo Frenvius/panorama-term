@@ -1,4 +1,4 @@
-import type { ChatAgentSelection, ChatCatalog, ChatProvider } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatCatalog, ChatProvider, ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
@@ -9,6 +9,7 @@ import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import PromptBar from '~/components/commons/PromptBar';
 import { useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
+import { chatDiffStat } from '~/usecase/util/chatFormat';
 import ChatLog from './ChatLog';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
@@ -27,7 +28,7 @@ const DEFAULT_SELECTION: ChatAgentSelection = {
 const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider): string | null =>
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
-const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
+const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
   const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, close, viewingSubagent, viewSubagent } =
     useChatSession();
 
@@ -194,6 +195,26 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile }: ChatTileProps) => {
     onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
     restart({ cwd: tile.cwd ?? '', selection });
   }, [onPatchTile, restart, tile.cwd, selection]);
+
+  const resumeChat = React.useCallback(
+    (entry: ChatHistoryEntry) => {
+      onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
+      restart({ cwd: tile.cwd ?? '', selection, resume: { provider: entry.provider, providerSessionId: entry.providerSessionId } });
+    },
+    [onPatchTile, restart, tile.cwd, selection]
+  );
+
+  React.useEffect(() => {
+    if (controlsRef) controlsRef.current = { newChat, resume: resumeChat };
+  }, [controlsRef, newChat, resumeChat]);
+
+  const onDiffRef = React.useRef(onDiff);
+  React.useEffect(() => {
+    onDiffRef.current = onDiff;
+  }, [onDiff]);
+
+  const { added, removed } = React.useMemo(() => chatDiffStat(rows), [rows]);
+  React.useEffect(() => onDiffRef.current?.(added, removed), [added, removed]);
 
   const source = useChatPromptSource({
     tileId: tile.id,
