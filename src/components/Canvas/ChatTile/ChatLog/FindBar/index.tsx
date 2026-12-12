@@ -32,7 +32,7 @@ const FindBar = ({ query, current, total, focusKey, onQuery, onStep, onClose }: 
     }
     if (e.key === 'Enter') {
       e.preventDefault();
-      onStep(e.shiftKey ? 1 : -1);
+      onStep(e.shiftKey ? -1 : 1);
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
@@ -59,10 +59,10 @@ const FindBar = ({ query, current, total, focusKey, onQuery, onStep, onClose }: 
         spellCheck={false}
       />
       <span className={styles.counter}>{counter}</span>
-      <button type="button" className={styles.btn} onClick={() => onStep(-1)} tabIndex={-1} title="Previous (Enter)">
+      <button type="button" className={styles.btn} onClick={() => onStep(-1)} tabIndex={-1} title="Previous (Shift+Enter)">
         <ChevronUp size={13} />
       </button>
-      <button type="button" className={styles.btn} onClick={() => onStep(1)} tabIndex={-1} title="Next (Shift+Enter)">
+      <button type="button" className={styles.btn} onClick={() => onStep(1)} tabIndex={-1} title="Next (Enter)">
         <ChevronDown size={13} />
       </button>
       <button type="button" className={styles.btn} onClick={onClose} tabIndex={-1} title="Close (Escape)">

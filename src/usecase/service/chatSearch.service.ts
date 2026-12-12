@@ -21,7 +21,8 @@ class Service {
     const res = await fetch(`${SIDECAR_HTTP}${path}`);
     if (!res.ok) throw new Error(`chat-sessions search: ${res.status}`);
     const body = (await res.json()) as ChatSearchHit[] | { error?: string };
-    if (!Array.isArray(body)) throw new Error(`chat-sessions search: ${typeof body.error === 'string' ? body.error : 'malformed response'}`);
+    if (!Array.isArray(body))
+      throw new Error(`chat-sessions search: ${typeof body.error === 'string' ? body.error : 'malformed response'}`);
     return body;
   }
 }

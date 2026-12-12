@@ -216,8 +216,9 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
       const index = rowItemIndexRef.current.get(rowId);
       if (index === undefined) return;
       const item = displayItems[index];
-      if (item && item.kind === 'group') setExpandedGroupIds((prev) => new Set(prev).add(item.id));
-      virtualizer.scrollToIndex(index, { align: 'center' });
+      const group = item && item.kind === 'group' ? item : null;
+      if (group !== null) setExpandedGroupIds((prev) => new Set(prev).add(group.id));
+      virtualizer.scrollToIndex(index, { align: group === null ? 'center' : 'start' });
       onSelectRow(rowId);
     },
     [displayItems, virtualizer, onSelectRow]
