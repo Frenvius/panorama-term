@@ -48,7 +48,6 @@
   color: var(--accent);
   font-weight: 600;
   flex-shrink: 0;
-  line-height: 1.5;
 }
 
 .userContent {
@@ -177,8 +176,20 @@
   }
 
   code {
-    font-family: var(--font-mono);
+    font-family: var(--font-terminal);
     color: var(--chat-code);
+  }
+
+  pre {
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
   }
 
   blockquote {
@@ -276,7 +287,7 @@
   color: var(--text-dim);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: var(--font-mono);
+  font-family: var(--font-terminal);
   font-size: 12px;
 }
 
@@ -303,23 +314,31 @@
 .legacyDiff {
   display: flex;
   flex-direction: column;
-  font-family: var(--font-mono);
+  font-family: var(--font-terminal);
   font-size: 12px;
   margin-top: 2px;
 }
 
 .diffAdd {
   display: flex;
-  background: color-mix(in srgb, var(--chat-success) 14%, transparent);
-  color: var(--chat-success);
-  white-space: pre;
+  background: var(--chat-diff-add-bg);
+  color: var(--text-1);
+  white-space: pre-wrap;
+
+  .diffMarker {
+    color: var(--chat-diff-add-sign);
+  }
 }
 
 .diffDel {
   display: flex;
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-  white-space: pre;
+  background: var(--chat-diff-del-bg);
+  color: var(--text-1);
+  white-space: pre-wrap;
+
+  .diffMarker {
+    color: var(--chat-diff-del-sign);
+  }
 }
 
 .diffCtx {

@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   margin-top: 2px;
-  font-family: var(--font-mono);
+  font-family: var(--font-terminal);
   font-size: 12px;
 }
 
@@ -14,18 +14,18 @@
 }
 
 .add {
-  background: color-mix(in srgb, var(--chat-success) 14%, transparent);
+  background: var(--chat-diff-add-bg);
 
   .marker {
-    color: var(--chat-success);
+    color: var(--chat-diff-add-sign);
   }
 }
 
 .del {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  background: var(--chat-diff-del-bg);
 
   .marker {
-    color: var(--danger);
+    color: var(--chat-diff-del-sign);
   }
 }
 
