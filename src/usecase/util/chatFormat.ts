@@ -28,7 +28,7 @@ export const formatTimeHHMM = (ts: number): string => {
 const NON_COLLAPSIBLE_TOOLS = new Set(['Agent', 'Task', 'AskUserQuestion', 'ExitPlanMode', 'permission']);
 
 export const isCollapsibleToolKind = (kind: ChatToolKind): boolean => {
-  if (typeof kind === 'object') return !NON_COLLAPSIBLE_TOOLS.has(kind.other);
+  if (typeof kind === 'object') return 'other' in kind ? !NON_COLLAPSIBLE_TOOLS.has(kind.other) : true;
   return kind !== 'file_edit';
 };
 
@@ -56,8 +56,9 @@ const summaryParts = (kinds: ChatToolKind[]): SummaryPart[] => {
     else if (kind === 'file_read') read++;
     else if (kind === 'web') web++;
     else if (kind === 'command') command++;
+    else if (kind === 'image') other++;
     else if (typeof kind === 'object') {
-      const server = mcpServer(kind.other);
+      const server = 'mcp' in kind ? kind.mcp.server || null : mcpServer(kind.other);
       if (server) servers.set(server, (servers.get(server) ?? 0) + 1);
       else other++;
     }

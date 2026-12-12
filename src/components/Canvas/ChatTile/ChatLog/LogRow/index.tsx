@@ -67,7 +67,7 @@ const MarkdownText = ({ text }: MarkdownTextProps) => {
   return (
     <div className={styles.markdown}>
       {blocks.map((block, index) => (
-        <MarkdownBlock key={`${index}:${block}`} text={block} />
+        <MarkdownBlock key={index} text={block} />
       ))}
     </div>
   );

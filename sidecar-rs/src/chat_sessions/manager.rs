@@ -1141,8 +1141,9 @@ fn select_replay_events(events: Vec<StoredEvent>, after_seq: Option<u64>) -> (Ve
     let Some(after) = after_seq else {
         return (events, true);
     };
+    let latest = events.iter().map(|event| event.seq).max().unwrap_or(0);
     let gap = events.iter().filter(|event| event.seq > after).count();
-    if gap > MAX_REPLAY_GAP {
+    if after > latest || gap > MAX_REPLAY_GAP {
         return (events, true);
     }
     (
@@ -1528,6 +1529,23 @@ mod tests {
         let (selected, full) = select_replay_events(events, Some(1));
         assert!(!full);
         assert_eq!(selected.len(), MAX_REPLAY_GAP);
+    }
+
+    #[test]
+    fn replay_cursor_ahead_of_the_log_returns_full_snapshot() {
+        let events = (1..=3)
+            .map(|seq| stored(seq, SessionEvent::TurnStarted))
+            .collect::<Vec<StoredEvent>>();
+        let (selected, full) = select_replay_events(events, Some(10));
+        assert!(full);
+        assert_eq!(selected.len(), 3);
+    }
+
+    #[test]
+    fn replay_cursor_on_an_empty_fresh_session_is_an_empty_gap() {
+        let (selected, full) = select_replay_events(Vec::new(), Some(0));
+        assert!(!full);
+        assert!(selected.is_empty());
     }
 
     #[test]
