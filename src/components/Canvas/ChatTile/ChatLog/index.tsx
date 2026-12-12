@@ -16,6 +16,7 @@ interface ChatLogProps {
 }
 
 const TAIL_THRESHOLD = 24;
+const STICKY_JUMP_GAP = 8;
 
 type CollapsibleKind = 'file_read' | 'search' | 'web' | 'command';
 
@@ -65,6 +66,7 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const followRef = React.useRef(true);
   const [atBottom, setAtBottom] = React.useState(true);
+  const [stickyPromptId, setStickyPromptId] = React.useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = React.useState<Set<string>>(new Set());
 
   const scrollToBottom = React.useCallback(() => {
@@ -79,6 +81,21 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     scrollToBottomRef.current = scrollToBottom;
   }, [scrollToBottom, scrollToBottomRef]);
 
+  const userRows = React.useMemo(() => rows.filter((row) => row.kind === 'user'), [rows]);
+
+  const updateStickyPrompt = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let passed: ChatLogRow | null = null;
+    for (const row of userRows) {
+      const node = el.querySelector<HTMLElement>(`[data-row-id="${row.id}"]`);
+      if (!node) continue;
+      if (node.offsetTop + node.offsetHeight > el.scrollTop) break;
+      passed = row;
+    }
+    setStickyPromptId(passed?.id ?? null);
+  }, [userRows]);
+
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
@@ -86,6 +103,14 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     const bottom = distance <= TAIL_THRESHOLD;
     followRef.current = bottom;
     setAtBottom(bottom);
+    updateStickyPrompt();
+  };
+
+  const jumpToStickyPrompt = () => {
+    const el = scrollRef.current;
+    const node = el?.querySelector<HTMLElement>(`[data-row-id="${stickyPromptId}"]`);
+    if (!el || !node) return;
+    el.scrollTop = node.offsetTop - STICKY_JUMP_GAP;
   };
 
   React.useEffect(() => {
@@ -93,6 +118,12 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
     if (!el || !followRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [rows, isRunning, hasHandoff]);
+
+  React.useEffect(() => {
+    updateStickyPrompt();
+  }, [updateStickyPrompt, expandedIds, expandedGroupIds]);
+
+  const stickyPrompt = userRows.find((row) => row.id === stickyPromptId);
 
   const toggleGroup = React.useCallback((groupId: string) => {
     setExpandedGroupIds((prev) => {
@@ -157,6 +188,14 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
 
   return (
     <div ref={scrollRef} className={styles.log} onScroll={onScroll}>
+      <div className={styles.stickyAnchor}>
+        {!atBottom && stickyPrompt?.kind === 'user' && (
+          <button type="button" className={styles.stickyPrompt} onClick={jumpToStickyPrompt} title={stickyPrompt.text}>
+            <span className={styles.stickyCaret}>❯</span>
+            <span className={styles.stickyText}>{stickyPrompt.text}</span>
+          </button>
+        )}
+      </div>
       {displayItems.map((item) => renderItem(item))}
       {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
       {!atBottom && (

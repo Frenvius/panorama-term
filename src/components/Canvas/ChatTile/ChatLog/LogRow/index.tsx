@@ -306,7 +306,7 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
   }
 
   return (
-    <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} onClick={onSelect}>
+    <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={onSelect}>
       {content}
       <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
         <Copy size={12} strokeWidth={2} />

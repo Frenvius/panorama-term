@@ -86,3 +86,48 @@
     color: var(--text-1);
   }
 }
+
+.stickyAnchor {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 0;
+}
+
+.stickyPrompt {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  background: var(--surface-3);
+  border: none;
+  border-bottom: 1px solid var(--border-1);
+  font: inherit;
+  color: var(--text-strong);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 30%, transparent);
+
+  &:hover {
+    background: color-mix(in srgb, var(--surface-3) 92%, var(--text-1));
+  }
+}
+
+.stickyCaret {
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.stickyText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
