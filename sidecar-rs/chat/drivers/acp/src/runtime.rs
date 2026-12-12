@@ -663,7 +663,7 @@ impl<W: Write> AcpCoordinator<W> {
             })
         };
         match self.permission_mode {
-            PermissionMode::Ask => false,
+            PermissionMode::Ask | PermissionMode::Plan => false,
             PermissionMode::AcceptEdits => is_request(|kind| matches!(kind, ToolKind::FileEdit)),
             PermissionMode::Auto => is_request(|kind| {
                 matches!(kind, ToolKind::FileEdit | ToolKind::FileRead | ToolKind::Search)
@@ -922,6 +922,30 @@ impl<W: Write> AcpCoordinator<W> {
                 self.queued_inputs.push_back(input);
                 self.maybe_start_next_turn()
             }
+            DriverCommand::Steer(input) => {
+                if !self.emit(SessionEvent::UserMessage {
+                    text: input.text.clone(),
+                    images: input
+                        .images
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                }) {
+                    return false;
+                }
+                if self.turn_in_flight {
+                    if let Some(session_id) = self.translator.session_id().map(str::to_string) {
+                        if let Err(err) = self.write_json(&session_cancel_notification(&session_id))
+                        {
+                            return self.fail(err);
+                        }
+                    }
+                    self.queued_inputs.push_front(input);
+                    return true;
+                }
+                self.queued_inputs.push_back(input);
+                self.maybe_start_next_turn()
+            }
             DriverCommand::Interrupt => {
                 self.queued_inputs.clear();
                 let pending: Vec<PendingPermission> =
@@ -953,6 +977,8 @@ impl<W: Write> AcpCoordinator<W> {
             DriverCommand::ResolvePermission {
                 request_id,
                 decision,
+                mode: _,
+                message: _,
             } => {
                 let Some(pending) = self.pending_permissions.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
@@ -979,6 +1005,13 @@ impl<W: Write> AcpCoordinator<W> {
                     decision,
                 })
             }
+            DriverCommand::AnswerQuestion { request_id, .. } => {
+                self.emit(SessionEvent::Error {
+                    message: format!("Unknown question request: {request_id}"),
+                    class: None,
+                    resets_at: None,
+                })
+            }
             DriverCommand::Shutdown => {
                 self.shutting_down = true;
                 false
@@ -1002,8 +1035,16 @@ impl<W: Write> AcpCoordinator<W> {
             return true;
         };
         let target_model = next_input.selection.model.clone();
-        let target_mode =
-            select_mode_id(next_input.selection.permission_mode, &self.available_modes);
+        let requested_mode = next_input.selection.permission_mode;
+        let target_mode = select_mode_id(requested_mode, &self.available_modes);
+        if requested_mode == PermissionMode::Plan && target_mode.is_none() {
+            self.queued_inputs.pop_front();
+            return self.emit(SessionEvent::Error {
+                message: "This agent does not advertise a plan mode; pick another permission mode and resend.".to_string(),
+                class: None,
+                resets_at: None,
+            });
+        }
         if let Some(model) = target_model
             && Some(&model) != self.current_model.as_ref()
         {
@@ -1575,6 +1616,8 @@ mod tests {
             .send(InternalEvent::Command(DriverCommand::ResolvePermission {
                 request_id: "perm-1".to_string(),
                 decision: PermissionDecision::Allow,
+                mode: None,
+                message: None,
             }))
             .unwrap();
         internal_tx.send(InternalEvent::StdoutClosed).unwrap();
@@ -1791,5 +1834,225 @@ mod tests {
                 .any(|e| matches!(e, SessionEvent::Exited { .. })),
             "session must still exit cleanly"
         );
+    }
+
+    fn acp_selection(permission_mode: PermissionMode) -> chat_session::TurnSelection {
+        chat_session::TurnSelection {
+            model: None,
+            effort: None,
+            permission_mode,
+            fast: false,
+        }
+    }
+
+    #[test]
+    fn steer_mid_turn_cancels_and_sends_next() {
+        let writer = SharedWriter::default();
+        let (event_tx, event_rx) = mpsc::channel();
+        let (internal_tx, internal_rx) = mpsc::channel();
+        let coordinator = AcpCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            CoordinatorConfig {
+                event_tx,
+                request: base_request(PermissionMode::Ask, None),
+            },
+        );
+        send_lines(
+            &internal_tx,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1"}}),
+            ],
+        );
+        internal_tx
+            .send(InternalEvent::Command(DriverCommand::Send(UserInput {
+                text: "first".to_string(),
+                images: Vec::new(),
+                selection: acp_selection(PermissionMode::Ask),
+            })))
+            .unwrap();
+        internal_tx
+            .send(InternalEvent::Command(DriverCommand::Steer(UserInput {
+                text: "steered".to_string(),
+                images: Vec::new(),
+                selection: acp_selection(PermissionMode::Ask),
+            })))
+            .unwrap();
+        internal_tx
+            .send(InternalEvent::StdoutLine(
+                json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}).to_string(),
+            ))
+            .unwrap();
+        internal_tx
+            .send(InternalEvent::StdoutLine(
+                json!({"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}).to_string(),
+            ))
+            .unwrap();
+        internal_tx.send(InternalEvent::StdoutClosed).unwrap();
+        coordinator.run(internal_rx);
+
+        let sent = writer.lines();
+        assert!(
+            sent.iter().any(|v| v["method"] == "session/cancel"),
+            "steer mid turn must cancel the running prompt"
+        );
+        let prompts: Vec<&Value> = sent
+            .iter()
+            .filter(|v| v["method"] == "session/prompt")
+            .collect();
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[0]["params"]["prompt"][0]["text"], "first");
+        assert_eq!(prompts[1]["params"]["prompt"][0]["text"], "steered");
+        let events: Vec<SessionEvent> = event_rx.try_iter().collect();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::UserMessage { text, .. } if text == "steered"
+        )));
+    }
+
+    #[test]
+    fn steer_when_idle_starts_a_prompt_directly() {
+        let writer = SharedWriter::default();
+        let (event_tx, _event_rx) = mpsc::channel();
+        let (internal_tx, internal_rx) = mpsc::channel();
+        let coordinator = AcpCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            CoordinatorConfig {
+                event_tx,
+                request: base_request(PermissionMode::Ask, None),
+            },
+        );
+        send_lines(
+            &internal_tx,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1"}}),
+            ],
+        );
+        internal_tx
+            .send(InternalEvent::Command(DriverCommand::Steer(UserInput {
+                text: "only".to_string(),
+                images: Vec::new(),
+                selection: acp_selection(PermissionMode::Ask),
+            })))
+            .unwrap();
+        internal_tx
+            .send(InternalEvent::StdoutLine(
+                json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}).to_string(),
+            ))
+            .unwrap();
+        internal_tx.send(InternalEvent::StdoutClosed).unwrap();
+        coordinator.run(internal_rx);
+
+        let sent = writer.lines();
+        assert!(
+            sent.iter().all(|v| v["method"] != "session/cancel"),
+            "idle steer must not cancel"
+        );
+        let prompts: Vec<&Value> = sent
+            .iter()
+            .filter(|v| v["method"] == "session/prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0]["params"]["prompt"][0]["text"], "only");
+    }
+
+    #[test]
+    fn plan_mode_selects_advertised_plan_mode_at_start() {
+        let writer = SharedWriter::default();
+        let (event_tx, _event_rx) = mpsc::channel();
+        let (internal_tx, internal_rx) = mpsc::channel();
+        let coordinator = AcpCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            CoordinatorConfig {
+                event_tx,
+                request: base_request(PermissionMode::Plan, None),
+            },
+        );
+        send_lines(
+            &internal_tx,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                json!({
+                    "jsonrpc":"2.0",
+                    "id":2,
+                    "result": {
+                        "sessionId":"sess-1",
+                        "modes": {
+                            "currentModeId":"default",
+                            "availableModes":[{"id":"default"},{"id":"plan"}]
+                        }
+                    }
+                }),
+            ],
+        );
+        internal_tx.send(InternalEvent::StdoutClosed).unwrap();
+        coordinator.run(internal_rx);
+
+        let sent = writer.lines();
+        let mode_request = sent
+            .iter()
+            .find(|v| v["method"] == "session/set_mode")
+            .expect("set_mode not sent");
+        assert_eq!(mode_request["params"]["modeId"], "plan");
+    }
+
+    #[test]
+    fn plan_mode_without_advertised_plan_mode_fails_the_turn() {
+        let writer = SharedWriter::default();
+        let (event_tx, event_rx) = mpsc::channel();
+        let (internal_tx, internal_rx) = mpsc::channel();
+        let coordinator = AcpCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            CoordinatorConfig {
+                event_tx,
+                request: base_request(PermissionMode::Ask, None),
+            },
+        );
+        send_lines(
+            &internal_tx,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                json!({
+                    "jsonrpc":"2.0",
+                    "id":2,
+                    "result": {
+                        "sessionId":"sess-1",
+                        "modes": {
+                            "currentModeId":"default",
+                            "availableModes":[{"id":"default"}]
+                        }
+                    }
+                }),
+            ],
+        );
+        internal_tx
+            .send(InternalEvent::Command(DriverCommand::Send(UserInput {
+                text: "plan it".to_string(),
+                images: Vec::new(),
+                selection: acp_selection(PermissionMode::Plan),
+            })))
+            .unwrap();
+        internal_tx.send(InternalEvent::StdoutClosed).unwrap();
+        coordinator.run(internal_rx);
+
+        let sent = writer.lines();
+        assert!(
+            sent.iter().all(|v| v["method"] != "session/prompt"),
+            "prompt must not be sent when plan mode is unsupported"
+        );
+        let events: Vec<SessionEvent> = event_rx.try_iter().collect();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Error { message, .. } if message.contains("plan mode")
+        )));
     }
 }

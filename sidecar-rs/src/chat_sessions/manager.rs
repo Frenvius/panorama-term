@@ -36,6 +36,33 @@ pub struct WireEvent {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct QueuedPrompt {
+    pub id: String,
+    pub text: String,
+    pub images: Vec<String>,
+}
+
+struct QueuedTurn {
+    id: String,
+    request: TurnRequest,
+}
+
+impl QueuedTurn {
+    fn prompt(&self) -> QueuedPrompt {
+        QueuedPrompt {
+            id: self.id.clone(),
+            text: self.request.text.clone(),
+            images: self
+                .request
+                .images
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Frame {
     Events {
@@ -44,6 +71,7 @@ pub enum Frame {
     Session {
         session: Session,
         queued: usize,
+        queue: Vec<QueuedPrompt>,
     },
     Error {
         message: String,
@@ -61,6 +89,14 @@ pub enum RevertTarget {
     Both,
 }
 
+#[derive(Debug, Clone)]
+pub struct PermissionResolution {
+    pub request_id: String,
+    pub decision: PermissionDecision,
+    pub mode: Option<PermissionMode>,
+    pub message: Option<String>,
+}
+
 pub type DriverStarter =
     Arc<dyn Fn(Provider, Option<&str>, StartRequest) -> Result<DriverSession, DriverError> + Send + Sync>;
 
@@ -76,6 +112,7 @@ pub struct OpenOutcome {
     pub session: Session,
     pub events: Vec<StoredEvent>,
     pub queued: usize,
+    pub queue: Vec<QueuedPrompt>,
     pub full: bool,
     pub rx: broadcast::Receiver<Frame>,
 }
@@ -130,11 +167,12 @@ struct State {
     drivers: HashMap<SessionId, RunningDriver>,
     channels: HashMap<SessionId, broadcast::Sender<Frame>>,
     in_flight: HashMap<SessionId, u64>,
-    turn_queue: HashMap<SessionId, Vec<TurnRequest>>,
+    turn_queue: HashMap<SessionId, Vec<QueuedTurn>>,
     pending_inputs: HashMap<SessionId, Vec<UserInput>>,
     seed_contexts: HashMap<SessionId, String>,
     next_transition: u64,
     next_generation: u64,
+    next_queue_id: u64,
 }
 
 pub struct ChatSessions {
@@ -163,6 +201,7 @@ impl ChatSessions {
             seed_contexts: HashMap::new(),
             next_transition: 1,
             next_generation: 1,
+            next_queue_id: 1,
         };
         Ok(Arc::new(Self {
             inner: Mutex::new(state),
@@ -245,11 +284,12 @@ impl ChatSessions {
             .get(&session_id)
             .cloned()
             .ok_or_else(|| format!("session not found: {session_id}"))?;
-        let queued = inner.turn_queue.get(&session_id).map_or(0, Vec::len);
+        let queue = queued_prompts(&inner, session_id);
         Ok(OpenOutcome {
             session,
             events,
-            queued,
+            queued: queue.len(),
+            queue,
             full,
             rx: sender.subscribe(),
         })
@@ -274,8 +314,7 @@ impl ChatSessions {
     pub fn resolve_permission(
         self: &Arc<Self>,
         session_id: SessionId,
-        request_id: String,
-        decision: PermissionDecision,
+        resolution: PermissionResolution,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(running) = inner.drivers.get(&session_id) else {
@@ -286,12 +325,83 @@ impl ChatSessions {
             );
             return Ok(());
         };
-        if let Err(error) = running.driver.resolve_permission(request_id, decision) {
+        if let Err(error) = running.driver.resolve_permission(
+            resolution.request_id,
+            resolution.decision,
+            resolution.mode,
+            resolution.message,
+        ) {
             if matches!(error, DriverError::Disconnected) {
                 inner.drivers.remove(&session_id);
             }
             self.record_error(&mut inner, session_id, error.to_string());
         }
+        Ok(())
+    }
+
+    pub fn answer_question(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        request_id: String,
+        answers: Vec<(String, Vec<String>)>,
+    ) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(running) = inner.drivers.get(&session_id) else {
+            self.broadcast_error(
+                &inner,
+                session_id,
+                "Driver is no longer running to answer this question.".to_string(),
+            );
+            return Ok(());
+        };
+        if let Err(error) = running.driver.answer_question(request_id, answers) {
+            if matches!(error, DriverError::Disconnected) {
+                inner.drivers.remove(&session_id);
+            }
+            self.record_error(&mut inner, session_id, error.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn steer(self: &Arc<Self>, session_id: SessionId, text: String, images: Vec<String>) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session = inner.sessions.get(&session_id);
+        let request = TurnRequest {
+            text,
+            images: images.into_iter().map(PathBuf::from).collect(),
+            provider: session.map(|session| session.provider).unwrap_or(Provider::Claude),
+            account: session.and_then(|session| session.account.clone()),
+            selection: Self::turn_selection(&inner, session_id),
+        };
+        self.steer_input(&mut inner, session_id, request);
+        Ok(())
+    }
+
+    pub fn steer_queued(self: &Arc<Self>, session_id: SessionId, id: String) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(request) = queue_take_item(&mut inner, session_id, &id) else {
+            return Err(format!("queued prompt not found: {id}"));
+        };
+        self.broadcast_session_locked(&inner, session_id);
+        self.steer_input(&mut inner, session_id, request);
+        Ok(())
+    }
+
+    pub fn remove_queued(self: &Arc<Self>, session_id: SessionId, id: String) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !queue_remove_item(&mut inner, session_id, &id) {
+            return Err(format!("queued prompt not found: {id}"));
+        }
+        self.broadcast_session_locked(&inner, session_id);
+        Ok(())
+    }
+
+    pub fn edit_queued(self: &Arc<Self>, session_id: SessionId, id: String, text: String) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !queue_edit_item(&mut inner, session_id, &id, &text) {
+            return Err(format!("queued prompt not found: {id}"));
+        }
+        self.broadcast_session_locked(&inner, session_id);
         Ok(())
     }
 
@@ -463,7 +573,7 @@ impl ChatSessions {
             .get(&session_id)
             .is_some_and(|queued| !queued.is_empty());
         if inner.in_flight.contains_key(&session_id) || has_queued {
-            inner.turn_queue.entry(session_id).or_default().push(request);
+            self.push_queued(inner, session_id, request);
             return Ok(());
         }
         let Some(session) = inner.sessions.get(&session_id) else {
@@ -492,14 +602,14 @@ impl ChatSessions {
             Transition::Send => self.send_with_settings(inner, session_id, request),
             Transition::RestartAndResume => {
                 if busy {
-                    inner.turn_queue.entry(session_id).or_default().push(request);
+                    self.push_queued(inner, session_id, request);
                 } else {
                     self.restart_and_resume(inner, session_id, request);
                 }
             }
             Transition::Handoff | Transition::ResumePreviousProvider => {
                 if busy {
-                    inner.turn_queue.entry(session_id).or_default().push(request);
+                    self.push_queued(inner, session_id, request);
                 } else {
                     self.switch_provider(inner, session_id, request);
                 }
@@ -508,11 +618,56 @@ impl ChatSessions {
         Ok(())
     }
 
+    fn push_queued(self: &Arc<Self>, inner: &mut State, session_id: SessionId, request: TurnRequest) {
+        let id = format!("q{}", inner.next_queue_id);
+        inner.next_queue_id += 1;
+        inner
+            .turn_queue
+            .entry(session_id)
+            .or_default()
+            .push(QueuedTurn { id, request });
+        self.broadcast_session_locked(inner, session_id);
+    }
+
+    fn steer_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, request: TurnRequest) {
+        let status = inner.sessions.get(&session_id).map(|session| session.status.clone());
+        let running_turn = inner.drivers.contains_key(&session_id)
+            && matches!(
+                status,
+                Some(SessionStatus::Running | SessionStatus::AwaitingPermission)
+            );
+        if !running_turn {
+            let _ = self.send_turn_locked(inner, session_id, request);
+            return;
+        }
+        let input = request.clone().into_input();
+        let outcome = inner
+            .drivers
+            .get(&session_id)
+            .map(|running| running.driver.steer(input.clone()));
+        match outcome {
+            Some(Ok(())) => {}
+            Some(Err(DriverError::Disconnected)) => {
+                inner.drivers.remove(&session_id);
+                inner.pending_inputs.entry(session_id).or_default().push(input);
+                self.start_pending_driver(inner, session_id, None);
+            }
+            Some(Err(error)) => self.record_error(inner, session_id, error.to_string()),
+            None => {
+                let _ = self.send_turn_locked(inner, session_id, request);
+            }
+        }
+    }
+
     fn flush_queued_turns(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
         let queued = inner.turn_queue.remove(&session_id).unwrap_or_default();
-        for request in queued {
-            let _ = self.send_turn_locked(inner, session_id, request);
+        if queued.is_empty() {
+            return;
         }
+        for item in queued {
+            let _ = self.send_turn_locked(inner, session_id, item.request);
+        }
+        self.broadcast_session_locked(inner, session_id);
     }
 
     fn alloc_transition_gen(inner: &mut State, session_id: SessionId) -> u64 {
@@ -1097,13 +1252,14 @@ impl ChatSessions {
         let Some(session) = inner.sessions.get(&session_id) else {
             return;
         };
-        let queued = inner.turn_queue.get(&session_id).map_or(0, Vec::len);
+        let queue = queued_prompts(inner, session_id);
         self.broadcast_locked(
             inner,
             session_id,
             Frame::Session {
                 session: session.clone(),
-                queued,
+                queued: queue.len(),
+                queue,
             },
         );
     }
@@ -1628,7 +1784,9 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::ProposedPlan { .. }
         | SessionEvent::Compacted { .. }
         | SessionEvent::Notice { .. }
-        | SessionEvent::Checkpoint { .. } => {}
+        | SessionEvent::Checkpoint { .. }
+        | SessionEvent::QuestionRequested { .. }
+        | SessionEvent::QuestionResolved { .. } => {}
     }
     transition
 }
@@ -1668,6 +1826,40 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
+}
+
+fn queued_prompts(inner: &State, session_id: SessionId) -> Vec<QueuedPrompt> {
+    inner
+        .turn_queue
+        .get(&session_id)
+        .map(|queued| queued.iter().map(QueuedTurn::prompt).collect())
+        .unwrap_or_default()
+}
+
+fn queue_remove_item(inner: &mut State, session_id: SessionId, id: &str) -> bool {
+    let Some(queued) = inner.turn_queue.get_mut(&session_id) else {
+        return false;
+    };
+    let before = queued.len();
+    queued.retain(|item| item.id != id);
+    queued.len() != before
+}
+
+fn queue_edit_item(inner: &mut State, session_id: SessionId, id: &str, text: &str) -> bool {
+    let Some(queued) = inner.turn_queue.get_mut(&session_id) else {
+        return false;
+    };
+    let Some(item) = queued.iter_mut().find(|item| item.id == id) else {
+        return false;
+    };
+    item.request.text = text.to_string();
+    true
+}
+
+fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option<TurnRequest> {
+    let queued = inner.turn_queue.get_mut(&session_id)?;
+    let position = queued.iter().position(|item| item.id == id)?;
+    Some(queued.remove(position).request)
 }
 
 #[cfg(test)]
@@ -1810,5 +2002,227 @@ mod tests {
         let (selected, full) = select_replay_events(events, Some(0));
         assert!(full);
         assert_eq!(selected.len(), MAX_REPLAY_GAP + 2);
+    }
+
+    use chat_session::DriverCommand;
+
+    fn session_stub(id: SessionId, status: SessionStatus) -> Session {
+        Session {
+            id,
+            provider: Provider::Claude,
+            cwd: std::env::temp_dir(),
+            title: String::new(),
+            provider_session_id: None,
+            model: None,
+            account: None,
+            effort: None,
+            permission_mode: None,
+            parked_threads: Vec::new(),
+            fast: false,
+            commands: Vec::new(),
+            context: None,
+            subagents: Vec::new(),
+            shells: Vec::new(),
+            created_at: 0,
+            status,
+        }
+    }
+
+    fn turn_request(text: &str) -> TurnRequest {
+        TurnRequest {
+            text: text.to_string(),
+            images: Vec::new(),
+            provider: Provider::Claude,
+            account: None,
+            selection: TurnSelection {
+                model: None,
+                effort: None,
+                permission_mode: PermissionMode::Ask,
+                fast: false,
+            },
+        }
+    }
+
+    fn empty_state(session_id: SessionId) -> State {
+        let mut sessions = HashMap::new();
+        sessions.insert(session_id, session_stub(session_id, SessionStatus::Idle));
+        State {
+            sessions,
+            drivers: HashMap::new(),
+            channels: HashMap::new(),
+            in_flight: HashMap::new(),
+            turn_queue: HashMap::new(),
+            pending_inputs: HashMap::new(),
+            seed_contexts: HashMap::new(),
+            next_transition: 1,
+            next_generation: 1,
+            next_queue_id: 1,
+        }
+    }
+
+    fn temp_data_dir(tag: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("panorama-chat-{tag}-{stamp}"))
+    }
+
+    #[test]
+    fn queue_edit_remove_and_take_work_on_queued_items() {
+        let id = SessionId::new();
+        let mut inner = empty_state(id);
+        inner.turn_queue.entry(id).or_default().push(QueuedTurn {
+            id: "q1".to_string(),
+            request: turn_request("one"),
+        });
+        inner.turn_queue.entry(id).or_default().push(QueuedTurn {
+            id: "q2".to_string(),
+            request: turn_request("two"),
+        });
+        assert!(queue_edit_item(&mut inner, id, "q1", "edited one"));
+        assert_eq!(queued_prompts(&inner, id)[0].text, "edited one");
+        assert!(!queue_edit_item(&mut inner, id, "q9", "nope"));
+        assert!(queue_remove_item(&mut inner, id, "q1"));
+        assert!(!queue_remove_item(&mut inner, id, "q1"));
+        assert_eq!(queued_prompts(&inner, id)[0].text, "two");
+        let taken = queue_take_item(&mut inner, id, "q2");
+        assert_eq!(taken.map(|request| request.text).as_deref(), Some("two"));
+        assert!(queue_take_item(&mut inner, id, "q2").is_none());
+    }
+
+    fn running_manager(tag: &str, status: SessionStatus) -> (Arc<ChatSessions>, SessionId, Receiver<DriverCommand>) {
+        let dir = temp_data_dir(tag);
+        let mgr = ChatSessions::open_with_starter(
+            dir.clone(),
+            Arc::new(|_, _, _| Err(DriverError::Unavailable("unused".into()))),
+        )
+        .unwrap();
+        let id = SessionId::new();
+        let (command_tx, command_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        let (drain_tx, drain_rx) = mpsc::channel();
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            inner.sessions.insert(id, session_stub(id, status));
+            inner.drivers.insert(
+                id,
+                RunningDriver {
+                    generation: 1,
+                    driver: DriverSession::new(events_rx, command_tx),
+                    last_error: None,
+                    drain_rx,
+                },
+            );
+            drop(events_tx);
+            drop(drain_tx);
+        }
+        (mgr, id, command_rx)
+    }
+
+    #[test]
+    fn steer_routes_to_the_running_driver() {
+        let (mgr, id, command_rx) = running_manager("steer", SessionStatus::Running);
+        mgr.steer(id, "steered mid turn".to_string(), Vec::new())
+            .unwrap();
+        let command = command_rx.recv().unwrap();
+        assert!(matches!(command, DriverCommand::Steer(input) if input.text == "steered mid turn"));
+    }
+
+    #[test]
+    fn steer_queued_promotes_a_queued_prompt_to_the_running_turn() {
+        let (mgr, id, command_rx) = running_manager("steer-queued", SessionStatus::Running);
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            inner.turn_queue.entry(id).or_default().push(QueuedTurn {
+                id: "q7".to_string(),
+                request: turn_request("queued text"),
+            });
+        }
+        mgr.steer_queued(id, "q7".to_string()).unwrap();
+        let command = command_rx.recv().unwrap();
+        assert!(matches!(command, DriverCommand::Steer(input) if input.text == "queued text"));
+        let inner = mgr.inner.lock().unwrap();
+        assert!(inner.turn_queue.get(&id).map_or(true, Vec::is_empty));
+    }
+
+    #[test]
+    fn queue_frames_carry_ids_and_text() {
+        let id = SessionId::new();
+        let inner = empty_state(id);
+        let queue = {
+            let mut inner = inner;
+            inner.turn_queue.entry(id).or_default().push(QueuedTurn {
+                id: "q3".to_string(),
+                request: turn_request("pending text"),
+            });
+            inner.turn_queue.entry(id).or_default().push(QueuedTurn {
+                id: "q4".to_string(),
+                request: turn_request("other text"),
+            });
+            queued_prompts(&inner, id)
+        };
+        assert_eq!(
+            queue.iter().map(|item| (item.id.as_str(), item.text.as_str())).collect::<Vec<_>>(),
+            vec![("q3", "pending text"), ("q4", "other text")]
+        );
+    }
+
+    #[tokio::test]
+    async fn steer_without_a_running_turn_starts_a_normal_send() {
+        let dir = temp_data_dir("steer-idle");
+        let recorded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorder = recorded.clone();
+        let starter: DriverStarter = Arc::new(move |_: Provider, _: Option<&str>, _: StartRequest| {
+            let (events_tx, events_rx) = mpsc::channel();
+            let (command_tx, command_rx) = mpsc::channel();
+            let recorder = recorder.clone();
+            thread::spawn(move || {
+                while let Ok(command) = command_rx.recv() {
+                    match command {
+                        DriverCommand::Send(input) => {
+                            recorder.lock().unwrap().push(format!("send:{}", input.text));
+                            let _ = events_tx.send(SessionEvent::TurnStarted);
+                            let _ = events_tx.send(SessionEvent::TurnCompleted {
+                                usage: None,
+                                cost_usd: None,
+                            });
+                        }
+                        DriverCommand::Steer(input) => {
+                            recorder.lock().unwrap().push(format!("steer:{}", input.text));
+                        }
+                        DriverCommand::Shutdown => break,
+                        _ => {}
+                    }
+                }
+            });
+            Ok(DriverSession::new(events_rx, command_tx))
+        });
+        let mgr = ChatSessions::open_with_starter(dir.clone(), starter).unwrap();
+        let outcome = mgr
+            .open(OpenRequest {
+                session_id: None,
+                cwd: dir.join("cwd"),
+                selection: Some(AgentSelection {
+                    provider: Provider::Claude,
+                    account: None,
+                    model: None,
+                    effort: None,
+                    permission_mode: PermissionMode::Ask,
+                    fast: false,
+                }),
+                resume: None,
+                after_seq: None,
+            })
+            .unwrap();
+        let id = outcome.session.id;
+        mgr.steer(id, "steered".to_string(), Vec::new()).unwrap();
+        for _ in 0..400 {
+            if recorded.lock().unwrap().iter().any(|entry| entry == "send:steered") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(recorded.lock().unwrap().iter().any(|entry| entry == "send:steered"));
     }
 }
