@@ -339,7 +339,6 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
           <div className={styles.bottom}>
             <div className={styles.hints}>
               {hintLine}
-              {(state.queued ?? 0) > 0 && <span className={styles.queued}>{state.queued} queued</span>}
             </div>
             {(subagents.length > 0 || viewing !== '') && (actions.viewSubagent || viewing === '') && (
               <Subagents agents={subagents} viewing={viewing} onView={actions.viewSubagent} />

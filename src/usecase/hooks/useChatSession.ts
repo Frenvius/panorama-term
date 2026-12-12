@@ -2,6 +2,7 @@ import type {
   ChatAgentSelection,
   ChatPermissionMode,
   ChatProvider,
+  ChatQueuedPrompt,
   ChatSession,
   ChatSessionEvent,
   ChatWireEvent
@@ -27,6 +28,7 @@ export interface UseChatSessionResult {
   rows: ChatLogRow[];
   chatState: ChatStateFold;
   queued: number;
+  queue: ChatQueuedPrompt[];
   connected: boolean;
   error: string | null;
   runningSince: number | null;
@@ -35,6 +37,10 @@ export interface UseChatSessionResult {
   open: (params: ChatOpenParams) => void;
   restart: (params: ChatOpenParams) => void;
   send: (text: string, images: string[], selection: ChatAgentSelection) => boolean;
+  steer: (text: string, images: string[]) => boolean;
+  queueRemove: (id: string) => boolean;
+  queueEdit: (id: string, text: string) => boolean;
+  queueSteer: (id: string) => boolean;
   interrupt: () => void;
   resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny', mode?: ChatPermissionMode, message?: string) => void;
   sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
@@ -65,6 +71,7 @@ export const useChatSession = (): UseChatSessionResult => {
   const [events, setEvents] = React.useState<ChatSessionEvent[]>([]);
   const [stamps, setStamps] = React.useState<TurnStamp[]>([]);
   const [queued, setQueued] = React.useState(0);
+  const [queue, setQueue] = React.useState<ChatQueuedPrompt[]>([]);
   const [connected, setConnected] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
@@ -144,6 +151,7 @@ export const useChatSession = (): UseChatSessionResult => {
           }
           lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), lastSeqRef.current);
           setQueued(frame.queued);
+          setQueue(frame.queue);
           setRunningSince(frame.session.status === 'running' ? Date.now() : null);
           setError(null);
           setConnected(true);
@@ -162,6 +170,7 @@ export const useChatSession = (): UseChatSessionResult => {
         } else if (frame.type === 'session') {
           setSession(frame.session);
           setQueued(frame.queued);
+          setQueue(frame.queue);
         } else if (frame.type === 'error') {
           setError(frame.message);
         } else if (frame.type === 'reverted') {
@@ -216,6 +225,8 @@ export const useChatSession = (): UseChatSessionResult => {
       setEvents([]);
       setSession(null);
       setRunningSince(null);
+      setQueued(0);
+      setQueue([]);
       setRestoredPrompt(null);
       setQuestionAnswers({});
       open({ cwd: params.cwd, selection: params.selection });
@@ -227,6 +238,30 @@ export const useChatSession = (): UseChatSessionResult => {
     const ws = wsRef.current;
     if (!ws) return false;
     return sendChatFrame(ws, { type: 'send', text, images, selection });
+  }, []);
+
+  const steer = React.useCallback((text: string, images: string[]): boolean => {
+    const ws = wsRef.current;
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'steer', text, images });
+  }, []);
+
+  const queueRemove = React.useCallback((id: string): boolean => {
+    const ws = wsRef.current;
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'queue_remove', id });
+  }, []);
+
+  const queueEdit = React.useCallback((id: string, text: string): boolean => {
+    const ws = wsRef.current;
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'queue_edit', id, text });
+  }, []);
+
+  const queueSteer = React.useCallback((id: string): boolean => {
+    const ws = wsRef.current;
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'queue_steer', id });
   }, []);
 
   const interrupt = React.useCallback(() => {
@@ -297,6 +332,7 @@ export const useChatSession = (): UseChatSessionResult => {
     rows,
     chatState,
     queued,
+    queue,
     connected,
     error,
     runningSince,
@@ -305,6 +341,10 @@ export const useChatSession = (): UseChatSessionResult => {
     open,
     restart,
     send,
+    steer,
+    queueRemove,
+    queueEdit,
+    queueSteer,
     interrupt,
     resolvePermission,
     sendAnswer,

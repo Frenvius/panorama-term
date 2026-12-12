@@ -7,10 +7,13 @@ import React from 'react';
 import { getChatCatalog, getChatPrefs, postChatPrefs } from '~/adapter/chatSession/chatSession.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import PromptBar from '~/components/commons/PromptBar';
-import { useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
+import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
+import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
 import { chatDiffStat } from '~/usecase/util/chatFormat';
+import { getBinding, matchCombo } from '~/usecase/util/keybindings';
 import ChatLog from './ChatLog';
+import ChatQueue from './ChatQueue';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
@@ -29,7 +32,7 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
-  const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, sendAnswer, revert, close, viewingSubagent, viewSubagent, questionAnswers } =
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, close, viewingSubagent, viewSubagent, questionAnswers } =
     useChatSession();
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
@@ -85,6 +88,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       onPatchTile({ chatSessionId: session.id, autoTitle: session.title, chatProvider: session.provider });
     }
   }, [session, tile.chatSessionId, tile.autoTitle, tile.chatProvider, onPatchTile]);
+
+  React.useEffect(() => {
+    if (restoredPrompt === null) return;
+    controllerRef.current?.setPromptText(restoredPrompt);
+  }, [restoredPrompt]);
 
   const changeSelection = React.useCallback((patch: Partial<ChatAgentSelection>) => {
     setSelection((prev) => {
@@ -251,7 +259,6 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     toggleFavorite,
     session,
     chatState,
-    queued,
     pendingPermissionId,
     lastCost,
     send: sendMessage,
@@ -261,9 +268,21 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     viewSubagent
   });
 
+  const onTileKeyDownCapture = (e: React.KeyboardEvent) => {
+    if (session?.status !== 'running') return;
+    if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
+    if (!matchCombo(e.nativeEvent, getBinding('chat.steer'))) return;
+    const draft = controllerRef.current?.getPrompt();
+    if (!draft || isDraftEmpty(draft)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    steer(draft.text.replace(IMAGE_MARKER_RE, '').trim(), draft.images);
+    controllerRef.current?.setPromptText('');
+  };
+
   const onTileKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement;
-    if (target.closest('[data-chat-composer]') || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+    if (target.closest('[data-chat-composer]') || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
     const key = e.key;
     if (key === 'k' || key === 'ArrowUp') {
       e.preventDefault();
@@ -386,10 +405,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   };
 
   return (
-    <div className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onPointerDown={onPointerDown}>
+    <div className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onKeyDownCapture={onTileKeyDownCapture} onPointerDown={onPointerDown}>
       <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} scrollToBottomRef={scrollToBottomRef} />
       <ChatStatus chat={context} accountLabel={accountLabel} />
       {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}
+      <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
       <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
     </div>
   );
