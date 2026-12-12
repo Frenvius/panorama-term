@@ -46,6 +46,7 @@ const buildDisplayItems = (rows: ChatLogRow[]): DisplayItem[] => {
   };
 
   for (const row of rows) {
+    if (row.kind === 'reasoning' && !row.text?.trim()) continue;
     if (row.kind === 'tool' && row.status === 'ok' && isCollapsibleToolKind(row.toolKind)) {
       groupBuf.push(row);
     } else {
