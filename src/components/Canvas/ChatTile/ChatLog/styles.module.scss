@@ -6,7 +6,7 @@
   padding: 8px 0;
   position: relative;
 
-  > * + * {
+  > * + *:not(.virtualList) {
     margin-top: 4px;
   }
 
@@ -31,6 +31,19 @@
   &::-webkit-scrollbar-button {
     display: none;
   }
+}
+
+.virtualList {
+  position: relative;
+  width: 100%;
+}
+
+.virtualItem {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-top: 4px;
 }
 
 .toolGroup {

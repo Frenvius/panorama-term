@@ -13,6 +13,12 @@
   white-space: pre-wrap;
 }
 
+.ctx {
+  display: flex;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}
+
 .add {
   background: var(--chat-diff-add-bg);
 

@@ -4,14 +4,16 @@ import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import React from 'react';
 import { Copy, ChevronRight } from 'lucide-react';
 
+import UserImage from '../UserImage';
+import InlineDiff from '../InlineDiff';
+import styles from './styles.module.scss';
 import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
-import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
+import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
 import { toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
-import UserImage from '../UserImage';
-import InlineDiff from '../InlineDiff';
+import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import {
   DECISION_LABEL,
   fileEditDiffs,
@@ -20,16 +22,15 @@ import {
   turnFooterLabel,
   turnFooterTooltip
 } from '../../constants';
-import styles from './styles.module.scss';
 
 interface LogRowProps {
   row: ChatLogRow;
   cwd: string;
   selected: boolean;
   expanded: boolean;
-  onSelect: () => void;
-  onToggleExpand: () => void;
-  onCopy: () => void;
+  onSelect: (id: string) => void;
+  onToggleExpand: (id: string) => void;
+  onCopy: (row: ChatLogRow) => void;
   onResolve: (decision: ChatPermissionWireDecision) => void;
 }
 
@@ -48,9 +49,28 @@ const SLOTS = {
   )
 };
 
-const MarkdownText = ({ text }: { text: string }) => {
+interface MarkdownBlockProps {
+  text: string;
+}
+
+interface MarkdownTextProps {
+  text: string;
+}
+
+const MarkdownBlock = React.memo(({ text }: MarkdownBlockProps) => {
   const nodes = React.useMemo(() => renderMarkdown(text, SLOTS), [text]);
-  return <div className={styles.markdown}>{nodes}</div>;
+  return <>{nodes}</>;
+});
+
+const MarkdownText = ({ text }: MarkdownTextProps) => {
+  const blocks = React.useMemo(() => splitMarkdownBlocks(text), [text]);
+  return (
+    <div className={styles.markdown}>
+      {blocks.map((block, index) => (
+        <MarkdownBlock key={`${index}:${block}`} text={block} />
+      ))}
+    </div>
+  );
 };
 
 const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy, onResolve }: LogRowProps) => {
@@ -59,13 +79,15 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
 
   const copyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    onCopy();
+    onCopy(row);
   };
+
+  const selectClick = () => onSelect(row.id);
 
   const toggleExpandClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    onSelect();
-    onToggleExpand();
+    onSelect(row.id);
+    onToggleExpand(row.id);
   };
 
   const resolveAllow = (e: React.MouseEvent) => {
@@ -85,7 +107,7 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
 
   const toggleDiffClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    onSelect();
+    onSelect(row.id);
     setDiffHidden((hidden) => !hidden);
   };
 
@@ -306,7 +328,7 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
   }
 
   return (
-    <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={onSelect}>
+    <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={selectClick}>
       {content}
       <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
         <Copy size={12} strokeWidth={2} />
@@ -315,4 +337,4 @@ const LogRow = ({ row, cwd, selected, expanded, onSelect, onToggleExpand, onCopy
   );
 };
 
-export default LogRow;
+export default React.memo(LogRow);
