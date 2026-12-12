@@ -1,5 +1,5 @@
-import type { ChatEffort, ChatPermissionMode, ChatProvider, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
-import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatEffort, ChatPermissionMode, ChatProvider, ChatTodoStatus, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
+import type { ChatCheckpoint, ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { AntigravityLogo, CodexLogo } from '~/components/commons/AgentIcons';
@@ -29,6 +29,12 @@ export const TOOL_GLYPHS: Record<Extract<ChatToolKind, string>, string> = {
 };
 
 export const toolGlyph = (kind: ChatToolKind): string => (typeof kind === 'string' ? TOOL_GLYPHS[kind] : '*');
+
+export const TODO_GLYPHS: Record<ChatTodoStatus, string> = {
+  pending: '○',
+  in_progress: '●',
+  completed: '✓'
+};
 
 export const EFFORTS: { value: ChatEffort; label: string; tone: string }[] = [
   { value: 'low', label: 'Low', tone: 'success' },
@@ -91,8 +97,14 @@ export const turnFooterTooltip = (row: Extract<ChatLogRow, { kind: 'turn' }>): s
     } else {
       parts.push(`rate limit ${pct}%`);
     }
+    if (row.rateLimit.sevenDay !== null) parts.push(`7d ${Math.round(row.rateLimit.sevenDay.utilization * 100)}%`);
   }
   return parts.join(' · ');
+};
+
+export const checkpointLabel = (checkpoint: ChatCheckpoint): string => {
+  const fileWord = checkpoint.files === 1 ? 'file' : 'files';
+  return `+${checkpoint.added} -${checkpoint.removed} in ${checkpoint.files} ${fileWord}`;
 };
 
 export const interruptedFooterLabel = (row: Extract<ChatLogRow, { kind: 'interrupted' }>): string => {
@@ -150,5 +162,15 @@ export const rowCopyText = (row: ChatLogRow): string => {
       return interruptedFooterLabel(row);
     case 'error':
       return row.message;
+    case 'todo':
+      return row.items.map((item) => `${item.status === 'completed' ? 'x' : ' '} ${item.text}`).join('\n');
+    case 'plan':
+      return row.text;
+    case 'compacted':
+      return 'context compacted';
+    case 'notice':
+      return row.text;
+    case 'question':
+      return row.questions.map((question) => question.question).join('\n');
   }
 };

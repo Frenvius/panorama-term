@@ -1,5 +1,8 @@
-import type { ChatToolKind } from '~/domain/interfaces/chatSession.interface';
+import type { DiffLine } from '~/usecase/util/chatDiff';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatErrorClass, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
+
+import { MAX_DIFF_ROWS } from '~/usecase/util/chatDiff';
 
 export interface ChatDiffStat {
   added: number;
@@ -169,3 +172,26 @@ export const chatDiffStat = (rows: ChatLogRow[]): ChatDiffStat =>
     const part = editDiff((row.input && typeof row.input === 'object' ? row.input : {}) as Record<string, unknown>);
     return { added: sum.added + part.added, removed: sum.removed + part.removed };
   }, { added: 0, removed: 0 });
+
+const PATCH_SKIP_PREFIXES = ['diff --git', 'index ', '--- ', '+++ ', '@@', '\\', 'old mode', 'new mode', 'similarity ', 'dissimilarity ', 'rename '];
+
+export const patchDiffLines = (patch: string, maxRows: number = MAX_DIFF_ROWS): { lines: DiffLine[]; overflow: number } => {
+  const lines: DiffLine[] = [];
+  for (const line of patch.split('\n')) {
+    if (line.length === 0 || PATCH_SKIP_PREFIXES.some((prefix) => line.startsWith(prefix))) continue;
+    const kind = line[0] === '+' ? '+' : line[0] === '-' ? '-' : ' ';
+    lines.push({ kind, text: line.slice(1) });
+  }
+  const overflow = Math.max(0, lines.length - maxRows);
+  return { lines: lines.slice(0, maxRows), overflow };
+};
+
+export const errorHint = (errorClass: ChatErrorClass | null, resetsAt: number | null): string => {
+  if (errorClass === 'usage_limit' && resetsAt !== null) {
+    const resets = new Date(resetsAt * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+    return `resets ${resets}`;
+  }
+  if (errorClass === 'prompt_too_long') return 'context too long - compact to continue';
+  if (errorClass === 'auth') return 'sign in again to continue';
+  return '';
+};

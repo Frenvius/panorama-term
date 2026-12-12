@@ -3,8 +3,10 @@ import { expect, test } from 'bun:test';
 import {
   chatDiffStat,
   buildGroupSummary,
+  errorHint,
   formatDuration,
   isCollapsibleToolKind,
+  patchDiffLines,
   toolMainArg,
   toolResultSummary
 } from './chatFormat';
@@ -132,4 +134,32 @@ test('mcp and image tool kinds do not crash summaries or collapsing', () => {
   expect(isCollapsibleToolKind(mcp)).toBe(true);
   expect(isCollapsibleToolKind('image')).toBe(true);
   expect(buildGroupSummary([mcp, mcp, 'image'], false)).toBe('Called srv 2 times, called 1 tool');
+});
+
+test('patchDiffLines strips git headers and keeps body lines', () => {
+  const patch = [
+    'diff --git a/x.txt b/x.txt',
+    'index 1234567..89abcde 100644',
+    '--- a/x.txt',
+    '+++ b/x.txt',
+    '@@ -1,2 +1,3 @@',
+    ' ctx',
+    '-old',
+    '+new',
+    '\\ No newline at end of file'
+  ].join('\n');
+  expect(patchDiffLines(patch)).toEqual({ lines: [{ kind: ' ', text: 'ctx' }, { kind: '-', text: 'old' }, { kind: '+', text: 'new' }], overflow: 0 });
+});
+
+test('patchDiffLines caps rows and reports overflow', () => {
+  const patch = Array.from({ length: 5 }, (_, i) => `+line${i}`).join('\n');
+  expect(patchDiffLines(patch, 3)).toEqual({ lines: [{ kind: '+', text: 'line0' }, { kind: '+', text: 'line1' }, { kind: '+', text: 'line2' }], overflow: 2 });
+});
+
+test('errorHint covers usage limit, long prompt and auth', () => {
+  expect(errorHint('usage_limit', 0)).toContain('resets');
+  expect(errorHint('usage_limit', null)).toBe('');
+  expect(errorHint('prompt_too_long', null)).toBe('context too long - compact to continue');
+  expect(errorHint('auth', null)).toBe('sign in again to continue');
+  expect(errorHint(null, null)).toBe('');
 });

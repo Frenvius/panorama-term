@@ -53,23 +53,102 @@ describe('buildChatRows row identity', () => {
 });
 
 describe('buildChatRows new event types', () => {
-  test('ignores todo, plan, compaction and notice events', () => {
-    const events: ChatSessionEvent[] = [
-      { type: 'user_message', text: 'hi', images: [] },
-      { type: 'todo_list', items: [{ text: 'a', status: 'pending' }] },
-      { type: 'proposed_plan', text: 'plan' },
-      { type: 'compacted', trigger: 'auto', pre_tokens: 1 },
-      { type: 'notice', text: 'n' }
-    ];
-    expect(buildChatRows(events)).toHaveLength(1);
-  });
-
   test('tolerates mcp and image tool kinds', () => {
     const events: ChatSessionEvent[] = [
       { type: 'tool_call', call_id: 'c1', kind: { mcp: { server: 's', tool: 't' } }, title: 't', input: {} },
       { type: 'tool_call', call_id: 'c2', kind: 'image', title: 'img', input: {} }
     ];
     expect(buildChatRows(events)).toHaveLength(2);
+  });
+
+  test('renders todo, plan, compacted and notice rows', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'user_message', text: 'hi', images: [] },
+      { type: 'todo_list', items: [{ text: 'a', status: 'pending' }] },
+      { type: 'proposed_plan', text: 'plan' },
+      { type: 'compacted', trigger: 'auto', pre_tokens: 1500 },
+      { type: 'notice', text: 'n' }
+    ];
+    expect(buildChatRows(events)).toEqual([
+      { id: 'u0', kind: 'user', text: 'hi', images: [], turn: 0 },
+      { id: 'td0', kind: 'todo', items: [{ text: 'a', status: 'pending' }] },
+      { id: 'pl0', kind: 'plan', text: 'plan' },
+      { id: 'c3', kind: 'compacted', trigger: 'auto', preTokens: 1500 },
+      { id: 'n4', kind: 'notice', text: 'n' }
+    ]);
+  });
+
+  test('todo and plan update in place with latest wins', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'user_message', text: 'hi', images: [] },
+      { type: 'todo_list', items: [{ text: 'a', status: 'pending' }, { text: 'b', status: 'pending' }] },
+      { type: 'todo_list', items: [{ text: 'a', status: 'completed' }, { text: 'b', status: 'in_progress' }] },
+      { type: 'proposed_plan', text: 'first' },
+      { type: 'proposed_plan', text: 'second' }
+    ];
+    const rows = buildChatRows(events);
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toMatchObject({ id: 'td0', kind: 'todo', items: [{ text: 'a', status: 'completed' }, { text: 'b', status: 'in_progress' }] });
+    expect(rows[2]).toMatchObject({ id: 'pl0', kind: 'plan', text: 'second' });
+  });
+
+  test('todo row keeps identity when untouched rows change', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'user_message', text: 'hi', images: [] },
+      { type: 'todo_list', items: [{ text: 'a', status: 'pending' }] }
+    ];
+    const before = buildChatRows(events);
+    const after = buildChatRows(appendChatEvent(events, { type: 'assistant_text_delta', message_id: 'm1', text: 'Hello' }));
+    expect(after.length).toBe(before.length + 1);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+  });
+
+  test('question rows toggle resolved on question_resolved', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'question_requested', request_id: 'q1', questions: [{ question: 'Which?', header: 'Pick', multi_select: false }] },
+      { type: 'question_resolved', request_id: 'q1' }
+    ];
+    expect(buildChatRows(events)).toEqual([
+      { id: 'qq1', kind: 'question', requestId: 'q1', questions: [{ question: 'Which?', header: 'Pick', multi_select: false }], resolved: true }
+    ]);
+  });
+
+  test('error rows carry class and reset time', () => {
+    const events: ChatSessionEvent[] = [{ type: 'error', message: 'limited', class: 'usage_limit', resets_at: 100 }];
+    expect(buildChatRows(events)).toEqual([{ id: 'e0', kind: 'error', message: 'limited', errorClass: 'usage_limit', resetsAt: 100 }]);
+  });
+
+  test('rate limit keeps the seven day window on the turn row', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'turn_completed', usage: null, cost_usd: null },
+      { type: 'rate_limit', utilization: 0.5, resets_at: 10, seven_day: { utilization: 0.2, resets_at: 20 } }
+    ];
+    const rows = buildChatRows(events);
+    expect(rows[0]).toMatchObject({
+      kind: 'turn',
+      rateLimit: { utilization: 0.5, resetsAt: 10, sevenDay: { utilization: 0.2, resets_at: 20 } }
+    });
+  });
+
+  test('checkpoint attaches to its turn row', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'user_message', text: 'hi', images: [] },
+      { type: 'turn_completed', usage: null, cost_usd: null },
+      { type: 'checkpoint', turn: 0, files: 2, added: 5, removed: 1 }
+    ];
+    const rows = buildChatRows(events);
+    expect(rows[1]).toMatchObject({ kind: 'turn', turn: 0, checkpoint: { turn: 0, files: 2, added: 5, removed: 1 } });
+  });
+
+  test('checkpoint arriving before the turn row is attached on creation', () => {
+    const events: ChatSessionEvent[] = [
+      { type: 'user_message', text: 'hi', images: [] },
+      { type: 'checkpoint', turn: 0, files: 1, added: 2, removed: 0 },
+      { type: 'turn_completed', usage: null, cost_usd: null }
+    ];
+    const rows = buildChatRows(events);
+    expect(rows[1]).toMatchObject({ kind: 'turn', turn: 0, checkpoint: { turn: 0, files: 1, added: 2, removed: 0 } });
   });
 });
 

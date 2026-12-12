@@ -1,4 +1,4 @@
-import type { ChatAgentSelection, ChatCatalog, ChatProvider, ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatCatalog, ChatPermissionMode, ChatProvider, ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
@@ -29,7 +29,7 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
-  const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, close, viewingSubagent, viewSubagent } =
+  const { rows, session, chatState, queued, connected, error, runningSince, open, restart, send, interrupt, resolvePermission, sendAnswer, revert, close, viewingSubagent, viewSubagent, questionAnswers } =
     useChatSession();
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
@@ -38,6 +38,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const [selectedRowId, setSelectedRowId] = React.useState<string | null>(null);
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   const [prefsReady, setPrefsReady] = React.useState(false);
+  const [revertRowId, setRevertRowId] = React.useState<string | null>(null);
 
   const controllerRef = React.useRef<PromptEditorController | null>(null);
   const scrollToBottomRef = React.useRef<(() => void) | null>(null);
@@ -136,7 +137,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const toggleExpandSelected = React.useCallback(() => {
     if (!selectedRowId) return;
     const row = rows.find((r) => r.id === selectedRowId);
-    if (!row || row.kind !== 'tool') return;
+    if (!row) return;
+    const expandable = row.kind === 'tool' || (row.kind === 'turn' && row.checkpoint !== null && row.checkpoint.files > 0);
+    if (!expandable) return;
     setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(row.id)) next.delete(row.id);
@@ -162,20 +165,43 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     controllerRef.current?.focus(false);
   }, []);
 
-  const pendingPermissionId = React.useMemo(() => {
+  const pendingPermissionRow = React.useMemo(() => {
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (row.kind === 'permission' && row.decision === null) return row.requestId;
+      if (row.kind === 'permission' && row.decision === null) return row;
     }
     return null;
   }, [rows]);
 
+  const pendingPermissionId = pendingPermissionRow?.requestId ?? null;
+
   const resolvePending = React.useCallback(
-    (decision: ChatPermissionWireDecision) => {
+    (decision: ChatPermissionWireDecision, mode?: ChatPermissionMode, message?: string) => {
       if (!pendingPermissionId) return;
-      resolvePermission(pendingPermissionId, decision);
+      resolvePermission(pendingPermissionId, decision, mode, message);
     },
     [pendingPermissionId, resolvePermission]
+  );
+
+  const startRevert = React.useCallback(() => {
+    if (revertRowId !== null) {
+      setRevertRowId(null);
+      return;
+    }
+    if (session?.status === 'running') return;
+    const row = rows.find((r) => r.id === selectedRowId);
+    if (!row || row.kind !== 'user') return;
+    setRevertRowId(row.id);
+  }, [revertRowId, session, rows, selectedRowId]);
+
+  const cancelRevert = React.useCallback(() => setRevertRowId(null), []);
+
+  const confirmRevert = React.useCallback(
+    (turn: number, restore: 'files' | 'conversation' | 'both') => {
+      revert(turn, restore);
+      setRevertRowId(null);
+    },
+    [revert]
   );
 
   const lastCost = React.useMemo(() => {
@@ -259,14 +285,20 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       focusComposer();
       return;
     }
+    if (key === 'r') {
+      e.preventDefault();
+      startRevert();
+      return;
+    }
     if (key === 'y') {
       e.preventDefault();
-      resolvePending('allow');
+      resolvePending('allow', pendingPermissionRow?.title === 'ExitPlanMode' ? 'accept_edits' : undefined);
       return;
     }
     if (key === 'a') {
       e.preventDefault();
-      resolvePending('allowForSession');
+      if (pendingPermissionRow?.title === 'ExitPlanMode') resolvePending('allow', 'ask');
+      else resolvePending('allowForSession');
       return;
     }
     if (key === 'n') {
@@ -275,6 +307,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       return;
     }
     if (key === 'Escape') {
+      if (revertRowId !== null) {
+        e.preventDefault();
+        cancelRevert();
+        return;
+      }
       if (session?.status === 'running') {
         e.preventDefault();
         interrupt();
@@ -333,7 +370,13 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     expandedIds,
     lastCost,
     pendingPermissionId,
+    revertRowId,
+    questionAnswers,
     resolvePending,
+    sendAnswer,
+    revert: confirmRevert,
+    startRevert,
+    cancelRevert,
     changeSelection,
     toggleFavorite,
     selectRow,
