@@ -35,6 +35,8 @@ enum ClientFrame {
         selection: Option<SelectionWire>,
         #[serde(default)]
         resume: Option<ResumeWire>,
+        #[serde(default, rename = "afterSeq")]
+        after_seq: Option<u64>,
     },
     Send {
         text: String,
@@ -149,7 +151,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                     }
                 };
                 match frame {
-                    ClientFrame::Open { session_id, cwd, selection, resume } => {
+                    ClientFrame::Open { session_id, cwd, selection, resume, after_seq } => {
                         let Some(mgr) = manager() else {
                             send_error(&mut tx, "chat sessions unavailable".to_string()).await;
                             continue;
@@ -186,6 +188,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             cwd: cwd_path,
                             selection: parsed_selection,
                             resume: resume.map(|resume| (resume.provider, resume.provider_session_id)),
+                            after_seq,
                         };
                         match tokio::task::spawn_blocking(move || mgr.open(request)).await {
                             Ok(Ok(outcome)) => {
@@ -196,6 +199,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                                     "session": outcome.session,
                                     "events": outcome.events,
                                     "queued": outcome.queued,
+                                    "full": outcome.full,
                                 });
                                 if tx.send(Message::Text(snapshot.to_string())).await.is_err() {
                                     break;

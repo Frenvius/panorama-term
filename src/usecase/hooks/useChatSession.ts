@@ -2,7 +2,8 @@ import type {
   ChatAgentSelection,
   ChatProvider,
   ChatSession,
-  ChatSessionEvent
+  ChatSessionEvent,
+  ChatWireEvent
 } from '~/domain/interfaces/chatSession.interface';
 import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/chatSession.converter';
 
@@ -39,6 +40,19 @@ export interface UseChatSessionResult {
 
 const MAX_RECONNECT_DELAY = 15000;
 
+const deriveStamps = (wires: ChatWireEvent[]): TurnStamp[] => {
+  const stamps: TurnStamp[] = [];
+  let startAt: number | null = null;
+  for (const wire of wires) {
+    if (wire.event.type === 'turn_started') startAt = wire.at ?? null;
+    if (wire.event.type === 'turn_completed' || wire.event.type === 'turn_interrupted') {
+      stamps.push({ startedAt: startAt, completedAt: wire.at ?? null });
+      startAt = null;
+    }
+  }
+  return stamps;
+};
+
 export const useChatSession = (): UseChatSessionResult => {
   const [session, setSession] = React.useState<ChatSession | null>(null);
   const [events, setEvents] = React.useState<ChatSessionEvent[]>([]);
@@ -58,6 +72,43 @@ export const useChatSession = (): UseChatSessionResult => {
   const stampsRef = React.useRef<TurnStamp[]>([]);
   const turnStartTimeRef = React.useRef<number | null>(null);
   const lastSeqRef = React.useRef(0);
+  const pendingRef = React.useRef<ChatSessionEvent[]>([]);
+  const rafRef = React.useRef<number | null>(null);
+
+  const flushPending = React.useCallback(() => {
+    rafRef.current = null;
+    const batch = pendingRef.current;
+    if (batch.length === 0) return;
+    pendingRef.current = [];
+    setEvents((prev) => batch.reduce(appendChatEvent, prev));
+    let nextStamps = stampsRef.current;
+    let running: number | null | undefined;
+    for (const event of batch) {
+      if (event.type === 'turn_started') {
+        turnStartTimeRef.current = Date.now();
+        running = Date.now();
+      }
+      if (event.type === 'turn_completed' || event.type === 'turn_interrupted') {
+        nextStamps = [...nextStamps, { startedAt: turnStartTimeRef.current, completedAt: Date.now() }];
+        turnStartTimeRef.current = null;
+        running = null;
+      }
+      if (event.type === 'exited') running = null;
+    }
+    if (nextStamps !== stampsRef.current) {
+      stampsRef.current = nextStamps;
+      setStamps(nextStamps);
+    }
+    if (running !== undefined) setRunningSince(running);
+  }, []);
+
+  const cancelPending = React.useCallback(() => {
+    if (rafRef.current != null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    pendingRef.current = [];
+  }, []);
 
   const connect = React.useCallback(() => {
     const params = paramsRef.current;
@@ -66,47 +117,39 @@ export const useChatSession = (): UseChatSessionResult => {
     const ws = openChatSessionConnection({
       onFrame: (frame) => {
         if (frame.type === 'snapshot') {
+          flushPending();
           setSession(frame.session);
           sessionIdRef.current = frame.session.id;
-          setEvents(frame.events.map((wire) => wire.event));
-          lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), 0);
+          if (frame.full) {
+            setEvents(frame.events.map((wire) => wire.event));
+            stampsRef.current = deriveStamps(frame.events);
+            setStamps(stampsRef.current);
+          } else {
+            const fresh = frame.events.filter((wire) => wire.seq == null || wire.seq > lastSeqRef.current);
+            setEvents((prev) => fresh.map((wire) => wire.event).reduce(appendChatEvent, prev));
+            const derived = deriveStamps(fresh);
+            if (derived.length > 0) {
+              stampsRef.current = [...stampsRef.current, ...derived];
+              setStamps(stampsRef.current);
+            }
+          }
+          lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), lastSeqRef.current);
           setQueued(frame.queued);
           setRunningSince(frame.session.status === 'running' ? Date.now() : null);
           setError(null);
           setConnected(true);
           attemptRef.current = 0;
-          const derived: TurnStamp[] = [];
-          let startAt: number | null = null;
+        } else if (frame.type === 'events') {
           for (const wire of frame.events) {
-            if (wire.event.type === 'turn_started') startAt = wire.at ?? null;
-            if (wire.event.type === 'turn_completed' || wire.event.type === 'turn_interrupted') {
-              derived.push({ startedAt: startAt, completedAt: wire.at ?? null });
-              startAt = null;
+            if (wire.seq != null) {
+              if (wire.seq <= lastSeqRef.current) continue;
+              lastSeqRef.current = wire.seq;
             }
+            pendingRef.current.push(wire.event);
           }
-          stampsRef.current = derived;
-          setStamps(derived);
-        } else if (frame.type === 'event') {
-          if (frame.seq != null) {
-            if (frame.seq <= lastSeqRef.current) return;
-            lastSeqRef.current = frame.seq;
+          if (pendingRef.current.length > 0 && rafRef.current == null) {
+            rafRef.current = requestAnimationFrame(flushPending);
           }
-          setEvents((prev) => {
-            const next = appendChatEvent(prev, frame.event);
-            if (frame.event.type === 'turn_started') {
-              turnStartTimeRef.current = Date.now();
-              setRunningSince(Date.now());
-            }
-            if (frame.event.type === 'turn_completed' || frame.event.type === 'turn_interrupted') {
-              const stamp: TurnStamp = { startedAt: turnStartTimeRef.current, completedAt: Date.now() };
-              stampsRef.current = [...stampsRef.current, stamp];
-              setStamps(stampsRef.current);
-              setRunningSince(null);
-              turnStartTimeRef.current = null;
-            }
-            if (frame.event.type === 'exited') setRunningSince(null);
-            return next;
-          });
         } else if (frame.type === 'session') {
           setSession(frame.session);
           setQueued(frame.queued);
@@ -131,10 +174,11 @@ export const useChatSession = (): UseChatSessionResult => {
         sessionId: sessionIdRef.current ?? params.sessionId,
         cwd: params.cwd,
         selection: params.selection,
-        resume: params.resume
+        resume: params.resume,
+        afterSeq: lastSeqRef.current > 0 ? lastSeqRef.current : undefined
       });
     };
-  }, []);
+  }, [flushPending]);
 
   const open = React.useCallback(
     (params: ChatOpenParams) => {
@@ -153,6 +197,7 @@ export const useChatSession = (): UseChatSessionResult => {
   const restart = React.useCallback(
     (params: ChatOpenParams) => {
       if (wsRef.current) sendChatFrame(wsRef.current, { type: 'stop' });
+      cancelPending();
       sessionIdRef.current = null;
       lastSeqRef.current = 0;
       stampsRef.current = [];
@@ -162,7 +207,7 @@ export const useChatSession = (): UseChatSessionResult => {
       setRunningSince(null);
       open({ cwd: params.cwd, selection: params.selection });
     },
-    [open]
+    [open, cancelPending]
   );
 
   const send = React.useCallback((text: string, images: string[], selection: ChatAgentSelection): boolean => {
@@ -191,19 +236,21 @@ export const useChatSession = (): UseChatSessionResult => {
 
   const close = React.useCallback(() => {
     closedRef.current = true;
+    cancelPending();
     if (timerRef.current) clearTimeout(timerRef.current);
     if (wsRef.current) wsRef.current.close();
-  }, []);
+  }, [cancelPending]);
 
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       closedRef.current = true;
+      cancelPending();
       if (timerRef.current) clearTimeout(timerRef.current);
       if (wsRef.current) wsRef.current.close();
     };
-  }, []);
+  }, [cancelPending]);
 
   const chatState = React.useMemo(() => foldChatState(events), [events]);
   const [viewingSubagentRaw, setViewingSubagent] = React.useState('');

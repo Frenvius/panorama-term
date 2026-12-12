@@ -242,6 +242,7 @@ async fn chat_sessions_queue_flushes_through_restart_and_resume() {
             cwd: dir.join("cwd"),
             selection: Some(selection(Provider::Claude, Some("acct-a"))),
             resume: None,
+            after_seq: None,
         })
         .unwrap();
     let id = outcome.session.id;
@@ -293,6 +294,7 @@ async fn chat_sessions_interrupt_reaches_driver_and_idles_session() {
             cwd: dir.join("cwd"),
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
+            after_seq: None,
         })
         .unwrap();
     let id = outcome.session.id;
@@ -336,6 +338,7 @@ async fn chat_sessions_provider_switch_parks_thread_and_seeds_handoff() {
             cwd: dir.join("cwd"),
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
+            after_seq: None,
         })
         .unwrap();
     let id = outcome.session.id;
@@ -450,6 +453,7 @@ async fn chat_sessions_snapshot_carries_commands_context_subagents_and_shells() 
             cwd: dir.join("cwd"),
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
+            after_seq: None,
         })
         .unwrap();
     let id = outcome.session.id;
@@ -484,6 +488,76 @@ async fn chat_sessions_snapshot_carries_commands_context_subagents_and_shells() 
     );
     assert_eq!(session.subagents[0].id, "s1");
     assert_eq!(session.shells[0].command, "sleep 1 && echo ok");
+
+    mgr.stop(id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+#[tokio::test]
+async fn chat_sessions_open_with_after_seq_replays_only_the_gap() {
+    let dir = test_dir("cursor");
+    let state = Arc::new(FakeState::default());
+    let mgr = ChatSessions::open_with_starter(
+        dir.clone(),
+        fake_starter(state.clone(), None, None, false),
+    )
+    .unwrap();
+
+    let outcome = mgr
+        .open(OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            selection: Some(selection(Provider::Claude, None)),
+            resume: None,
+            after_seq: None,
+        })
+        .unwrap();
+    let id = outcome.session.id;
+
+    mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
+    wait_until(|| {
+        status_of(&mgr, id) == SessionStatus::Running && state.inputs.lock().unwrap().len() == 1
+    })
+    .await;
+    wait_until(|| status_of(&mgr, id) == SessionStatus::Idle).await;
+
+    let full = mgr
+        .open(OpenRequest {
+            session_id: Some(id),
+            cwd: dir.join("cwd"),
+            selection: None,
+            resume: None,
+            after_seq: None,
+        })
+        .unwrap();
+    assert!(full.full);
+    assert_eq!(full.events.len(), 3);
+
+    let gap = mgr
+        .open(OpenRequest {
+            session_id: Some(id),
+            cwd: dir.join("cwd"),
+            selection: None,
+            resume: None,
+            after_seq: Some(1),
+        })
+        .unwrap();
+    assert!(!gap.full);
+    assert_eq!(
+        gap.events.iter().map(|event| event.seq).collect::<Vec<u64>>(),
+        vec![2, 3]
+    );
+
+    let fresh = mgr
+        .open(OpenRequest {
+            session_id: Some(id),
+            cwd: dir.join("cwd"),
+            selection: None,
+            resume: None,
+            after_seq: Some(3),
+        })
+        .unwrap();
+    assert!(!fresh.full);
+    assert!(fresh.events.is_empty());
 
     mgr.stop(id).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
