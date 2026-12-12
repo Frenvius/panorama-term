@@ -19,4 +19,3 @@ sidecar-rs/**/target
 !/docs/PLUGINS.pt-BR.md
 !/docs/REMOTE.md
 !/docs/REMOTE.pt-BR.md
-!/docs/chat-sessions.md
