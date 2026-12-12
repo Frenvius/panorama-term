@@ -164,6 +164,18 @@ impl EventStore {
             .map(|stored| stored.event)
             .collect())
     }
+
+    pub fn truncate_events(
+        &mut self,
+        session_id: SessionId,
+        from_seq: u64,
+    ) -> Result<u64, StoreError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM events WHERE session_id = ?1 AND seq >= ?2",
+            params![session_id.to_string(), from_seq],
+        )?;
+        Ok(deleted as u64)
+    }
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
@@ -399,6 +411,49 @@ mod tests {
             vec![1, 2, 3]
         );
         assert_eq!(store.load_events(session.id).unwrap(), events.to_vec());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn truncate_events_deletes_from_seq_onward() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let session = Session {
+            id: SessionId::new(),
+            provider: Provider::Claude,
+            cwd: "project".into(),
+            title: "truncate".into(),
+            provider_session_id: None,
+            model: None,
+            account: None,
+            effort: None,
+            permission_mode: None,
+            parked_threads: Vec::new(),
+            fast: false,
+            commands: Vec::new(),
+            context: None,
+            subagents: Vec::new(),
+            shells: Vec::new(),
+            created_at: 123,
+            status: SessionStatus::Idle,
+        };
+        store.create_session(&session).unwrap();
+        let events = vec![
+            SessionEvent::UserMessage { text: "one".into(), images: vec![] },
+            SessionEvent::TurnStarted,
+            SessionEvent::UserMessage { text: "two".into(), images: vec![] },
+            SessionEvent::TurnCompleted { usage: None, cost_usd: None },
+        ];
+        store.append_events(session.id, &events).unwrap();
+        let deleted = store.truncate_events(session.id, 3).unwrap();
+        assert_eq!(deleted, 2);
+        let remaining = store.load_events(session.id).unwrap();
+        assert_eq!(
+            remaining,
+            vec![events[0].clone(), events[1].clone()]
+        );
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

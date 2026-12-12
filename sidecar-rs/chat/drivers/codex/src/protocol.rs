@@ -234,6 +234,28 @@ pub fn turn_interrupt_request(id: i64, thread_id: &str, turn_id: &str) -> Value 
     })
 }
 
+pub fn thread_turns_list_request(id: i64, thread_id: &str) -> Value {
+    json!({
+        "id": id,
+        "method": "thread/turns/list",
+        "params": {
+            "threadId": thread_id,
+            "sortDirection": "asc",
+        }
+    })
+}
+
+pub fn thread_revert_request(id: i64, thread_id: &str, before_turn_id: &str) -> Value {
+    json!({
+        "id": id,
+        "method": "thread/revert",
+        "params": {
+            "threadId": thread_id,
+            "beforeTurnId": before_turn_id,
+        }
+    })
+}
+
 pub fn approval_response(id: &RequestId, decision: ApprovalDecision) -> Value {
     json!({
         "id": id,

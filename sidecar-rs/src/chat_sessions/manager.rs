@@ -19,6 +19,8 @@ use driver_codex::CodexDriver;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use crate::chat_sessions::checkpoint::{self, CheckpointPhase};
+
 const CHANNEL_CAPACITY: usize = 256;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TITLE_CHARS: usize = 48;
@@ -46,6 +48,17 @@ pub enum Frame {
     Error {
         message: String,
     },
+    Reverted {
+        turn: usize,
+        prompt: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevertTarget {
+    Files,
+    Conversation,
+    Both,
 }
 
 pub type DriverStarter =
@@ -78,6 +91,11 @@ enum StoreCommand {
     LoadStored {
         session_id: SessionId,
         reply: Sender<Result<Vec<StoredEvent>, StoreError>>,
+    },
+    TruncateEvents {
+        session_id: SessionId,
+        from_seq: u64,
+        reply: Option<Sender<Result<u64, StoreError>>>,
     },
 }
 
@@ -114,6 +132,7 @@ struct State {
     in_flight: HashMap<SessionId, u64>,
     turn_queue: HashMap<SessionId, Vec<TurnRequest>>,
     pending_inputs: HashMap<SessionId, Vec<UserInput>>,
+    seed_contexts: HashMap<SessionId, String>,
     next_transition: u64,
     next_generation: u64,
 }
@@ -141,6 +160,7 @@ impl ChatSessions {
             in_flight: HashMap::new(),
             turn_queue: HashMap::new(),
             pending_inputs: HashMap::new(),
+            seed_contexts: HashMap::new(),
             next_transition: 1,
             next_generation: 1,
         };
@@ -294,6 +314,134 @@ impl ChatSessions {
                 self.broadcast_session_locked(&inner, session_id);
             }
         }
+        Ok(())
+    }
+
+    pub fn revert(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        turn: usize,
+        target: RevertTarget,
+    ) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.in_flight.contains_key(&session_id) {
+            return Err("Cannot revert while a turn is running.".to_string());
+        }
+        let session = inner
+            .sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        if matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::AwaitingPermission
+        ) {
+            return Err("Cannot revert while a turn is running.".to_string());
+        }
+        let rows = self.load_stored_rows_blocking(session_id)?;
+        let prompts: Vec<&StoredEvent> = rows
+            .iter()
+            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+            .collect();
+        let Some(user_event) = prompts.get(turn) else {
+            return Err(format!("Turn {turn} has no user message to revert."));
+        };
+        let prompt = match &user_event.event {
+            SessionEvent::UserMessage { text, .. } => text.clone(),
+            _ => String::new(),
+        };
+        let cut_seq = user_event.seq;
+
+        if matches!(target, RevertTarget::Files | RevertTarget::Both) {
+            checkpoint::restore_files(&session.cwd, &session_id, turn)?;
+        }
+
+        let mut session = session;
+        if matches!(target, RevertTarget::Conversation | RevertTarget::Both) {
+            self.truncate_events(session_id, cut_seq)?;
+            let remaining: Vec<SessionEvent> = rows
+                .iter()
+                .filter(|row| row.seq < cut_seq)
+                .map(|row| row.event.clone())
+                .collect();
+            let rolled_back = session.provider == Provider::Codex
+                && inner
+                    .drivers
+                    .get(&session_id)
+                    .is_some_and(|running| running.driver.rollback_conversation(turn).is_ok());
+            if !rolled_back {
+                Self::stop_driver(&mut inner, session_id);
+                session.provider_session_id = None;
+                session
+                    .parked_threads
+                    .retain(|thread| thread.provider != session.provider);
+                let seed = build_handoff(
+                    "This conversation was rewound to an earlier point. What remains, oldest first:",
+                    &remaining,
+                    HANDOFF_TOKEN_BUDGET,
+                );
+                if let Some(seed) = seed {
+                    inner.seed_contexts.insert(session_id, seed);
+                }
+            }
+            let first_prompt = remaining.iter().find_map(|event| match event {
+                SessionEvent::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            session.title = truncate_title(&first_prompt.unwrap_or_default());
+            checkpoint::prune_refs_from(&session.cwd, &session_id, turn);
+        }
+
+        let snapshot = session.clone();
+        self.send_store(StoreCommand::UpdateSession(snapshot));
+        inner.sessions.insert(session_id, session.clone());
+        self.broadcast_session_locked(&inner, session_id);
+        self.broadcast_locked(
+            &inner,
+            session_id,
+            Frame::Reverted { turn, prompt },
+        );
+        let rows = self.load_stored_rows_blocking(session_id)?;
+        let events = rows
+            .iter()
+            .map(|row| WireEvent {
+                seq: Some(row.seq),
+                at: row.at,
+                event: row.event.clone(),
+            })
+            .collect();
+        self.broadcast_locked(&inner, session_id, Frame::Events { events });
+        Ok(())
+    }
+
+    pub fn turn_diff(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        turn: usize,
+    ) -> Result<String, String> {
+        let cwd = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner
+                .sessions
+                .get(&session_id)
+                .map(|session| session.cwd.clone())
+                .ok_or_else(|| format!("session not found: {session_id}"))?
+        };
+        let diff = checkpoint::turn_diff(&cwd, &session_id, turn)?;
+        serde_json::to_string(&diff).map_err(|error| error.to_string())
+    }
+
+    fn truncate_events(&self, session_id: SessionId, from_seq: u64) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::TruncateEvents {
+            session_id,
+            from_seq,
+            reply: Some(reply_tx),
+        });
+        reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -590,6 +738,15 @@ impl ChatSessions {
     }
 
     fn send_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, input: UserInput) {
+        self.capture_turn_start(inner, session_id);
+        let input = match inner.seed_contexts.remove(&session_id) {
+            Some(seed) => UserInput {
+                text: with_handoff(&seed, &input.text),
+                images: input.images,
+                selection: input.selection,
+            },
+            None => input,
+        };
         let input = if let Some(running) = inner.drivers.get(&session_id) {
             match running.driver.send(input.clone()) {
                 Ok(()) => return,
@@ -841,6 +998,15 @@ impl ChatSessions {
             self.broadcast_session_locked(&inner, session_id);
         }
 
+        if batch.iter().any(|event| {
+            matches!(
+                event,
+                SessionEvent::TurnCompleted { .. } | SessionEvent::TurnInterrupted
+            )
+        }) {
+            self.capture_turn_checkpoint(&inner, session_id);
+        }
+
         if matches!(updated_status, Some(SessionStatus::Idle)) {
             self.flush_queued_turns(&mut inner, session_id);
         }
@@ -946,6 +1112,79 @@ impl ChatSessions {
         if self.store_tx.send(command).is_err() {
             eprintln!("panorama: session store worker is unavailable");
         }
+    }
+
+    fn capture_turn_start(self: &Arc<Self>, inner: &State, session_id: SessionId) {
+        let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
+            return;
+        };
+        let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
+            return;
+        };
+        let turn = rows
+            .iter()
+            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+            .count();
+        let _ = checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start);
+    }
+
+    fn capture_turn_checkpoint(self: &Arc<Self>, inner: &State, session_id: SessionId) {
+        let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
+            return;
+        };
+        let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
+            return;
+        };
+        let turn = match rows
+            .iter()
+            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+            .count()
+            .checked_sub(1)
+        {
+            Some(turn) => turn,
+            None => return,
+        };
+        let stats = match checkpoint::capture_end(&cwd, &session_id, turn) {
+            Ok(stats) => stats,
+            Err(_) => return,
+        };
+        let event = SessionEvent::Checkpoint {
+            turn,
+            files: stats.files,
+            added: stats.added,
+            removed: stats.removed,
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::AppendEvents {
+            session_id,
+            events: vec![event.clone()],
+            reply: Some(reply_tx),
+        });
+        let stored = reply_rx
+            .recv()
+            .ok()
+            .and_then(|result| result.ok())
+            .and_then(|rows| rows.into_iter().next())
+            .flatten();
+        let wire = match stored {
+            Some(stored) => WireEvent {
+                seq: Some(stored.seq),
+                at: stored.at,
+                event: stored.event,
+            },
+            None => WireEvent {
+                seq: None,
+                at: now_ms(),
+                event,
+            },
+        };
+        self.broadcast_locked(
+            inner,
+            session_id,
+            Frame::Events {
+                events: vec![wire],
+            },
+        );
     }
 
     fn load_snapshot_events(&self, session_id: SessionId) -> Result<Vec<StoredEvent>, String> {
@@ -1281,6 +1520,20 @@ fn spawn_store_worker(mut store: EventStore) -> Sender<StoreCommand> {
                         let result = store.load_stored_events(session_id);
                         let _ = reply.send(result);
                     }
+                    StoreCommand::TruncateEvents {
+                        session_id,
+                        from_seq,
+                        reply,
+                    } => {
+                        let result = store.truncate_events(session_id, from_seq);
+                        if let Some(reply) = reply {
+                            let _ = reply.send(result);
+                        } else if let Err(error) = &result {
+                            eprintln!(
+                                "panorama: failed to truncate events for session {session_id}: {error}"
+                            );
+                        }
+                    }
                 }
             }
         });
@@ -1374,7 +1627,8 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::TodoList { .. }
         | SessionEvent::ProposedPlan { .. }
         | SessionEvent::Compacted { .. }
-        | SessionEvent::Notice { .. } => {}
+        | SessionEvent::Notice { .. }
+        | SessionEvent::Checkpoint { .. } => {}
     }
     transition
 }

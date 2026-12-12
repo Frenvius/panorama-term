@@ -118,7 +118,8 @@ export type ChatSessionEvent =
   | { type: 'proposed_plan'; text: string }
   | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
   | { type: 'notice'; text: string }
-  | { type: 'error'; message: string; class?: ChatErrorClass | null; resets_at?: number | null };
+  | { type: 'error'; message: string; class?: ChatErrorClass | null; resets_at?: number | null }
+  | { type: 'checkpoint'; turn: number; files: number; added: number; removed: number };
 
 export interface ChatWireEvent {
   seq?: number;
@@ -165,12 +166,19 @@ export interface ChatStopFrame {
   type: 'stop';
 }
 
+export interface ChatRevertFrame {
+  type: 'revert';
+  turn: number;
+  restore: 'files' | 'conversation' | 'both';
+}
+
 export type ChatClientFrame =
   | ChatOpenFrame
   | ChatSendFrame
   | ChatInterruptFrame
   | ChatPermissionFrame
-  | ChatStopFrame;
+  | ChatStopFrame
+  | ChatRevertFrame;
 
 export interface ChatSnapshotFrame {
   type: 'snapshot';
@@ -196,7 +204,18 @@ export interface ChatErrorFrame {
   message: string;
 }
 
-export type ChatServerFrame = ChatSnapshotFrame | ChatEventsFrame | ChatSessionFrame | ChatErrorFrame;
+export interface ChatRevertedFrame {
+  type: 'reverted';
+  turn: number;
+  prompt: string;
+}
+
+export type ChatServerFrame =
+  | ChatSnapshotFrame
+  | ChatEventsFrame
+  | ChatSessionFrame
+  | ChatErrorFrame
+  | ChatRevertedFrame;
 
 export interface ChatCatalogModel {
   id: string;
@@ -214,12 +233,15 @@ export interface ChatCatalogAccount {
   isDefault: boolean;
 }
 
+export type ChatConversationRollback = 'native' | 'handoff' | 'unsupported';
+
 export interface ChatCatalogProvider {
   provider: ChatProvider;
   label: string;
   models: ChatCatalogModel[];
   defaultModel?: string | null;
   accounts: ChatCatalogAccount[];
+  conversationRollback?: ChatConversationRollback;
 }
 
 export interface ChatCatalog {
@@ -236,4 +258,15 @@ export interface ChatHistoryEntry {
   providerSessionId: string;
   title: string;
   updatedAt: number;
+}
+
+export interface ChatTurnDiffFile {
+  path: string;
+  status: string;
+  patch: string;
+}
+
+export interface ChatTurnDiff {
+  files: ChatTurnDiffFile[];
+  truncated: boolean;
 }

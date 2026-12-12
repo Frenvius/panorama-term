@@ -983,6 +983,11 @@ impl<W: Write> AcpCoordinator<W> {
                 self.shutting_down = true;
                 false
             }
+            DriverCommand::RollbackConversation { .. } => self.emit(SessionEvent::Error {
+                message: "The ACP driver does not support conversation rollback.".to_string(),
+                class: None,
+                resets_at: None,
+            }),
         }
     }
 

@@ -13,8 +13,8 @@ use chat_session::{
 
 use crate::protocol::{
     IncomingMessage, RequestId, approval_response, initialize_request, initialized_notification,
-    parse_message, thread_resume_request, thread_start_request, turn_interrupt_request,
-    turn_start_request,
+    parse_message, thread_resume_request, thread_revert_request, thread_start_request,
+    thread_turns_list_request, turn_interrupt_request, turn_start_request,
 };
 use crate::translate::{TranslatorState, translate_message};
 
@@ -304,6 +304,9 @@ struct CodexCoordinator<W: Write> {
     turn_in_flight: bool,
     stdout_closed: bool,
     shutting_down: bool,
+    rollback_request_id: Option<i64>,
+    rollback_turn_index: usize,
+    rollback_phase: u8,
 }
 
 impl<W: Write> CodexCoordinator<W> {
@@ -334,6 +337,9 @@ impl<W: Write> CodexCoordinator<W> {
             turn_in_flight: false,
             stdout_closed: false,
             shutting_down: false,
+            rollback_request_id: None,
+            rollback_turn_index: 0,
+            rollback_phase: 0,
         }
     }
 
@@ -418,6 +424,42 @@ impl<W: Write> CodexCoordinator<W> {
             self.shutting_down = true;
         }
         false
+    }
+
+    fn continue_rollback(&mut self, result: &Value) -> CorrelationOutcome {
+        let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+            return CorrelationOutcome::Continue;
+        };
+        let turn_ids: Vec<String> = result
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|turns| {
+                turns
+                    .iter()
+                    .filter_map(|turn| turn.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(before_turn_id) = turn_ids.get(self.rollback_turn_index).cloned() else {
+            let _ = self.emit(SessionEvent::Error {
+                message: format!(
+                    "codex rollback failed: no turn at index {}",
+                    self.rollback_turn_index
+                ),
+                class: None,
+                resets_at: None,
+            });
+            return CorrelationOutcome::Continue;
+        };
+        let id = self.alloc_id();
+        self.rollback_request_id = Some(id);
+        self.rollback_phase = 1;
+        if let Err(err) = self.write_json(&thread_revert_request(id, &thread_id, &before_turn_id)) {
+            self.rollback_request_id = None;
+            self.rollback_phase = 0;
+            let _ = self.fail(format!("failed to write codex revert request: {err}"));
+        }
+        CorrelationOutcome::Continue
     }
 
     fn send_interrupt(&mut self, turn_id: &str) -> bool {
@@ -552,6 +594,14 @@ impl<W: Write> CodexCoordinator<W> {
                         return CorrelationOutcome::RetryNextTurn;
                     }
                 }
+                if self.rollback_request_id == Some(*id) {
+                    self.rollback_request_id = None;
+                    if self.rollback_phase == 0 {
+                        return self.continue_rollback(result);
+                    }
+                    self.rollback_phase = 0;
+                    return CorrelationOutcome::Continue;
+                }
                 CorrelationOutcome::Continue
             }
             IncomingMessage::Error {
@@ -588,6 +638,19 @@ impl<W: Write> CodexCoordinator<W> {
                     self.active_turn_request_id = None;
                     self.pending_approvals.clear();
                     return CorrelationOutcome::RetryNextTurn;
+                }
+                if self.rollback_request_id == Some(*id) {
+                    self.rollback_request_id = None;
+                    self.rollback_phase = 0;
+                    let _ = self.emit(SessionEvent::Error {
+                        message: format!(
+                            "codex rollback failed ({}): {}",
+                            error.code, error.message
+                        ),
+                        class: None,
+                        resets_at: None,
+                    });
+                    return CorrelationOutcome::Continue;
                 }
                 CorrelationOutcome::Continue
             }
@@ -688,6 +751,25 @@ impl<W: Write> CodexCoordinator<W> {
             DriverCommand::Shutdown => {
                 self.shutting_down = true;
                 false
+            }
+            DriverCommand::RollbackConversation { turn_index } => {
+                let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+                    let _ = self.emit(SessionEvent::Error {
+                        message: "codex thread is not ready for rollback".to_string(),
+                        class: None,
+                        resets_at: None,
+                    });
+                    return true;
+                };
+                let id = self.alloc_id();
+                self.rollback_request_id = Some(id);
+                self.rollback_turn_index = turn_index;
+                self.rollback_phase = 0;
+                if let Err(err) = self.write_json(&thread_turns_list_request(id, &thread_id)) {
+                    self.rollback_request_id = None;
+                    return self.fail(err);
+                }
+                true
             }
         }
     }
@@ -1106,6 +1188,66 @@ mod tests {
                 SessionEvent::Exited { code: Some(0) },
             ] if request_id == "9" && resolved_id == "9"
         ));
+    }
+
+    #[test]
+    fn conversation_rollback_lists_turns_and_reverts_before_target() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::Command(DriverCommand::RollbackConversation { turn_index: 1 }),
+            InternalEvent::StdoutLine(
+                json!({"id": 3, "result": {"data": [{"id": "t1"}, {"id": "t2"}], "nextCursor": null, "backwardsCursor": null}})
+                    .to_string(),
+            ),
+            InternalEvent::StdoutLine(
+                json!({"id": 4, "result": {"thread": {"id": "thr-1"}}}).to_string(),
+            ),
+            InternalEvent::StdoutClosed,
+        ]);
+
+        let (events, written) = run_coordinator(0, Vec::new(), input);
+        let turns_list: Vec<&Value> = written
+            .iter()
+            .filter(|value| value["method"] == "thread/turns/list")
+            .collect();
+        assert_eq!(turns_list.len(), 1);
+        let reverts: Vec<&Value> = written
+            .iter()
+            .filter(|value| value["method"] == "thread/revert")
+            .collect();
+        assert_eq!(reverts.len(), 1);
+        assert_eq!(reverts[0]["params"]["beforeTurnId"], "t2");
+        assert!(
+            events
+                .iter()
+                .all(|event| !matches!(event, SessionEvent::Error { .. })),
+            "rollback must not emit errors: {events:?}"
+        );
+    }
+
+    #[test]
+    fn conversation_rollback_out_of_range_emits_error() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::Command(DriverCommand::RollbackConversation { turn_index: 5 }),
+            InternalEvent::StdoutLine(
+                json!({"id": 3, "result": {"data": [{"id": "t1"}], "nextCursor": null, "backwardsCursor": null}})
+                    .to_string(),
+            ),
+            InternalEvent::StdoutClosed,
+        ]);
+
+        let (events, written) = run_coordinator(0, Vec::new(), input);
+        assert!(
+            written
+                .iter()
+                .all(|value| value["method"] != "thread/revert"),
+            "no revert request for an out-of-range turn"
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::Error { message, .. } if message.contains("no turn at index 5")
+        )));
     }
 
     #[test]

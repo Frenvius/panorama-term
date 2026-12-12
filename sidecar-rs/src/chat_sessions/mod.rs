@@ -1,3 +1,4 @@
+mod checkpoint;
 mod manager;
 
 use std::path::PathBuf;
@@ -10,9 +11,16 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::WebSocketStream;
 
-pub use manager::{ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest};
+pub use manager::{ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest, RevertTarget};
 
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+fn conversation_rollback_capability(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Codex => "native",
+        Provider::Claude | Provider::Antigravity => "handoff",
+    }
+}
 
 pub fn manager() -> Option<Arc<ChatSessions>> {
     static MANAGER: OnceLock<Option<Arc<ChatSessions>>> = OnceLock::new();
@@ -51,6 +59,10 @@ enum ClientFrame {
         decision: String,
     },
     Stop,
+    Revert {
+        turn: usize,
+        restore: String,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -276,6 +288,35 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             send_error(&mut tx, message).await;
                         }
                     }
+                    ClientFrame::Revert { turn, restore } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        let target = match restore.as_str() {
+                            "files" => RevertTarget::Files,
+                            "conversation" => RevertTarget::Conversation,
+                            "both" => RevertTarget::Both,
+                            _ => {
+                                send_error(&mut tx, format!("invalid restore: {restore}")).await;
+                                continue;
+                            }
+                        };
+                        let result =
+                            tokio::task::spawn_blocking(move || mgr.revert(session_id, turn, target))
+                                .await;
+                        match result {
+                            Ok(Ok(())) => {}
+                            Ok(Err(message)) => send_error(&mut tx, message).await,
+                            Err(error) => {
+                                send_error(&mut tx, format!("revert failed: {error}")).await
+                            }
+                        }
+                    }
                 }
             }
             event = async {
@@ -314,6 +355,7 @@ pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> String
         "prefs" => prefs(method, body),
         "history" => history(query).await,
         "list" => list(),
+        "turn-diff" => turn_diff(query).await,
         _ => json!({ "error": format!("unknown command: {cmd}") }).to_string(),
     }
 }
@@ -364,6 +406,7 @@ fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Ve
         "models": models,
         "defaultModel": catalog.default_model,
         "accounts": accounts,
+        "conversationRollback": conversation_rollback_capability(Provider::Claude),
     })
 }
 
@@ -422,6 +465,7 @@ fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> 
         "models": models,
         "defaultModel": default_model,
         "accounts": accounts,
+        "conversationRollback": conversation_rollback_capability(provider),
     })
 }
 
@@ -534,6 +578,34 @@ async fn history(query: &str) -> String {
     })
     .await
     .unwrap_or_else(|error| json!({ "error": error.to_string() }).to_string())
+}
+
+async fn turn_diff(query: &str) -> String {
+    let params = crate::parse_query(query);
+    let session_raw = params.get("sessionId").cloned().unwrap_or_default();
+    let turn_raw = params.get("turn").cloned().unwrap_or_default();
+    if session_raw.is_empty() {
+        return json!({ "error": "missing sessionId" }).to_string();
+    }
+    let session_id = match session_raw.parse::<SessionId>() {
+        Ok(id) => id,
+        Err(_) => {
+            return json!({ "error": format!("invalid sessionId: {session_raw}") }).to_string();
+        }
+    };
+    let turn: usize = match turn_raw.parse() {
+        Ok(turn) => turn,
+        Err(_) => return json!({ "error": "invalid turn" }).to_string(),
+    };
+    let Some(mgr) = manager() else {
+        return json!({ "error": "chat sessions unavailable" }).to_string();
+    };
+    let outcome = tokio::task::spawn_blocking(move || mgr.turn_diff(session_id, turn)).await;
+    match outcome {
+        Ok(Ok(json)) => json,
+        Ok(Err(error)) => json!({ "error": error }).to_string(),
+        Err(error) => json!({ "error": error.to_string() }).to_string(),
+    }
 }
 
 fn list() -> String {

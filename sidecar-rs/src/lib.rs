@@ -506,13 +506,39 @@ fn hook_exe() -> Option<PathBuf> {
     Some(panorama_runtime::exe_beside(&dir, panorama_runtime::Role::Cli, panorama_runtime::Flavor::current()))
 }
 
+struct StderrLogger;
+
+impl log::Log for StderrLogger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::max_level()
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("panorama: [{}] {}", record.level(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static LOGGER: StderrLogger = StderrLogger;
+
+fn init_logging() {
+    log::set_logger(&LOGGER).ok();
+    log::set_max_level(log::LevelFilter::Info);
+}
+
 #[cfg(windows)]
 pub fn init_process() {
+    init_logging();
     restore_ctrl_c();
 }
 
 #[cfg(not(windows))]
-pub fn init_process() {}
+pub fn init_process() {
+    init_logging();
+}
 
 pub fn host_main() {
     if std::env::args().nth(1).as_deref() == Some("host-id") {
