@@ -120,7 +120,7 @@ pub struct PermissionPolicy {
 impl PermissionPolicy {
     pub fn from_mode(mode: PermissionMode) -> Self {
         match mode {
-            PermissionMode::Ask => Self {
+            PermissionMode::Ask | PermissionMode::Plan => Self {
                 approval_policy: "untrusted",
                 sandbox: "read-only",
             },
@@ -195,7 +195,7 @@ pub fn thread_resume_request(id: i64, thread_id: &str, request: &StartRequest) -
     })
 }
 
-pub fn turn_start_request(id: i64, thread_id: &str, input: &UserInput) -> Value {
+fn input_items(input: &UserInput) -> Vec<Value> {
     let mut items = vec![json!({"type": "text", "text": input.text, "text_elements": []})];
     items.extend(
         input
@@ -203,9 +203,13 @@ pub fn turn_start_request(id: i64, thread_id: &str, input: &UserInput) -> Value 
             .iter()
             .map(|path| json!({"type": "localImage", "path": path})),
     );
+    items
+}
+
+pub fn turn_start_request(id: i64, thread_id: &str, input: &UserInput) -> Value {
     let policy = PermissionPolicy::from_mode(input.selection.permission_mode);
     let sandbox = match input.selection.permission_mode {
-        PermissionMode::Ask => "readOnly",
+        PermissionMode::Ask | PermissionMode::Plan => "readOnly",
         PermissionMode::AcceptEdits | PermissionMode::Auto => "workspaceWrite",
         PermissionMode::Bypass => "dangerFullAccess",
     };
@@ -214,11 +218,23 @@ pub fn turn_start_request(id: i64, thread_id: &str, input: &UserInput) -> Value 
         "method": "turn/start",
         "params": {
             "threadId": thread_id,
-            "input": items,
+            "input": input_items(input),
             "model": input.selection.model,
             "effort": input.selection.effort,
             "approvalPolicy": policy.approval_policy,
             "sandboxPolicy": {"type": sandbox},
+        }
+    })
+}
+
+pub fn turn_steer_request(id: i64, thread_id: &str, input: &UserInput, expected_turn_id: &str) -> Value {
+    json!({
+        "id": id,
+        "method": "turn/steer",
+        "params": {
+            "threadId": thread_id,
+            "input": input_items(input),
+            "expectedTurnId": expected_turn_id,
         }
     })
 }
@@ -261,6 +277,15 @@ pub fn approval_response(id: &RequestId, decision: ApprovalDecision) -> Value {
         "id": id,
         "result": {
             "decision": decision.as_str(),
+        }
+    })
+}
+
+pub fn user_input_response(id: &RequestId, answers: &Map<String, Value>) -> Value {
+    json!({
+        "id": id,
+        "result": {
+            "answers": answers,
         }
     })
 }

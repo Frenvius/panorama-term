@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use chat_session::{
     Driver, DriverCommand, DriverError, DriverSession, PermissionDecision, SessionEvent,
     StartRequest, UserInput,
@@ -14,9 +14,10 @@ use chat_session::{
 use crate::protocol::{
     IncomingMessage, RequestId, approval_response, initialize_request, initialized_notification,
     parse_message, thread_resume_request, thread_revert_request, thread_start_request,
-    thread_turns_list_request, turn_interrupt_request, turn_start_request,
+    thread_turns_list_request, turn_interrupt_request, turn_start_request, turn_steer_request,
+    user_input_response,
 };
-use crate::translate::{TranslatorState, translate_message};
+use crate::translate::{PendingQuestion, TranslatorState, translate_message};
 
 const STDOUT_LINE_LIMIT: usize = 8 * 1024 * 1024;
 const STDERR_LINE_LIMIT: usize = 64 * 1024;
@@ -299,6 +300,8 @@ struct CodexCoordinator<W: Write> {
     interrupt_pending: bool,
     interrupted_turn_id: Option<String>,
     pending_approvals: HashMap<String, RequestId>,
+    pending_questions: HashMap<String, PendingQuestion>,
+    steer_request_id: Option<i64>,
     queued_inputs: VecDeque<UserInput>,
     ready: bool,
     turn_in_flight: bool,
@@ -332,6 +335,8 @@ impl<W: Write> CodexCoordinator<W> {
             interrupt_pending: false,
             interrupted_turn_id: None,
             pending_approvals: HashMap::new(),
+            pending_questions: HashMap::new(),
+            steer_request_id: None,
             queued_inputs: VecDeque::new(),
             ready: false,
             turn_in_flight: false,
@@ -523,6 +528,9 @@ impl<W: Write> CodexCoordinator<W> {
             self.pending_approvals
                 .insert(pending.request_id, pending.rpc_id);
         }
+        if let Some(pending) = output.pending_question {
+            self.pending_questions.insert(pending.request_id.clone(), pending);
+        }
         for event in output.events {
             if duplicate_interrupted_completion
                 && matches!(
@@ -549,6 +557,9 @@ impl<W: Write> CodexCoordinator<W> {
             self.active_turn_request_id = None;
             self.interrupt_pending = false;
             self.pending_approvals.clear();
+            if !self.cancel_pending_questions() {
+                return false;
+            }
             return self.maybe_start_next_turn();
         }
         if retry_next_turn {
@@ -588,6 +599,7 @@ impl<W: Write> CodexCoordinator<W> {
                         self.turn_in_flight = false;
                         self.active_turn_request_id = None;
                         self.pending_approvals.clear();
+                        self.pending_questions.clear();
                         if !self.emit(SessionEvent::TurnInterrupted) {
                             return CorrelationOutcome::Stop;
                         }
@@ -601,6 +613,9 @@ impl<W: Write> CodexCoordinator<W> {
                     }
                     self.rollback_phase = 0;
                     return CorrelationOutcome::Continue;
+                }
+                if self.steer_request_id == Some(*id) {
+                    self.steer_request_id = None;
                 }
                 CorrelationOutcome::Continue
             }
@@ -629,6 +644,7 @@ impl<W: Write> CodexCoordinator<W> {
                     self.turn_in_flight = false;
                     self.interrupt_pending = false;
                     self.pending_approvals.clear();
+                    self.pending_questions.clear();
                     return CorrelationOutcome::RetryNextTurn;
                 }
                 if self.interrupt_request_id == Some(*id) {
@@ -637,6 +653,7 @@ impl<W: Write> CodexCoordinator<W> {
                     self.turn_in_flight = false;
                     self.active_turn_request_id = None;
                     self.pending_approvals.clear();
+                    self.pending_questions.clear();
                     return CorrelationOutcome::RetryNextTurn;
                 }
                 if self.rollback_request_id == Some(*id) {
@@ -650,6 +667,14 @@ impl<W: Write> CodexCoordinator<W> {
                         class: None,
                         resets_at: None,
                     });
+                    return CorrelationOutcome::Continue;
+                }
+                if self.steer_request_id == Some(*id) {
+                    self.steer_request_id = None;
+                    self.fail(format!(
+                        "codex steer failed ({}): {}",
+                        error.code, error.message
+                    ));
                     return CorrelationOutcome::Continue;
                 }
                 CorrelationOutcome::Continue
@@ -711,9 +736,47 @@ impl<W: Write> CodexCoordinator<W> {
                 self.queued_inputs.push_back(input);
                 self.maybe_start_next_turn()
             }
+            DriverCommand::Steer(input) => {
+                if !self.emit(SessionEvent::UserMessage {
+                    text: input.text.clone(),
+                    images: input
+                        .images
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                }) {
+                    return false;
+                }
+                let active = if self.turn_in_flight {
+                    match (
+                        self.translator.thread_id().map(str::to_string),
+                        self.translator.active_turn_id().map(str::to_string),
+                    ) {
+                        (Some(thread_id), Some(turn_id)) => Some((thread_id, turn_id)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some((thread_id, turn_id)) = active {
+                    let id = self.alloc_id();
+                    self.steer_request_id = Some(id);
+                    if let Err(err) =
+                        self.write_json(&turn_steer_request(id, &thread_id, &input, &turn_id))
+                    {
+                        return self.fail(err);
+                    }
+                    return true;
+                }
+                self.queued_inputs.push_back(input);
+                self.maybe_start_next_turn()
+            }
             DriverCommand::Interrupt => {
                 self.queued_inputs.clear();
                 self.pending_approvals.clear();
+                if !self.cancel_pending_questions() {
+                    return false;
+                }
                 if !self.turn_in_flight {
                     return true;
                 }
@@ -726,6 +789,8 @@ impl<W: Write> CodexCoordinator<W> {
             DriverCommand::ResolvePermission {
                 request_id,
                 decision,
+                mode: _,
+                message: _,
             } => {
                 let Some(rpc_id) = self.pending_approvals.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
@@ -747,6 +812,35 @@ impl<W: Write> CodexCoordinator<W> {
                     request_id,
                     decision,
                 })
+            }
+            DriverCommand::AnswerQuestion { request_id, answers } => {
+                let Some(pending) = self.pending_questions.get(&request_id).cloned() else {
+                    return self.emit(SessionEvent::Error {
+                        message: format!("Unknown question request: {request_id}"),
+                        class: None,
+                        resets_at: None,
+                    });
+                };
+                let mut answer_map = serde_json::Map::new();
+                for (question_text, labels) in &answers {
+                    let Some(question_id) = pending
+                        .questions
+                        .iter()
+                        .find(|question| question.question == *question_text)
+                        .and_then(|question| question.id.clone())
+                    else {
+                        continue;
+                    };
+                    answer_map.insert(question_id, json!({"answers": labels}));
+                }
+                if let Err(err) = self.write_json(&user_input_response(&pending.rpc_id, &answer_map))
+                {
+                    self.fail(err);
+                    self.emit(SessionEvent::QuestionResolved { request_id });
+                    return false;
+                }
+                self.pending_questions.remove(&request_id);
+                self.emit(SessionEvent::QuestionResolved { request_id })
             }
             DriverCommand::Shutdown => {
                 self.shutting_down = true;
@@ -772,6 +866,20 @@ impl<W: Write> CodexCoordinator<W> {
                 true
             }
         }
+    }
+
+    fn cancel_pending_questions(&mut self) -> bool {
+        let request_ids: Vec<String> = self
+            .pending_questions
+            .drain()
+            .map(|(request_id, _)| request_id)
+            .collect();
+        for request_id in request_ids {
+            if !self.emit(SessionEvent::QuestionResolved { request_id }) {
+                return false;
+            }
+        }
+        true
     }
 
     fn maybe_start_next_turn(&mut self) -> bool {
@@ -1166,6 +1274,8 @@ mod tests {
             InternalEvent::Command(DriverCommand::ResolvePermission {
                 request_id: "9".into(),
                 decision: PermissionDecision::Allow,
+                mode: None,
+                message: None,
             }),
             InternalEvent::StdoutClosed,
         ]);
@@ -1264,5 +1374,139 @@ mod tests {
                 SessionEvent::Exited { code: Some(1) },
             ] if message.contains("boom stderr")
         ));
+    }
+
+    fn plain_input(text: &str) -> UserInput {
+        UserInput {
+            text: text.into(),
+            images: Vec::new(),
+            selection: chat_session::TurnSelection {
+                model: None,
+                effort: None,
+                permission_mode: PermissionMode::Ask,
+                fast: false,
+            },
+        }
+    }
+
+    #[test]
+    fn user_input_request_becomes_question_and_answer_round_trips() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::StdoutLine(
+                json!({
+                    "id": 9,
+                    "method": "item/tool/requestUserInput",
+                    "params": {
+                        "threadId": "thr-1",
+                        "turnId": "t1",
+                        "itemId": "item-1",
+                        "questions": [{
+                            "id": "q1",
+                            "header": "Pick",
+                            "question": "Which one?",
+                            "isOther": false,
+                            "isSecret": false,
+                            "options": [{"label": "Red", "description": "warm"}]
+                        }],
+                        "isBlocking": true,
+                        "autoResolutionMs": null
+                    }
+                })
+                .to_string(),
+            ),
+            InternalEvent::Command(DriverCommand::AnswerQuestion {
+                request_id: "9".into(),
+                answers: vec![("Which one?".to_string(), vec!["Red".to_string()])],
+            }),
+            InternalEvent::StdoutClosed,
+        ]);
+
+        let (events, written) = run_coordinator(0, Vec::new(), input);
+        assert!(
+            written
+                .iter()
+                .any(|v| v["id"] == 9 && v["result"]["answers"]["q1"]["answers"] == json!(["Red"]))
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                SessionEvent::SessionStarted { .. },
+                SessionEvent::QuestionRequested { request_id, questions },
+                SessionEvent::QuestionResolved { request_id: resolved_id },
+                SessionEvent::Exited { code: Some(0) },
+            ] if request_id == "9"
+                && resolved_id == "9"
+                && questions.len() == 1
+                && questions[0].id.as_deref() == Some("q1")
+                && questions[0].question == "Which one?"
+                && questions[0].options[0].label == "Red"
+        ));
+    }
+
+    #[test]
+    fn steer_uses_turn_steer_with_expected_turn_id() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::Command(DriverCommand::Send(plain_input("first"))),
+            InternalEvent::StdoutLine(
+                json!({"method": "turn/started", "params": {"turn": {"id": "t1", "status": "inProgress"}}})
+                    .to_string(),
+            ),
+            InternalEvent::Command(DriverCommand::Steer(plain_input("steered"))),
+            InternalEvent::StdoutClosed,
+        ]);
+
+        let (events, written) = run_coordinator(0, Vec::new(), input);
+        let steer = written
+            .iter()
+            .find(|v| v["method"] == "turn/steer")
+            .expect("turn/steer not sent");
+        assert_eq!(steer["params"]["expectedTurnId"], "t1");
+        assert_eq!(steer["params"]["input"][0]["text"], "steered");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::UserMessage { text, .. } if text == "steered"
+        )));
+    }
+
+    #[test]
+    fn steer_without_active_turn_starts_a_normal_turn() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::Command(DriverCommand::Steer(plain_input("only"))),
+            InternalEvent::StdoutClosed,
+        ]);
+
+        let (_, written) = run_coordinator(0, Vec::new(), input);
+        let turn_starts: Vec<&Value> = written
+            .iter()
+            .filter(|v| v["method"] == "turn/start")
+            .collect();
+        assert_eq!(turn_starts.len(), 1);
+        assert_eq!(turn_starts[0]["params"]["input"][0]["text"], "only");
+        assert!(written.iter().all(|v| v["method"] != "turn/steer"));
+    }
+
+    #[test]
+    fn plan_mode_falls_back_to_read_only_policy() {
+        use crate::protocol::PermissionPolicy;
+        let policy = PermissionPolicy::from_mode(PermissionMode::Plan);
+        assert_eq!(policy.approval_policy, "untrusted");
+        assert_eq!(policy.sandbox, "read-only");
+
+        let input = UserInput {
+            text: "plan it".into(),
+            images: Vec::new(),
+            selection: chat_session::TurnSelection {
+                model: None,
+                effort: None,
+                permission_mode: PermissionMode::Plan,
+                fast: false,
+            },
+        };
+        let value = turn_start_request(1, "thr-1", &input);
+        assert_eq!(value["params"]["approvalPolicy"], "untrusted");
+        assert_eq!(value["params"]["sandboxPolicy"]["type"], "readOnly");
     }
 }

@@ -2,7 +2,9 @@ export type ChatProvider = 'claude' | 'codex' | 'antigravity';
 
 export type ChatEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-export type ChatPermissionMode = 'ask' | 'accept_edits' | 'auto' | 'bypass';
+export type ChatPermissionMode = 'ask' | 'accept_edits' | 'auto' | 'bypass' | 'plan';
+
+export type ChatSteerKind = 'native' | 'interrupt';
 
 export type ChatPermissionDecision = 'allow' | 'allow_for_session' | 'deny';
 
@@ -44,6 +46,19 @@ export interface ChatTodoItem {
 }
 
 export type ChatCompactionTrigger = 'manual' | 'auto';
+
+export interface ChatQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface ChatQuestion {
+  id?: string;
+  question: string;
+  header: string;
+  options?: ChatQuestionOption[];
+  multi_select: boolean;
+}
 
 export type ChatErrorClass = 'usage_limit' | 'prompt_too_long' | 'auth' | 'provider_error' | 'transport_error' | 'unknown';
 
@@ -118,6 +133,8 @@ export type ChatSessionEvent =
   | { type: 'proposed_plan'; text: string }
   | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
   | { type: 'notice'; text: string }
+  | { type: 'question_requested'; request_id: string; questions: ChatQuestion[] }
+  | { type: 'question_resolved'; request_id: string }
   | { type: 'error'; message: string; class?: ChatErrorClass | null; resets_at?: number | null }
   | { type: 'checkpoint'; turn: number; files: number; added: number; removed: number };
 
@@ -160,6 +177,36 @@ export interface ChatPermissionFrame {
   type: 'permission';
   requestId: string;
   decision: 'allow' | 'allowForSession' | 'deny';
+  mode?: ChatPermissionMode;
+  message?: string;
+}
+
+export interface ChatAnswerFrame {
+  type: 'answer';
+  requestId: string;
+  answers: Record<string, string[]>;
+}
+
+export interface ChatQueueRemoveFrame {
+  type: 'queue_remove';
+  id: string;
+}
+
+export interface ChatQueueEditFrame {
+  type: 'queue_edit';
+  id: string;
+  text: string;
+}
+
+export interface ChatQueueSteerFrame {
+  type: 'queue_steer';
+  id: string;
+}
+
+export interface ChatSteerFrame {
+  type: 'steer';
+  text: string;
+  images?: string[];
 }
 
 export interface ChatStopFrame {
@@ -177,14 +224,26 @@ export type ChatClientFrame =
   | ChatSendFrame
   | ChatInterruptFrame
   | ChatPermissionFrame
+  | ChatAnswerFrame
+  | ChatQueueRemoveFrame
+  | ChatQueueEditFrame
+  | ChatQueueSteerFrame
+  | ChatSteerFrame
   | ChatStopFrame
   | ChatRevertFrame;
+
+export interface ChatQueuedPrompt {
+  id: string;
+  text: string;
+  images: string[];
+}
 
 export interface ChatSnapshotFrame {
   type: 'snapshot';
   session: ChatSession;
   events: ChatWireEvent[];
   queued: number;
+  queue: ChatQueuedPrompt[];
   full: boolean;
 }
 
@@ -197,6 +256,7 @@ export interface ChatSessionFrame {
   type: 'session';
   session: ChatSession;
   queued: number;
+  queue: ChatQueuedPrompt[];
 }
 
 export interface ChatErrorFrame {
@@ -242,6 +302,8 @@ export interface ChatCatalogProvider {
   defaultModel?: string | null;
   accounts: ChatCatalogAccount[];
   conversationRollback?: ChatConversationRollback;
+  permissionModes: ChatPermissionMode[];
+  steer: ChatSteerKind;
 }
 
 export interface ChatCatalog {
