@@ -32,7 +32,7 @@ const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider):
   catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
-  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, close, viewingSubagent, viewSubagent, questionAnswers } =
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, close, viewingSubagent, viewSubagent, questionAnswers } =
     useChatSession();
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
@@ -261,7 +261,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     chatState,
     pendingPermissionId,
     lastCost,
+    cwd: tile.cwd ?? '',
     send: sendMessage,
+    compact: sendCompact,
     newChat,
     interrupt,
     viewingSubagent,
@@ -354,6 +356,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (!active) onActivate(tile.id);
   };
 
+  const preventDragDefault = (e: React.DragEvent) => {
+    e.preventDefault();
+  };
+
   const modelLabel = (provider: ChatProvider, model: string | null | undefined) => {
     const entry = catalog?.providers.find((p) => p.provider === provider);
     const id = model ?? entry?.defaultModel ?? null;
@@ -405,7 +411,15 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   };
 
   return (
-    <div className={styles.root} tabIndex={0} onKeyDown={onTileKeyDown} onKeyDownCapture={onTileKeyDownCapture} onPointerDown={onPointerDown}>
+    <div
+      className={styles.root}
+      tabIndex={0}
+      onKeyDown={onTileKeyDown}
+      onKeyDownCapture={onTileKeyDownCapture}
+      onPointerDown={onPointerDown}
+      onDragOver={preventDragDefault}
+      onDrop={preventDragDefault}
+    >
       <ChatLog chat={context} onToggleExpand={toggleExpand} onSelectRow={setSelectedRowId} scrollToBottomRef={scrollToBottomRef} />
       <ChatStatus chat={context} accountLabel={accountLabel} />
       {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}

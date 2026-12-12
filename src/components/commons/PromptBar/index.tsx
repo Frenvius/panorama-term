@@ -241,7 +241,8 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
     arg: editor.onArgSelect,
     slash: editor.onSlashSelect,
     model: editor.onModelSelect,
-    effort: editor.onEffortSelect
+    effort: editor.onEffortSelect,
+    file: editor.onFileSelect
   };
 
   const suggestFetch = editor.suggest

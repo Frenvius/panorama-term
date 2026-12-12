@@ -1,6 +1,7 @@
 import { homeDir as tauriHomeDir } from '@tauri-apps/api/path';
 
 import { invoke, isRemote } from '~/adapter/transport';
+import { SIDECAR_HTTP } from '~/adapter/pty/sidecar.client';
 
 export interface DirEntry {
   name: string;
@@ -12,6 +13,19 @@ export interface DirEntry {
 export const readDir = (path: string): Promise<DirEntry[]> => {
   const result = invoke<DirEntry[]>('read_dir', { path });
   return isRemote() ? result : result.catch(() => [] as DirEntry[]);
+};
+
+export interface CwdFileHit {
+  path: string;
+  dir: boolean;
+}
+
+export const searchCwdFiles = async (cwd: string, query: string, limit = 100): Promise<CwdFileHit[]> => {
+  const url = `${SIDECAR_HTTP}/files/search?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}&limit=${limit}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`files/search: ${res.status}`);
+  const data = (await res.json()) as { results?: CwdFileHit[] };
+  return data.results ?? [];
 };
 
 export const homeDir = (): Promise<string> => tauriHomeDir().catch(() => '');

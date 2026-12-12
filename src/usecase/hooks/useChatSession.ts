@@ -46,6 +46,7 @@ export interface UseChatSessionResult {
   resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny', mode?: ChatPermissionMode, message?: string) => void;
   sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
   revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
+  sendCompact: () => boolean;
   stop: () => void;
   close: () => void;
   viewingSubagent: string;
@@ -294,6 +295,12 @@ export const useChatSession = (): UseChatSessionResult => {
     sendChatFrame(ws, { type: 'revert', turn, restore });
   }, []);
 
+  const sendCompact = React.useCallback((): boolean => {
+    const ws = wsRef.current;
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'compact' });
+  }, []);
+
   const stop = React.useCallback(() => {
     const ws = wsRef.current;
     if (!ws) return;
@@ -351,6 +358,7 @@ export const useChatSession = (): UseChatSessionResult => {
     resolvePermission,
     sendAnswer,
     revert,
+    sendCompact,
     stop,
     close,
     viewingSubagent: viewing,
