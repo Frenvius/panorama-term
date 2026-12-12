@@ -468,6 +468,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
       const markers = images.map((_, i) => `[Image #${cur.images.length + i + 1}]`).join('');
       const mentionText = mentions.map((m) => `@${m} `).join('');
       const next = { text: `${cur.text}${needsSpace ? ' ' : ''}${mentionText}${markers}`, images: [...cur.images, ...images] };
+      setDraft(next);
       commitDraft(next);
       histIdxRef.current = null;
     },
@@ -481,7 +482,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
   };
 
   React.useEffect(() => {
-    if (mentionCwd === null || !active) return;
+    if (mentionCwd === null) return;
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     void getCurrentWebview()
@@ -499,7 +500,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
       cancelled = true;
       unlisten?.();
     };
-  }, [mentionCwd, active, handleDrop, tileId]);
+  }, [mentionCwd, handleDrop, tileId]);
 
   const acceptGhost = () => {
     const next = { text: ghostRaw, images: [] };
@@ -538,6 +539,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     const before = text.slice(0, tokenStart);
     const after = text.slice(caret);
     const next = { text: `${before}@${item.display} ${after}`, images: [...draftRef.current.images] };
+    setDraft(next);
     commitDraft(next);
     setSuggest(null);
     setCaretOffset(el, before.length + item.display.length + 2);

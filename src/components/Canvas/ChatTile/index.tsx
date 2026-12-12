@@ -338,6 +338,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [send, selection, tile.id]
   );
 
+  const compactChat = React.useCallback(() => {
+    const ok = sendCompact();
+    if (ok) clearNotify(tile.id);
+    return ok;
+  }, [sendCompact, tile.id]);
+
   const newChat = React.useCallback(() => {
     onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
     restart({ cwd: tile.cwd ?? '', selection });
@@ -384,7 +390,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     lastCost,
     cwd: tile.cwd ?? '',
     send: sendMessage,
-    compact: sendCompact,
+    compact: compactChat,
     newChat,
     interrupt,
     viewingSubagent,
