@@ -10,7 +10,7 @@ import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/c
 import React from 'react';
 
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
-import { appendChatEvent, buildChatRows, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, createChatRowsBuilder, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatOpenParams {
   sessionId?: string;
@@ -255,9 +255,11 @@ export const useChatSession = (): UseChatSessionResult => {
   const chatState = React.useMemo(() => foldChatState(events), [events]);
   const [viewingSubagentRaw, setViewingSubagent] = React.useState('');
   const viewing = chatState.subagents.some((s) => s.id === viewingSubagentRaw) ? viewingSubagentRaw : '';
+  const mainRowsBuilder = React.useRef(createChatRowsBuilder()).current;
+  const subagentRowsBuilder = React.useRef(createChatRowsBuilder()).current;
   const rows = React.useMemo(
-    () => (viewing ? buildChatRows(subagentEvents(events, viewing)) : buildChatRows(events, stamps)),
-    [events, stamps, viewing]
+    () => (viewing ? subagentRowsBuilder(subagentEvents(events, viewing)) : mainRowsBuilder(events, stamps)),
+    [events, stamps, viewing, mainRowsBuilder, subagentRowsBuilder]
   );
   const viewSubagent = React.useCallback((id: string) => setViewingSubagent((prev) => (prev === id ? '' : id)), []);
 

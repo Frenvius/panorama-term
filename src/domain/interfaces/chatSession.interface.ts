@@ -6,7 +6,7 @@ export type ChatPermissionMode = 'ask' | 'accept_edits' | 'auto' | 'bypass';
 
 export type ChatPermissionDecision = 'allow' | 'allow_for_session' | 'deny';
 
-export type ChatToolKind = 'command' | 'file_edit' | 'file_read' | 'search' | 'web' | { other: string };
+export type ChatToolKind = 'command' | 'file_edit' | 'file_read' | 'search' | 'web' | 'image' | { mcp: { server: string; tool: string } } | { other: string };
 
 export type ChatSessionStatus = 'idle' | 'running' | 'awaiting_permission' | 'exited' | { failed: string };
 

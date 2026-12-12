@@ -126,3 +126,10 @@ test('chatDiffStat sums finished edits and writes only', () => {
   ).toEqual({ added: 6, removed: 3 });
   expect(chatDiffStat([])).toEqual({ added: 0, removed: 0 });
 });
+
+test('mcp and image tool kinds do not crash summaries or collapsing', () => {
+  const mcp = { mcp: { server: 'srv', tool: 'do' } } as const;
+  expect(isCollapsibleToolKind(mcp)).toBe(true);
+  expect(isCollapsibleToolKind('image')).toBe(true);
+  expect(buildGroupSummary([mcp, mcp, 'image'], false)).toBe('Called srv 2 times, called 1 tool');
+});

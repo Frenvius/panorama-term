@@ -65,8 +65,6 @@ interface RowsCache {
   rows: ChatLogRow[];
 }
 
-let rowsCache: RowsCache | null = null;
-
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -98,12 +96,19 @@ const reuseRows = (rows: ChatLogRow[], previous: ChatLogRow[] | null): ChatLogRo
   });
 };
 
-export const buildChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): ChatLogRow[] => {
-  if (rowsCache !== null && rowsCache.events === events && rowsCache.stamps === stamps) return rowsCache.rows;
-  const rows = reuseRows(computeChatRows(events, stamps), rowsCache?.rows ?? null);
-  rowsCache = { events, stamps, rows };
-  return rows;
+export type ChatRowsBuilder = (events: ChatSessionEvent[], stamps?: TurnStamp[]) => ChatLogRow[];
+
+export const createChatRowsBuilder = (): ChatRowsBuilder => {
+  let cache: RowsCache | null = null;
+  return (events, stamps) => {
+    if (cache !== null && cache.events === events && cache.stamps === stamps) return cache.rows;
+    const rows = reuseRows(computeChatRows(events, stamps), cache?.rows ?? null);
+    cache = { events, stamps, rows };
+    return rows;
+  };
 };
+
+export const buildChatRows: ChatRowsBuilder = createChatRowsBuilder();
 
 const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): ChatLogRow[] => {
   const rows: ChatLogRow[] = [];
@@ -265,6 +270,10 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
       case 'subagents_changed':
       case 'shells_changed':
       case 'subagent_event':
+      case 'todo_list':
+      case 'proposed_plan':
+      case 'compacted':
+      case 'notice':
         break;
     }
   }

@@ -19,12 +19,13 @@ export const PROVIDER_ICON: Record<ChatProvider, typeof ClaudeLogo> = {
   antigravity: AntigravityLogo
 };
 
-export const TOOL_GLYPHS: Record<Exclude<ChatToolKind, { other: string }>, string> = {
+export const TOOL_GLYPHS: Record<Extract<ChatToolKind, string>, string> = {
   command: '$',
   file_edit: '~',
   file_read: '<',
   search: '?',
-  web: '@'
+  web: '@',
+  image: '#'
 };
 
 export const toolGlyph = (kind: ChatToolKind): string => (typeof kind === 'string' ? TOOL_GLYPHS[kind] : '*');

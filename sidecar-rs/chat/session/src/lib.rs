@@ -550,6 +550,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_variants_serialize_to_the_typescript_shapes() {
+        let json = |event: SessionEvent| serde_json::to_value(event).unwrap();
+        assert_eq!(
+            json(SessionEvent::ToolCall {
+                call_id: "c".into(),
+                kind: ToolKind::Mcp { server: "s".into(), tool: "t".into() },
+                title: "t".into(),
+                input: serde_json::json!({}),
+            })["kind"],
+            serde_json::json!({"mcp": {"server": "s", "tool": "t"}})
+        );
+        assert_eq!(serde_json::to_value(ToolKind::Image).unwrap(), serde_json::json!("image"));
+        assert_eq!(
+            json(SessionEvent::TodoList {
+                items: vec![TodoItem { text: "a".into(), status: TodoStatus::InProgress }]
+            }),
+            serde_json::json!({"type": "todo_list", "items": [{"text": "a", "status": "in_progress"}]})
+        );
+        assert_eq!(
+            json(SessionEvent::Error { message: "m".into(), class: Some(ErrorClass::PromptTooLong), resets_at: None }),
+            serde_json::json!({"type": "error", "message": "m", "class": "prompt_too_long"})
+        );
+        assert_eq!(
+            json(SessionEvent::Compacted { trigger: None, pre_tokens: Some(5) }),
+            serde_json::json!({"type": "compacted", "pre_tokens": 5})
+        );
+        assert_eq!(
+            json(SessionEvent::RateLimit { utilization: 0.5, resets_at: None, seven_day: None }),
+            serde_json::json!({"type": "rate_limit", "utilization": 0.5, "resets_at": null})
+        );
+    }
+
+    #[test]
     fn event_serde_round_trip() {
         let events = [
             SessionEvent::SessionStarted {
