@@ -353,6 +353,12 @@ pub enum SessionEvent {
     Notice {
         text: String,
     },
+    Checkpoint {
+        turn: usize,
+        files: usize,
+        added: usize,
+        removed: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +495,9 @@ pub enum DriverCommand {
         decision: PermissionDecision,
     },
     Shutdown,
+    RollbackConversation {
+        turn_index: usize,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -541,6 +550,12 @@ impl DriverSession {
     pub fn shutdown(&self) -> Result<(), DriverError> {
         self.commands
             .send(DriverCommand::Shutdown)
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn rollback_conversation(&self, turn_index: usize) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::RollbackConversation { turn_index })
             .map_err(|_| DriverError::Disconnected)
     }
 }

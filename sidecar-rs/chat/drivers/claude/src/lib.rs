@@ -651,6 +651,13 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.shutting_down = true;
                 false
             }
+            DriverCommand::RollbackConversation { .. } => {
+                self.emit_error(
+                    "The Claude driver cannot roll back a conversation natively; use a fresh seeded thread instead."
+                        .to_string(),
+                );
+                true
+            }
         }
     }
 
