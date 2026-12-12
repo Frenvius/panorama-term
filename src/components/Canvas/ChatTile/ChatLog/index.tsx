@@ -2,6 +2,7 @@ import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { ChatTileContext } from '../types';
 
 import React from 'react';
+import { ChevronRight } from 'lucide-react';
 
 import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 import LogRow from './LogRow';
@@ -18,36 +19,40 @@ interface ChatLogProps {
 const TAIL_THRESHOLD = 24;
 const STICKY_JUMP_GAP = 8;
 
-type CollapsibleKind = 'file_read' | 'search' | 'web' | 'command';
-
 type DisplayItem =
   | { kind: 'row'; row: ChatLogRow }
-  | { kind: 'group'; id: string; rows: ChatLogRow[]; summary: string };
+  | { kind: 'group'; id: string; rows: ChatLogRow[]; summary: string; active: boolean; failed: number };
+
+const isGroupMember = (row: ChatLogRow) =>
+  (row.kind === 'tool' && isCollapsibleToolKind(row.toolKind)) ||
+  (row.kind === 'permission' && row.decision !== null) ||
+  row.kind === 'reasoning';
 
 const buildDisplayItems = (rows: ChatLogRow[]): DisplayItem[] => {
   const items: DisplayItem[] = [];
   let groupBuf: ChatLogRow[] = [];
 
   const flushGroup = () => {
-    if (groupBuf.length === 0) return;
-    if (groupBuf.length === 1) {
-      items.push({ kind: 'group', id: groupBuf[0].id, rows: groupBuf, summary: '' });
+    const tools = groupBuf.flatMap((row) => (row.kind === 'tool' ? [row] : []));
+    if (tools.length === 0) {
+      for (const row of groupBuf) items.push({ kind: 'row', row });
     } else {
-      const counts: Partial<Record<CollapsibleKind, number>> = {};
-      for (const r of groupBuf) {
-        if (r.kind === 'tool' && isCollapsibleToolKind(r.toolKind)) {
-          const k = r.toolKind as CollapsibleKind;
-          counts[k] = (counts[k] ?? 0) + 1;
-        }
-      }
-      items.push({ kind: 'group', id: groupBuf[0].id, rows: groupBuf, summary: buildGroupSummary(counts) });
+      const active = tools.some((tool) => tool.status === 'running');
+      items.push({
+        active,
+        kind: 'group',
+        rows: groupBuf,
+        id: groupBuf[0].id,
+        failed: tools.filter((tool) => tool.status === 'error').length,
+        summary: buildGroupSummary(tools.map((tool) => tool.toolKind), active)
+      });
     }
     groupBuf = [];
   };
 
   for (const row of rows) {
     if (row.kind === 'reasoning' && !row.text?.trim()) continue;
-    if (row.kind === 'tool' && row.status === 'ok' && isCollapsibleToolKind(row.toolKind)) {
+    if (isGroupMember(row)) {
       groupBuf.push(row);
     } else {
       flushGroup();
@@ -154,36 +159,20 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   const renderItem = (item: DisplayItem) => {
     if (item.kind === 'row') return renderRow(item.row);
     const isExpanded = expandedGroupIds.has(item.id);
-    if (isExpanded) {
-      return (
-        <div key={item.id}>
-          {item.rows.map(renderRow)}
-          <button type="button" className={styles.groupCollapse} onClick={() => toggleGroup(item.id)}>
-            collapse
-          </button>
-        </div>
-      );
-    }
-    if (item.rows.length === 1) {
-      const row = item.rows[0];
-      return (
-        <LogRow
-          key={row.id}
-          row={row}
-          cwd={cwd}
-          selected={row.id === selectedRowId}
-          expanded={expandedIds.has(row.id)}
-          onSelect={() => onSelectRow(row.id)}
-          onToggleExpand={() => onToggleExpand(row.id)}
-          onCopy={() => chat.copyRow(row)}
-          onResolve={chat.resolvePending}
-        />
-      );
-    }
     return (
-      <button key={item.id} type="button" className={styles.toolGroup} onClick={() => toggleGroup(item.id)}>
-        {item.summary}
-      </button>
+      <div key={item.id}>
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          className={`${styles.toolGroup}${item.active ? ` ${styles.toolGroupActive}` : ''}`}
+          onClick={() => toggleGroup(item.id)}
+        >
+          {item.summary}
+          {item.failed > 0 && <span className={styles.toolGroupFailed}> ({item.failed} failed)</span>}
+          <ChevronRight size={12} className={`${styles.groupChevron}${isExpanded ? ` ${styles.groupChevronOpen}` : ''}`} />
+        </button>
+        {isExpanded && item.rows.map(renderRow)}
+      </div>
     );
   };
 

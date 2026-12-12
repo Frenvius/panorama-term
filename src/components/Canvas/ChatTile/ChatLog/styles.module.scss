@@ -6,6 +6,10 @@
   padding: 8px 0;
   position: relative;
 
+  > * + * {
+    margin-top: 4px;
+  }
+
   &::-webkit-scrollbar {
     width: 8px;
     height: 8px;
@@ -46,19 +50,23 @@
   }
 }
 
-.groupCollapse {
-  display: block;
-  padding: 1px 10px;
-  background: none;
-  border: none;
-  font: inherit;
-  font-size: 11px;
-  color: var(--text-dim);
-  cursor: pointer;
+.toolGroupActive {
+  color: var(--text-muted);
+}
 
-  &:hover {
-    color: var(--accent);
-  }
+.toolGroupFailed {
+  color: var(--danger);
+}
+
+.groupChevron {
+  margin-left: 4px;
+  vertical-align: middle;
+  opacity: 0.6;
+  transition: transform 120ms ease;
+}
+
+.groupChevronOpen {
+  transform: rotate(90deg);
 }
 
 .jumpPill {

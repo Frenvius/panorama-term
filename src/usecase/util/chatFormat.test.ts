@@ -21,15 +21,29 @@ test('formatDuration formats minutes and seconds', () => {
 });
 
 test('buildGroupSummary single kind', () => {
-  expect(buildGroupSummary({ file_read: 1 })).toBe('Read 1 file');
-  expect(buildGroupSummary({ file_read: 3 })).toBe('Read 3 files');
-  expect(buildGroupSummary({ search: 1 })).toBe('Searched for 1 pattern');
-  expect(buildGroupSummary({ command: 2 })).toBe('Ran 2 shell commands');
+  expect(buildGroupSummary(['file_read'], false)).toBe('Read 1 file');
+  expect(buildGroupSummary(['file_read', 'file_read', 'file_read'], false)).toBe('Read 3 files');
+  expect(buildGroupSummary(['search'], false)).toBe('Searched for 1 pattern');
+  expect(buildGroupSummary(['command', 'command'], false)).toBe('Ran 2 shell commands');
 });
 
-test('buildGroupSummary multiple kinds', () => {
-  expect(buildGroupSummary({ file_read: 2, command: 1 })).toBe('Read 2 files, ran 1 shell command');
-  expect(buildGroupSummary({ search: 3, web: 1 })).toBe('Searched for 3 patterns, fetched 1 URL');
+test('buildGroupSummary multiple kinds in fixed order', () => {
+  expect(buildGroupSummary(['command', 'file_read', 'file_read'], false)).toBe('Read 2 files, ran 1 shell command');
+  expect(buildGroupSummary(['web', 'search', 'search', 'search'], false)).toBe('Searched for 3 patterns, fetched 1 URL');
+});
+
+test('buildGroupSummary counts mcp calls per server and other tools', () => {
+  const kinds = [
+    { other: 'mcp___hypothesi_tauri-mcp-server__webview_execute_js' },
+    { other: 'mcp___hypothesi_tauri-mcp-server__driver_session' },
+    { other: 'Skill' },
+    'command' as const
+  ];
+  expect(buildGroupSummary(kinds, false)).toBe('Called hypothesi_tauri-mcp-server 2 times, called 1 tool, ran 1 shell command');
+});
+
+test('buildGroupSummary uses present tense while active', () => {
+  expect(buildGroupSummary(['search', 'command'], true)).toBe('Searching for 1 pattern, running 1 shell command');
 });
 
 test('isCollapsibleToolKind', () => {
@@ -37,8 +51,10 @@ test('isCollapsibleToolKind', () => {
   expect(isCollapsibleToolKind('search')).toBe(true);
   expect(isCollapsibleToolKind('web')).toBe(true);
   expect(isCollapsibleToolKind('command')).toBe(true);
+  expect(isCollapsibleToolKind({ other: 'mcp__x__y' })).toBe(true);
   expect(isCollapsibleToolKind('file_edit')).toBe(false);
-  expect(isCollapsibleToolKind({ other: 'x' })).toBe(false);
+  expect(isCollapsibleToolKind({ other: 'Agent' })).toBe(false);
+  expect(isCollapsibleToolKind({ other: 'AskUserQuestion' })).toBe(false);
 });
 
 test('toolMainArg extracts relative file path', () => {

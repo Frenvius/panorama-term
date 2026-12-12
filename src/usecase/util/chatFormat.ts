@@ -19,30 +19,62 @@ export const formatTimeHHMM = (ts: number): string => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export const isCollapsibleToolKind = (kind: ChatToolKind): kind is 'file_read' | 'search' | 'web' | 'command' =>
-  kind === 'file_read' || kind === 'search' || kind === 'web' || kind === 'command';
+const NON_COLLAPSIBLE_TOOLS = new Set(['Agent', 'Task', 'AskUserQuestion', 'ExitPlanMode', 'permission']);
 
-type CollapsibleKind = 'file_read' | 'search' | 'web' | 'command';
-
-const KIND_DESC: Record<CollapsibleKind, (n: number) => string> = {
-  file_read: (n) => (n === 1 ? 'Read 1 file' : `Read ${n} files`),
-  search: (n) => (n === 1 ? 'Searched for 1 pattern' : `Searched for ${n} patterns`),
-  web: (n) => (n === 1 ? 'Fetched 1 URL' : `Fetched ${n} URLs`),
-  command: (n) => (n === 1 ? 'Ran 1 shell command' : `Ran ${n} shell commands`)
+export const isCollapsibleToolKind = (kind: ChatToolKind): boolean => {
+  if (typeof kind === 'object') return !NON_COLLAPSIBLE_TOOLS.has(kind.other);
+  return kind !== 'file_edit';
 };
 
-export const buildGroupSummary = (counts: Partial<Record<CollapsibleKind, number>>): string => {
-  const parts: string[] = [];
-  for (const kind of ['file_read', 'search', 'web', 'command'] as const) {
-    const n = counts[kind];
-    if (n) parts.push(KIND_DESC[kind](n));
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const mcpServer = (name: string): string | null => {
+  if (!name.startsWith('mcp__')) return null;
+  return name.slice(5).split('__')[0].replace(/^_+/, '') || null;
+};
+
+interface SummaryPart {
+  verb: [string, string];
+  object: string;
+}
+
+const summaryParts = (kinds: ChatToolKind[]): SummaryPart[] => {
+  let search = 0;
+  let read = 0;
+  let web = 0;
+  let command = 0;
+  let other = 0;
+  const servers = new Map<string, number>();
+  for (const kind of kinds) {
+    if (kind === 'search') search++;
+    else if (kind === 'file_read') read++;
+    else if (kind === 'web') web++;
+    else if (kind === 'command') command++;
+    else if (typeof kind === 'object') {
+      const server = mcpServer(kind.other);
+      if (server) servers.set(server, (servers.get(server) ?? 0) + 1);
+      else other++;
+    }
   }
-  if (parts.length === 0) return '';
-  const first = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
-  if (parts.length === 1) return first;
-  const rest = parts.slice(1).map((p) => p.charAt(0).toLowerCase() + p.slice(1));
-  return first + ', ' + rest.join(', ');
+  const parts: SummaryPart[] = [];
+  if (search) parts.push({ verb: ['Searched for', 'Searching for'], object: plural(search, 'pattern', 'patterns') });
+  if (read) parts.push({ verb: ['Read', 'Reading'], object: plural(read, 'file', 'files') });
+  if (web) parts.push({ verb: ['Fetched', 'Fetching'], object: plural(web, 'URL', 'URLs') });
+  for (const [server, n] of servers) {
+    parts.push({ verb: ['Called', 'Calling'], object: `${server} ${plural(n, 'time', 'times')}` });
+  }
+  if (other) parts.push({ verb: ['Called', 'Calling'], object: plural(other, 'tool', 'tools') });
+  if (command) parts.push({ verb: ['Ran', 'Running'], object: plural(command, 'shell command', 'shell commands') });
+  return parts;
 };
+
+export const buildGroupSummary = (kinds: ChatToolKind[], active: boolean): string =>
+  summaryParts(kinds)
+    .map(({ verb, object }, index) => {
+      const text = active ? verb[1] : verb[0];
+      return `${index === 0 ? text : text.charAt(0).toLowerCase() + text.slice(1)} ${object}`;
+    })
+    .join(', ');
 
 const relativePath = (filePath: string, cwd: string): string => {
   if (!cwd) return filePath;
