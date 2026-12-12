@@ -219,6 +219,15 @@ export interface ChatRevertFrame {
   restore: 'files' | 'conversation' | 'both';
 }
 
+export interface ChatCompactFrame {
+  type: 'compact';
+}
+
+export interface ChatForkFrame {
+  type: 'fork';
+  turn: number;
+}
+
 export type ChatClientFrame =
   | ChatOpenFrame
   | ChatSendFrame
@@ -230,7 +239,9 @@ export type ChatClientFrame =
   | ChatQueueSteerFrame
   | ChatSteerFrame
   | ChatStopFrame
-  | ChatRevertFrame;
+  | ChatRevertFrame
+  | ChatCompactFrame
+  | ChatForkFrame;
 
 export interface ChatQueuedPrompt {
   id: string;
@@ -270,12 +281,18 @@ export interface ChatRevertedFrame {
   prompt: string;
 }
 
+export interface ChatForkedFrame {
+  type: 'forked';
+  sessionId: string;
+}
+
 export type ChatServerFrame =
   | ChatSnapshotFrame
   | ChatEventsFrame
   | ChatSessionFrame
   | ChatErrorFrame
-  | ChatRevertedFrame;
+  | ChatRevertedFrame
+  | ChatForkedFrame;
 
 export interface ChatCatalogModel {
   id: string;
@@ -304,6 +321,7 @@ export interface ChatCatalogProvider {
   conversationRollback?: ChatConversationRollback;
   permissionModes: ChatPermissionMode[];
   steer: ChatSteerKind;
+  compact: boolean;
 }
 
 export interface ChatCatalog {
@@ -313,6 +331,21 @@ export interface ChatCatalog {
 export interface ChatPrefs {
   favorites: string[];
   lastSelection?: ChatAgentSelection;
+  idleCompact?: Record<string, boolean>;
+}
+
+export type ChatSearchRole = 'user' | 'assistant';
+
+export interface ChatSearchHit {
+  sessionId: string;
+  title: string;
+  provider: ChatProvider;
+  cwd: string;
+  seq: number;
+  role: ChatSearchRole;
+  /** Message excerpt with matches wrapped in \u0001 (open) and \u0002 (close) markers. */
+  snippet: string;
+  at: number;
 }
 
 export interface ChatHistoryEntry {

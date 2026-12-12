@@ -11,7 +11,7 @@ mod handoff;
 mod store;
 mod transition;
 pub use handoff::{HANDOFF_TOKEN_BUDGET, build_handoff, strip_handoff, with_handoff};
-pub use store::{EventStore, StoredEvent, StoreError};
+pub use store::{EventStore, SearchHit, StoredEvent, StoreError};
 pub use transition::{ConversationState, RequestedTurn, Transition, decide_transition};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -431,6 +431,12 @@ impl Effort {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkSpec {
+    pub thread_id: String,
+    pub turn_count: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct StartRequest {
     pub cwd: PathBuf,
@@ -441,6 +447,7 @@ pub struct StartRequest {
     pub fast: bool,
     pub env: Vec<(OsString, OsString)>,
     pub append_system_prompt: Option<String>,
+    pub fork: Option<ForkSpec>,
 }
 
 #[derive(Debug, Clone)]
@@ -533,6 +540,7 @@ pub enum DriverCommand {
     RollbackConversation {
         turn_index: usize,
     },
+    Compact,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -611,6 +619,12 @@ impl DriverSession {
     pub fn rollback_conversation(&self, turn_index: usize) -> Result<(), DriverError> {
         self.commands
             .send(DriverCommand::RollbackConversation { turn_index })
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn compact(&self) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::Compact)
             .map_err(|_| DriverError::Disconnected)
     }
 }

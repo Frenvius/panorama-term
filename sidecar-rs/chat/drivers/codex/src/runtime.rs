@@ -7,15 +7,15 @@ use std::thread::{self, JoinHandle};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use chat_session::{
-    Driver, DriverCommand, DriverError, DriverSession, PermissionDecision, SessionEvent,
+    Driver, DriverCommand, DriverError, DriverSession, ForkSpec, PermissionDecision, SessionEvent,
     StartRequest, UserInput,
 };
 
 use crate::protocol::{
     IncomingMessage, RequestId, approval_response, initialize_request, initialized_notification,
-    parse_message, thread_resume_request, thread_revert_request, thread_start_request,
-    thread_turns_list_request, turn_interrupt_request, turn_start_request, turn_steer_request,
-    user_input_response,
+    parse_message, thread_compact_start_request, thread_fork_request, thread_resume_request,
+    thread_revert_request, thread_start_request, thread_turns_list_request, turn_interrupt_request,
+    turn_start_request, turn_steer_request, user_input_response,
 };
 use crate::translate::{PendingQuestion, TranslatorState, translate_message};
 
@@ -310,6 +310,10 @@ struct CodexCoordinator<W: Write> {
     rollback_request_id: Option<i64>,
     rollback_turn_index: usize,
     rollback_phase: u8,
+    fork_spec: Option<ForkSpec>,
+    fork_turns_request_id: Option<i64>,
+    fork_request_id: Option<i64>,
+    compact_request_id: Option<i64>,
 }
 
 impl<W: Write> CodexCoordinator<W> {
@@ -345,6 +349,10 @@ impl<W: Write> CodexCoordinator<W> {
             rollback_request_id: None,
             rollback_turn_index: 0,
             rollback_phase: 0,
+            fork_spec: None,
+            fork_turns_request_id: None,
+            fork_request_id: None,
+            compact_request_id: None,
         }
     }
 
@@ -590,6 +598,22 @@ impl<W: Write> CodexCoordinator<W> {
                         CorrelationOutcome::Stop
                     };
                 }
+                if self.fork_turns_request_id == Some(*id) {
+                    self.fork_turns_request_id = None;
+                    return self.start_fork_from_turns(result);
+                }
+                if self.fork_request_id == Some(*id) {
+                    self.fork_request_id = None;
+                    return if self.handle_thread_response(result) {
+                        CorrelationOutcome::Continue
+                    } else {
+                        CorrelationOutcome::Stop
+                    };
+                }
+                if self.compact_request_id == Some(*id) {
+                    self.compact_request_id = None;
+                    return CorrelationOutcome::Continue;
+                }
                 if self.interrupt_request_id == Some(*id) {
                     self.interrupt_request_id = None;
                     self.interrupt_pending = false;
@@ -639,6 +663,24 @@ impl<W: Write> CodexCoordinator<W> {
                     ));
                     return CorrelationOutcome::Stop;
                 }
+                if self.fork_turns_request_id == Some(*id) || self.fork_request_id == Some(*id) {
+                    self.fork_turns_request_id = None;
+                    self.fork_request_id = None;
+                    self.fork_spec = None;
+                    self.fail(format!(
+                        "codex fork failed ({}): {}",
+                        error.code, error.message
+                    ));
+                    return CorrelationOutcome::Stop;
+                }
+                if self.compact_request_id == Some(*id) {
+                    self.compact_request_id = None;
+                    self.fail(format!(
+                        "codex compaction failed ({}): {}",
+                        error.code, error.message
+                    ));
+                    return CorrelationOutcome::Continue;
+                }
                 if self.active_turn_request_id == Some(*id) {
                     self.active_turn_request_id = None;
                     self.turn_in_flight = false;
@@ -687,6 +729,22 @@ impl<W: Write> CodexCoordinator<W> {
         if let Err(err) = self.write_json(&initialized_notification()) {
             return self.fail(err);
         }
+        if let Some(fork) = self.request.fork.take() {
+            let turns_id = self.alloc_id();
+            self.fork_spec = Some(fork);
+            self.fork_turns_request_id = Some(turns_id);
+            let thread_id = self
+                .fork_spec
+                .as_ref()
+                .map(|fork| fork.thread_id.clone())
+                .unwrap_or_default();
+            if let Err(err) = self.write_json(&thread_turns_list_request(turns_id, &thread_id)) {
+                self.fork_spec = None;
+                self.fork_turns_request_id = None;
+                return self.fail(err);
+            }
+            return true;
+        }
         let thread_req_id = self.alloc_id();
         self.thread_request_id = Some(thread_req_id);
         let payload = match self.request.resume.as_deref() {
@@ -697,6 +755,38 @@ impl<W: Write> CodexCoordinator<W> {
             return self.fail(err);
         }
         true
+    }
+
+    fn start_fork_from_turns(&mut self, result: &Value) -> CorrelationOutcome {
+        let Some(fork) = self.fork_spec.take() else {
+            return CorrelationOutcome::Continue;
+        };
+        let turn_ids: Vec<String> = result
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|turns| {
+                turns
+                    .iter()
+                    .filter_map(|turn| turn.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let last_turn_id = if fork.turn_count == 0 {
+            None
+        } else {
+            turn_ids
+                .get(fork.turn_count.saturating_sub(1))
+                .cloned()
+                .or_else(|| turn_ids.last().cloned())
+        };
+        let id = self.alloc_id();
+        self.fork_request_id = Some(id);
+        if let Err(err) = self.write_json(&thread_fork_request(id, &fork.thread_id, last_turn_id.as_deref())) {
+            self.fork_request_id = None;
+            self.fail(err);
+            return CorrelationOutcome::Stop;
+        }
+        CorrelationOutcome::Continue
     }
 
     fn handle_thread_response(&mut self, result: &Value) -> bool {
@@ -866,6 +956,23 @@ impl<W: Write> CodexCoordinator<W> {
                 self.rollback_phase = 0;
                 if let Err(err) = self.write_json(&thread_turns_list_request(id, &thread_id)) {
                     self.rollback_request_id = None;
+                    return self.fail(err);
+                }
+                true
+            }
+            DriverCommand::Compact => {
+                let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+                    let _ = self.emit(SessionEvent::Error {
+                        message: "codex thread is not ready for compaction".to_string(),
+                        class: None,
+                        resets_at: None,
+                    });
+                    return true;
+                };
+                let id = self.alloc_id();
+                self.compact_request_id = Some(id);
+                if let Err(err) = self.write_json(&thread_compact_start_request(id, &thread_id)) {
+                    self.compact_request_id = None;
                     return self.fail(err);
                 }
                 true
@@ -1060,6 +1167,7 @@ mod tests {
             fast: false,
             env: Vec::new(),
             append_system_prompt: None,
+            fork: None,
         }
     }
 
@@ -1074,6 +1182,15 @@ mod tests {
     }
 
     fn run_coordinator(
+        exit_code: i32,
+        stderr_lines: Vec<&str>,
+        events_in: Vec<InternalEvent>,
+    ) -> (Vec<SessionEvent>, Vec<Value>) {
+        run_coordinator_with(test_request(), exit_code, stderr_lines, events_in)
+    }
+
+    fn run_coordinator_with(
+        request: StartRequest,
         exit_code: i32,
         stderr_lines: Vec<&str>,
         events_in: Vec<InternalEvent>,
@@ -1093,7 +1210,7 @@ mod tests {
             Some(stderr_handle),
             CoordinatorConfig {
                 event_tx,
-                request: test_request(),
+                request,
             },
         );
         coordinator.run(rx);
@@ -1514,6 +1631,104 @@ mod tests {
         assert_eq!(turn_starts.len(), 1);
         assert_eq!(turn_starts[0]["params"]["input"][0]["text"], "only");
         assert!(written.iter().all(|v| v["method"] != "turn/steer"));
+    }
+
+    #[test]
+    fn compact_command_sends_thread_compact_start() {
+        let mut input = handshake_lines();
+        input.extend([
+            InternalEvent::Command(DriverCommand::Compact),
+            InternalEvent::StdoutLine(json!({"id": 3, "result": {}}).to_string()),
+            InternalEvent::StdoutClosed,
+        ]);
+        let (_, written) = run_coordinator(0, Vec::new(), input);
+        let compacts: Vec<&Value> = written
+            .iter()
+            .filter(|v| v["method"] == "thread/compact/start")
+            .collect();
+        assert_eq!(compacts.len(), 1);
+        assert_eq!(compacts[0]["params"]["threadId"], "thr-1");
+    }
+
+    #[test]
+    fn compact_before_thread_ready_emits_error_without_request() {
+        let mut input = handshake_lines();
+        input.truncate(1);
+        input.push(InternalEvent::Command(DriverCommand::Compact));
+        input.push(InternalEvent::StdoutClosed);
+        let (events, written) = run_coordinator(0, Vec::new(), input);
+        assert!(written.iter().all(|v| v["method"] != "thread/compact/start"));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::Error { message, .. } if message.contains("not ready for compaction")
+        )));
+    }
+
+    #[test]
+    fn fork_spec_lists_turns_then_forks_through_the_last_kept_turn() {
+        let request = StartRequest {
+            fork: Some(chat_session::ForkSpec {
+                thread_id: "thr-old".to_string(),
+                turn_count: 1,
+            }),
+            ..test_request()
+        };
+        let input = vec![
+            InternalEvent::StdoutLine(json!({"id": 1, "result": {}}).to_string()),
+            InternalEvent::StdoutLine(
+                json!({"id": 2, "result": {"data": [{"id": "t1"}, {"id": "t2"}]}}).to_string(),
+            ),
+            InternalEvent::StdoutLine(
+                json!({"id": 3, "result": {"thread": {"id": "thr-new"}, "model": "gpt-5"}})
+                    .to_string(),
+            ),
+            InternalEvent::StdoutClosed,
+        ];
+        let (events, written) = run_coordinator_with(request, 0, Vec::new(), input);
+        let turns_list: Vec<&Value> = written
+            .iter()
+            .filter(|v| v["method"] == "thread/turns/list")
+            .collect();
+        assert_eq!(turns_list.len(), 1);
+        assert_eq!(turns_list[0]["params"]["threadId"], "thr-old");
+        let forks: Vec<&Value> = written
+            .iter()
+            .filter(|v| v["method"] == "thread/fork")
+            .collect();
+        assert_eq!(forks.len(), 1);
+        assert_eq!(forks[0]["params"]["threadId"], "thr-old");
+        assert_eq!(forks[0]["params"]["lastTurnId"], "t1");
+        assert!(written.iter().all(|v| v["method"] != "thread/start"));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::SessionStarted { provider_session_id, .. } if provider_session_id == "thr-new"
+        )));
+    }
+
+    #[test]
+    fn fork_with_zero_turn_count_omits_last_turn_id() {
+        let request = StartRequest {
+            fork: Some(chat_session::ForkSpec {
+                thread_id: "thr-old".to_string(),
+                turn_count: 0,
+            }),
+            ..test_request()
+        };
+        let input = vec![
+            InternalEvent::StdoutLine(json!({"id": 1, "result": {}}).to_string()),
+            InternalEvent::StdoutLine(json!({"id": 2, "result": {"data": []}}).to_string()),
+            InternalEvent::StdoutLine(
+                json!({"id": 3, "result": {"thread": {"id": "thr-new"}}}).to_string(),
+            ),
+            InternalEvent::StdoutClosed,
+        ];
+        let (_, written) = run_coordinator_with(request, 0, Vec::new(), input);
+        let forks: Vec<&Value> = written
+            .iter()
+            .filter(|v| v["method"] == "thread/fork")
+            .collect();
+        assert_eq!(forks.len(), 1);
+        assert!(forks[0]["params"].get("lastTurnId").is_none());
     }
 
     #[test]

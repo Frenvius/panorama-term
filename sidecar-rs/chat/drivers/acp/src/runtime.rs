@@ -1018,6 +1018,11 @@ impl<W: Write> AcpCoordinator<W> {
                 class: None,
                 resets_at: None,
             }),
+            DriverCommand::Compact => self.emit(SessionEvent::Error {
+                message: "The ACP driver does not support compaction.".to_string(),
+                class: None,
+                resets_at: None,
+            }),
         }
     }
 
@@ -1297,6 +1302,7 @@ mod tests {
             fast: false,
             env: Vec::new(),
             append_system_prompt: None,
+            fork: None,
         }
     }
 
