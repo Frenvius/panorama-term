@@ -180,6 +180,28 @@ pub fn capture_end(cwd: &Path, session_id: &SessionId, turn: usize) -> Result<Tu
     turn_stats(cwd, session_id, turn)
 }
 
+pub fn has_ref(cwd: &Path, session_id: &SessionId, turn: usize, phase: CheckpointPhase) -> bool {
+    repo_root(cwd).is_ok_and(|top| ref_sha(&top, session_id, turn, phase).is_ok())
+}
+
+pub fn capture_end_range(
+    cwd: &Path,
+    session_id: &SessionId,
+    first: usize,
+    last: usize,
+) -> Result<TurnStats, String> {
+    capture(cwd, session_id, last, CheckpointPhase::End)?;
+    if first < last {
+        let top = repo_root(cwd)?;
+        let sha = ref_sha(&top, session_id, last, CheckpointPhase::End)?;
+        for turn in first..last {
+            let name = ref_name(session_id, turn, CheckpointPhase::End);
+            git_run(&top, &["update-ref", &name, &sha], &[])?;
+        }
+    }
+    turn_stats(cwd, session_id, first)
+}
+
 pub fn turn_stats(cwd: &Path, session_id: &SessionId, turn: usize) -> Result<TurnStats, String> {
     let top = repo_root(cwd)?;
     let start = ref_sha(&top, session_id, turn, CheckpointPhase::Start)?;
@@ -252,16 +274,23 @@ fn restore_inner(cwd: PathBuf, session_id: SessionId, turn: usize) -> Result<(),
     let top = repo_root(&cwd)?;
     let start = ref_sha(&top, &session_id, turn, CheckpointPhase::Start)?;
     let restore_index = temp_index_path("restore");
+    let current_index = temp_index_path("current");
+    let result = restore_with_indexes(&top, &start, &restore_index, &current_index);
+    let _ = std::fs::remove_file(&restore_index);
+    let _ = std::fs::remove_file(&current_index);
+    result
+}
+
+fn restore_with_indexes(top: &Path, start: &str, restore_index: &Path, current_index: &Path) -> Result<(), String> {
     let restore_path = restore_index.to_string_lossy().into_owned();
     let restore_env = [("GIT_INDEX_FILE", restore_path.as_str())];
-    git_run(&top, &["read-tree", &start], &restore_env)?;
-    git_run(&top, &["checkout-index", "-a", "-f"], &restore_env)?;
-    let current_index = temp_index_path("current");
+    git_run(top, &["read-tree", start], &restore_env)?;
+    git_run(top, &["checkout-index", "-a", "-f"], &restore_env)?;
     let current_path = current_index.to_string_lossy().into_owned();
     let current_env = [("GIT_INDEX_FILE", current_path.as_str())];
-    git_run(&top, &["add", "-A"], &current_env)?;
-    let current_tree = String::from_utf8_lossy(&git_run(&top, &["write-tree"], &current_env)?).trim().to_string();
-    let added = git_run(&top, &["diff", "--name-status", "--diff-filter=A", &start, &current_tree], &[])?;
+    git_run(top, &["add", "-A"], &current_env)?;
+    let current_tree = String::from_utf8_lossy(&git_run(top, &["write-tree"], &current_env)?).trim().to_string();
+    let added = git_run(top, &["diff", "--name-status", "--diff-filter=A", start, &current_tree], &[])?;
     for line in String::from_utf8_lossy(&added).lines() {
         let Some(path) = line.split('\t').last().map(str::trim).filter(|path| !path.is_empty()) else {
             continue;
@@ -270,8 +299,6 @@ fn restore_inner(cwd: PathBuf, session_id: SessionId, turn: usize) -> Result<(),
             log::warn!("chat restore could not delete {}: {error}", path);
         }
     }
-    let _ = std::fs::remove_file(&restore_index);
-    let _ = std::fs::remove_file(&current_index);
     Ok(())
 }
 
@@ -433,6 +460,22 @@ mod tests {
         assert!(!dir.join(".gitignore").exists());
         let status = git_text(&dir, &["status", "--porcelain"]);
         assert_eq!(status.trim(), "?? ignored.txt");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn capture_end_range_closes_steered_turns_and_reports_the_opener() {
+        let (dir, sid) = setup_repo();
+        capture(&dir, &sid, 0, CheckpointPhase::Start).unwrap();
+        std::fs::write(dir.join("tracked.txt"), "two\n").unwrap();
+        capture(&dir, &sid, 1, CheckpointPhase::Start).unwrap();
+        std::fs::write(dir.join("created.txt"), "new\n").unwrap();
+        let stats = capture_end_range(&dir, &sid, 0, 1).unwrap();
+        assert_eq!(stats.files, 2);
+        assert_eq!(turn_diff(&dir, &sid, 1).unwrap().files.len(), 1);
+        restore_files(&dir, &sid, 0).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("tracked.txt")).unwrap(), "one\n");
+        assert!(!dir.join("created.txt").exists());
         cleanup(&dir);
     }
 

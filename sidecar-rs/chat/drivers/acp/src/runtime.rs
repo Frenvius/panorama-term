@@ -934,6 +934,9 @@ impl<W: Write> AcpCoordinator<W> {
                     return false;
                 }
                 if self.turn_in_flight {
+                    if !self.cancel_pending_permissions() {
+                        return false;
+                    }
                     if let Some(session_id) = self.translator.session_id().map(str::to_string) {
                         if let Err(err) = self.write_json(&session_cancel_notification(&session_id))
                         {
@@ -948,20 +951,8 @@ impl<W: Write> AcpCoordinator<W> {
             }
             DriverCommand::Interrupt => {
                 self.queued_inputs.clear();
-                let pending: Vec<PendingPermission> =
-                    self.pending_permissions.drain().map(|(_, p)| p).collect();
-                for permission in pending {
-                    if let Err(err) =
-                        self.write_json(&permission_cancelled_response(&permission.rpc_id))
-                    {
-                        return self.fail(err);
-                    }
-                    if !self.emit(SessionEvent::PermissionResolved {
-                        request_id: permission.request_id,
-                        decision: PermissionDecision::Deny,
-                    }) {
-                        return false;
-                    }
+                if !self.cancel_pending_permissions() {
+                    return false;
                 }
                 if !self.turn_in_flight {
                     return true;
@@ -977,7 +968,7 @@ impl<W: Write> AcpCoordinator<W> {
             DriverCommand::ResolvePermission {
                 request_id,
                 decision,
-                mode: _,
+                mode,
                 message: _,
             } => {
                 let Some(pending) = self.pending_permissions.get(&request_id).cloned() else {
@@ -1000,6 +991,12 @@ impl<W: Write> AcpCoordinator<W> {
                     return false;
                 }
                 self.pending_permissions.remove(&request_id);
+                if decision != PermissionDecision::Deny
+                    && let Some(mode) = mode
+                    && !self.switch_mode_live(mode)
+                {
+                    return false;
+                }
                 self.emit(SessionEvent::PermissionResolved {
                     request_id,
                     decision,
@@ -1022,6 +1019,43 @@ impl<W: Write> AcpCoordinator<W> {
                 resets_at: None,
             }),
         }
+    }
+
+    fn cancel_pending_permissions(&mut self) -> bool {
+        let pending: Vec<PendingPermission> =
+            self.pending_permissions.drain().map(|(_, p)| p).collect();
+        for permission in pending {
+            if let Err(err) = self.write_json(&permission_cancelled_response(&permission.rpc_id)) {
+                return self.fail(err);
+            }
+            if !self.emit(SessionEvent::PermissionResolved {
+                request_id: permission.request_id,
+                decision: PermissionDecision::Deny,
+            }) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn switch_mode_live(&mut self, mode: PermissionMode) -> bool {
+        self.permission_mode = mode;
+        let Some(target) = select_mode_id(mode, &self.available_modes) else {
+            return true;
+        };
+        if self.current_mode.as_deref() == Some(target.as_str()) {
+            return true;
+        }
+        let Some(session_id) = self.translator.session_id().map(str::to_string) else {
+            return true;
+        };
+        let id = self.alloc_id();
+        self.mode_request_id = Some(id);
+        self.pending_mode = Some(target.clone());
+        if let Err(err) = self.write_json(&session_set_mode_request(id, &session_id, &target)) {
+            return self.fail(err);
+        }
+        true
     }
 
     fn maybe_start_next_turn(&mut self) -> bool {
@@ -1910,6 +1944,95 @@ mod tests {
             e,
             SessionEvent::UserMessage { text, .. } if text == "steered"
         )));
+    }
+
+    fn permission_request_line(id: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "sess-1",
+                "toolCall": { "toolCallId": "call-9", "kind": "edit", "title": "exit plan" },
+                "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+            }
+        })
+    }
+
+    #[test]
+    fn steer_mid_turn_cancels_pending_permission_requests() {
+        let writer = SharedWriter::default();
+        let (event_tx, event_rx) = mpsc::channel();
+        let (internal_tx, internal_rx) = mpsc::channel();
+        let coordinator = AcpCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            CoordinatorConfig { event_tx, request: base_request(PermissionMode::Ask, None) },
+        );
+        send_lines(
+            &internal_tx,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1"}}),
+            ],
+        );
+        let input = |text: &str| UserInput {
+            text: text.to_string(),
+            images: Vec::new(),
+            selection: acp_selection(PermissionMode::Ask),
+        };
+        internal_tx.send(InternalEvent::Command(DriverCommand::Send(input("first")))).unwrap();
+        send_lines(&internal_tx, &[permission_request_line("perm-9")]);
+        internal_tx.send(InternalEvent::Command(DriverCommand::Steer(input("steered")))).unwrap();
+        internal_tx.send(InternalEvent::StdoutClosed).unwrap();
+        coordinator.run(internal_rx);
+
+        let sent = writer.lines();
+        assert!(sent.iter().any(|v| v["id"] == "perm-9" && v["result"]["outcome"]["outcome"] == "cancelled"));
+        let events: Vec<SessionEvent> = event_rx.try_iter().collect();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::PermissionResolved { request_id, decision: PermissionDecision::Deny } if request_id == "perm-9"
+        )));
+    }
+
+    #[test]
+    fn allow_with_mode_switches_the_session_mode_live() {
+        let writer = SharedWriter::default();
+        let (event_tx, _event_rx) = mpsc::channel();
+        let (internal_tx, internal_rx) = mpsc::channel();
+        let coordinator = AcpCoordinator::new(
+            ChildProcess::Fake(FakeProcess::new(0)),
+            writer.clone(),
+            None,
+            CoordinatorConfig { event_tx, request: base_request(PermissionMode::Ask, None) },
+        );
+        send_lines(
+            &internal_tx,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"accept-edits","name":"Edits"}]}}}),
+                permission_request_line("perm-3"),
+            ],
+        );
+        internal_tx
+            .send(InternalEvent::Command(DriverCommand::ResolvePermission {
+                request_id: "perm-3".to_string(),
+                decision: PermissionDecision::Allow,
+                mode: Some(PermissionMode::AcceptEdits),
+                message: None,
+            }))
+            .unwrap();
+        internal_tx.send(InternalEvent::StdoutClosed).unwrap();
+        coordinator.run(internal_rx);
+
+        let sent = writer.lines();
+        let set_mode = sent
+            .iter()
+            .find(|v| v["method"] == "session/set_mode")
+            .expect("set_mode not sent");
+        assert_eq!(set_mode["params"]["modeId"], "accept-edits");
     }
 
     #[test]

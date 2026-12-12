@@ -715,10 +715,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                 let mut updated_input = request["input"].clone();
                 let mut answer_map = serde_json::Map::new();
                 for (question, labels) in &answers {
-                    answer_map.insert(
-                        question.clone(),
-                        Value::Array(labels.iter().cloned().map(Value::String).collect()),
-                    );
+                    answer_map.insert(question.clone(), Value::String(labels.join(", ")));
                 }
                 updated_input["answers"] = Value::Object(answer_map);
                 if let Err(error) = self.write_stdin(
@@ -1564,7 +1561,7 @@ mod tests {
         assert_eq!(written[0]["response"]["response"]["behavior"], "allow");
         assert_eq!(
             written[0]["response"]["response"]["updatedInput"]["answers"],
-            json!({"Which one?": ["Red", "Blue"]})
+            json!({"Which one?": "Red, Blue"})
         );
         assert_eq!(
             written[0]["response"]["response"]["updatedInput"]["questions"][0]["question"],

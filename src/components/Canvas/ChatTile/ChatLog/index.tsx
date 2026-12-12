@@ -1,5 +1,6 @@
 import type { VirtualItem } from '@tanstack/react-virtual';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatPermissionWireDecision, ChatTileContext } from '../types';
 
 import React from 'react';
@@ -109,7 +110,8 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
   }, [chat.resolvePending]);
 
   const resolvePermission = React.useCallback(
-    (decision: ChatPermissionWireDecision) => resolvePendingRef.current(decision),
+    (decision: ChatPermissionWireDecision, mode?: ChatPermissionMode, message?: string) =>
+      resolvePendingRef.current(decision, mode, message),
     []
   );
 
@@ -227,7 +229,7 @@ const ChatLog = ({ chat, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatL
       sessionId={session?.id ?? null}
       selected={row.id === selectedRowId}
       expanded={expandedIds.has(row.id)}
-      questionAnswers={chat.questionAnswers}
+      questionAnswer={row.kind === 'question' ? chat.questionAnswers[row.requestId] : undefined}
       onSelect={onSelectRow}
       onToggleExpand={onToggleExpand}
       onCopy={chat.copyRow}

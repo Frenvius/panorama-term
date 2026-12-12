@@ -14,11 +14,19 @@ class Service {
     return pending;
   }
 
+  invalidate(sessionId: string): void {
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(`${sessionId}:`)) this.cache.delete(key);
+    }
+  }
+
   private async fetch(key: string, sessionId: string, turn: number): Promise<ChatTurnDiff> {
     try {
       const res = await fetch(`${SIDECAR_HTTP}/chat-sessions/turn-diff?sessionId=${encodeURIComponent(sessionId)}&turn=${turn}`);
       if (!res.ok) throw new Error(`chat-sessions turn-diff: ${res.status}`);
-      return (await res.json()) as ChatTurnDiff;
+      const body = (await res.json()) as Partial<ChatTurnDiff> & { error?: string };
+      if (!Array.isArray(body.files)) throw new Error(`chat-sessions turn-diff: ${body.error ?? 'malformed response'}`);
+      return { files: body.files, truncated: body.truncated === true };
     } catch (error) {
       this.cache.delete(key);
       throw error;

@@ -91,7 +91,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   React.useEffect(() => {
     if (restoredPrompt === null) return;
-    controllerRef.current?.setPromptText(restoredPrompt);
+    controllerRef.current?.setPromptText(restoredPrompt.text);
   }, [restoredPrompt]);
 
   const changeSelection = React.useCallback((patch: Partial<ChatAgentSelection>) => {
@@ -304,7 +304,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       focusComposer();
       return;
     }
-    if (key === 'r') {
+    if (matchCombo(e.nativeEvent, getBinding('chat.revert'))) {
       e.preventDefault();
       startRevert();
       return;

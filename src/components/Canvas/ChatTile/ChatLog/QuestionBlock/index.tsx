@@ -68,7 +68,9 @@ const QuestionBlock = ({ requestId, questions, resolved, answers, onAnswer }: Qu
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (resolved) return;
     const key = e.key;
+    if (e.target instanceof HTMLInputElement && key !== 'Enter') return;
     if (key >= '1' && key <= '9') {
       const option = questions[active]?.options?.[Number(key) - 1];
       if (!option) return;
