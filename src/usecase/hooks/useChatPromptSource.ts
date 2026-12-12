@@ -37,6 +37,8 @@ const TERMINAL_ONLY_COMMANDS = new Set(
   ].map((name) => `/${name}`)
 );
 
+const COMPACT_HIDDEN = new Set([...TERMINAL_ONLY_COMMANDS, '/compact']);
+
 interface UseChatPromptSourceParams {
   tileId: string;
   catalog: ChatCatalog | null;
@@ -108,8 +110,9 @@ export const useChatPromptSource = ({
   const commandList = React.useMemo(() => {
     const locals = provider?.compact ? [...LOCAL_COMMANDS, COMPACT_COMMAND] : LOCAL_COMMANDS;
     const names = new Set(locals.map((c) => c.name));
+    const blocked = provider?.compact ? TERMINAL_ONLY_COMMANDS : COMPACT_HIDDEN;
     return {
-      all: [...locals, ...providerCommands.filter((c) => !names.has(c.name) && !TERMINAL_ONLY_COMMANDS.has(c.name))],
+      all: [...locals, ...providerCommands.filter((c) => !names.has(c.name) && !blocked.has(c.name))],
       names
     };
   }, [providerCommands, provider?.compact]);
@@ -203,6 +206,7 @@ export const useChatPromptSource = ({
     state: {
       placeholder: `Tell ${PROVIDER_LABEL[selection.provider]} what to do... (/ commands, up-arrow history)`,
       hint,
+      ghost: chatState.suggestion ?? undefined,
       draftKey: `chat:draft:${tileId}`,
       historyKey: CHAT_HISTORY_KEY,
       suggest: commandList.all.length ? { slash: fetchSlash, file: fetchFiles } : undefined,

@@ -119,6 +119,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
   const argCommands = Object.keys(state.argCommands ?? {});
   const mentionCwd = state.mentionCwd ?? null;
   const mentionEnabled = state.suggest?.file != null;
+  const tileId = source.identity.tileId;
 
   const liveSnap = (): UndoSnap => {
     const el = editorRef.current;
@@ -473,13 +474,21 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     [mentionCwd]
   );
 
+  const isDropOverTile = (position: { x: number; y: number }): boolean => {
+    const scale = window.devicePixelRatio || 1;
+    const hit = document.elementFromPoint(position.x / scale, position.y / scale);
+    return hit?.closest('[data-chat-tile]')?.getAttribute('data-chat-tile') === tileId;
+  };
+
   React.useEffect(() => {
     if (mentionCwd === null || !active) return;
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     void getCurrentWebview()
       .onDragDropEvent((e) => {
-        if (e.payload.type === 'drop') void handleDrop(e.payload.paths);
+        if (e.payload.type !== 'drop') return;
+        if (!isDropOverTile(e.payload.position)) return;
+        void handleDrop(e.payload.paths);
       })
       .then((fn) => {
         if (cancelled) fn();
@@ -490,7 +499,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
       cancelled = true;
       unlisten?.();
     };
-  }, [mentionCwd, active, handleDrop]);
+  }, [mentionCwd, active, handleDrop, tileId]);
 
   const acceptGhost = () => {
     const next = { text: ghostRaw, images: [] };

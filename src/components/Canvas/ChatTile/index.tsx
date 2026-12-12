@@ -413,6 +413,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   return (
     <div
       className={styles.root}
+      data-chat-tile={tile.id}
       tabIndex={0}
       onKeyDown={onTileKeyDown}
       onKeyDownCapture={onTileKeyDownCapture}
