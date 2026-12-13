@@ -616,6 +616,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
           {activeTile?.type === 'chat' && (
             <div className={styles.contentSlot}>
               <ChatTile
+                key={activeTile.id}
                 tile={activeTile}
                 active={isFocused}
                 onActivate={onNoteActivate}
