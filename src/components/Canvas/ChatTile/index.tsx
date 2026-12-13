@@ -38,14 +38,18 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const activeRef = React.useRef(active);
   activeRef.current = active;
+  const tileRef = React.useRef(tile);
+  tileRef.current = tile;
   const sessionRef = React.useRef<ChatSession | null>(null);
   const lastAssistantRef = React.useRef('');
 
   const isWatching = React.useCallback((): boolean => isTileWatching(rootRef.current, activeRef.current), []);
 
   const notifyTitle = (): string | undefined => {
-    const provider = sessionRef.current?.provider;
-    return provider ? PROVIDER_LABEL[provider] : undefined;
+    const session = sessionRef.current;
+    const title = tileRef.current.userTitle || tileRef.current.autoTitle || session?.title;
+    if (title) return title;
+    return session?.provider ? PROVIDER_LABEL[session.provider] : undefined;
   };
 
   const onForked = React.useCallback(
