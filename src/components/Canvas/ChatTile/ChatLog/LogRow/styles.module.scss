@@ -3,7 +3,6 @@
   align-items: flex-start;
   gap: 4px;
   padding: 1px 8px;
-  cursor: pointer;
 
   &:hover .copyBtn {
     opacity: 0.8;
@@ -23,10 +22,6 @@
   margin-top: 4px;
   background: var(--hover-1);
   padding: 2px 8px;
-
-  &:hover {
-    background: var(--hover-2);
-  }
 }
 
 .permissionPending {
