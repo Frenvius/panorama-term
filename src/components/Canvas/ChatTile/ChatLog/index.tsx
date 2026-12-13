@@ -267,7 +267,6 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         key={row.id}
         row={row}
         cwd={cwd}
-        sessionId={session?.id ?? null}
         selected={row.id === selectedRowId}
         expanded={expandedIds.has(row.id)}
         findQuery={matched ? find.query.trim() : undefined}

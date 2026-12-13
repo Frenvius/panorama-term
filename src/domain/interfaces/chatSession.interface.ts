@@ -356,14 +356,3 @@ export interface ChatHistoryEntry {
   title: string;
   updatedAt: number;
 }
-
-export interface ChatTurnDiffFile {
-  path: string;
-  status: string;
-  patch: string;
-}
-
-export interface ChatTurnDiff {
-  files: ChatTurnDiffFile[];
-  truncated: boolean;
-}

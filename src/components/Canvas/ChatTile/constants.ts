@@ -1,5 +1,5 @@
 import type { ChatEffort, ChatPermissionMode, ChatProvider, ChatTodoStatus, ChatToolKind } from '~/domain/interfaces/chatSession.interface';
-import type { ChatCheckpoint, ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { AntigravityLogo, CodexLogo } from '~/components/commons/AgentIcons';
@@ -100,11 +100,6 @@ export const turnFooterTooltip = (row: Extract<ChatLogRow, { kind: 'turn' }>): s
     if (row.rateLimit.sevenDay !== null) parts.push(`7d ${Math.round(row.rateLimit.sevenDay.utilization * 100)}%`);
   }
   return parts.join(' · ');
-};
-
-export const checkpointLabel = (checkpoint: ChatCheckpoint): string => {
-  const fileWord = checkpoint.files === 1 ? 'file' : 'files';
-  return `+${checkpoint.added} -${checkpoint.removed} in ${checkpoint.files} ${fileWord}`;
 };
 
 export const interruptedFooterLabel = (row: Extract<ChatLogRow, { kind: 'interrupted' }>): string => {

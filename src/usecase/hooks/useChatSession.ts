@@ -11,7 +11,6 @@ import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/c
 
 import React from 'react';
 
-import { turnDiffService } from '~/usecase/service/turnDiff.service';
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
 import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
@@ -200,7 +199,6 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
         } else if (frame.type === 'error') {
           setError(frame.message);
         } else if (frame.type === 'reverted') {
-          if (sessionIdRef.current) turnDiffService.invalidate(sessionIdRef.current);
           setRestoredPrompt({ text: frame.prompt });
         } else if (frame.type === 'forked') {
           callbacksRef.current?.onForked?.(frame.sessionId);

@@ -8,7 +8,6 @@ import { Copy, ChevronRight } from 'lucide-react';
 import UserImage from '../UserImage';
 import InlineDiff from '../InlineDiff';
 import styles from './styles.module.scss';
-import TurnDiff from '../TurnDiff';
 import { highlightNodes, highlightText } from '../highlight';
 import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
@@ -21,7 +20,6 @@ import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import {
   DECISION_LABEL,
   TODO_GLYPHS,
-  checkpointLabel,
   fileEditDiffs,
   formatTokens,
   interruptedFooterLabel,
@@ -32,7 +30,6 @@ import {
 interface LogRowProps {
   row: ChatLogRow;
   cwd: string;
-  sessionId: string | null;
   selected: boolean;
   expanded: boolean;
   findQuery?: string;
@@ -88,7 +85,7 @@ const MarkdownText = ({ text, query, active }: MarkdownTextProps) => {
   );
 };
 
-const LogRow = ({ row, cwd, sessionId, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
+const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
@@ -363,15 +360,7 @@ const LogRow = ({ row, cwd, sessionId, selected, expanded, findQuery, findActive
         <div className={styles.gutterContent}>
           <div className={styles.turnFooter} title={tooltip || undefined}>
             {'✻'} {label}
-            {row.checkpoint !== null &&
-              row.checkpoint.files > 0 && (
-                <button type="button" className={styles.checkpointToggle} onClick={toggleExpandClick}>
-                  {' '}
-                  {checkpointLabel(row.checkpoint)}
-                </button>
-              )}
           </div>
-          {row.checkpoint !== null && expanded && sessionId !== null && <TurnDiff sessionId={sessionId} turn={row.checkpoint.turn} />}
         </div>
       </div>
     );
