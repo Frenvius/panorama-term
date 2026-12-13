@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use chat_session::{
     CompactionTrigger, ErrorClass, Question, QuestionOption, RateLimitWindow, SessionEvent,
@@ -11,6 +12,9 @@ pub struct Translator {
     subagents: Vec<SubagentInfo>,
     shells: Vec<ShellInfo>,
     last_call: Option<CallContext>,
+    agent_task_map: HashMap<String, String>,
+    background_agents: HashSet<String>,
+    announced: bool,
 }
 
 struct CallContext {
@@ -40,6 +44,29 @@ fn task_status(status: &str) -> Option<ShellStatus> {
         "killed" => Some(ShellStatus::Killed),
         _ => None,
     }
+}
+
+fn agent_status(status: &str) -> Option<SubagentStatus> {
+    match status {
+        "completed" => Some(SubagentStatus::Completed),
+        "failed" | "killed" => Some(SubagentStatus::Failed),
+        _ => None,
+    }
+}
+
+fn parse_background_output(text: &str) -> Option<(&str, &str)> {
+    let id_prefix = "with ID: ";
+    let path_prefix = "Output is being written to: ";
+    let id_start = text.find(id_prefix)? + id_prefix.len();
+    let id_end = text[id_start..].find('.')? + id_start;
+    let task_id = &text[id_start..id_end];
+    let path_start = text.find(path_prefix)? + path_prefix.len();
+    let path_end = text[path_start..].find(". ").map(|i| i + path_start).unwrap_or(text.len());
+    let output_file = &text[path_start..path_end];
+    if task_id.is_empty() || output_file.is_empty() {
+        return None;
+    }
+    Some((task_id, output_file))
 }
 
 fn slash_command(entry: &Value) -> Option<SlashCommandInfo> {
@@ -221,6 +248,11 @@ impl Translator {
                 if !commands.is_empty() {
                     events.push(SessionEvent::CommandsAvailable { commands });
                 }
+                if !self.announced {
+                    self.announced = true;
+                    agents_changed = true;
+                    shells_changed = true;
+                }
             }
             "conversation_reset" => events.push(SessionEvent::SessionStarted {
                 provider_session_id: string(&value["new_conversation_id"]),
@@ -242,13 +274,20 @@ impl Translator {
                     is_error: true,
                 })
             }
+            "system" if value["subtype"] == "background_tasks_changed" => {
+                let (sc, ac) = self.apply_snapshot(value);
+                shells_changed |= sc;
+                agents_changed |= ac;
+            }
             "system"
                 if matches!(
                     value["subtype"].as_str(),
                     Some("task_started") | Some("task_updated") | Some("task_notification")
                 ) =>
             {
-                shells_changed = self.apply_task_update(value);
+                let (sc, ac) = self.apply_task_update(value);
+                shells_changed |= sc;
+                agents_changed |= ac;
             }
             "stream_event" => {
                 if !value["parent_tool_use_id"].is_null() {
@@ -363,20 +402,32 @@ impl Translator {
                     for block in blocks {
                         if block["type"] == "tool_result" {
                             let is_error = block["is_error"].as_bool().unwrap_or(false);
-                            if let Some(agent) = self
-                                .subagents
-                                .iter_mut()
-                                .find(|agent| {
-                                    agent.id == block["tool_use_id"].as_str().unwrap_or("")
-                                        && agent.status == SubagentStatus::Running
-                                })
-                            {
-                                agent.status = if is_error {
-                                    SubagentStatus::Failed
-                                } else {
-                                    SubagentStatus::Completed
-                                };
-                                agents_changed = true;
+                            let tool_id = block["tool_use_id"].as_str().unwrap_or("");
+                            let is_background = self.background_agents.contains(tool_id);
+                            if !is_background {
+                                if let Some(agent) = self
+                                    .subagents
+                                    .iter_mut()
+                                    .find(|agent| {
+                                        agent.id == tool_id
+                                            && agent.status == SubagentStatus::Running
+                                    })
+                                {
+                                    agent.status = if is_error {
+                                        SubagentStatus::Failed
+                                    } else {
+                                        SubagentStatus::Completed
+                                    };
+                                    agents_changed = true;
+                                }
+                            }
+                            if let Some(content_text) = block["content"].as_str() {
+                                if let Some((task_id, output_file)) = parse_background_output(content_text) {
+                                    if let Some(shell) = self.shells.iter_mut().find(|s| s.id == task_id) {
+                                        shell.output_file = Some(output_file.to_string());
+                                        shells_changed = true;
+                                    }
+                                }
                             }
                             frame_events.push(SessionEvent::ToolResult {
                                 call_id: string(&block["tool_use_id"]),
@@ -511,50 +562,127 @@ impl Translator {
         });
     }
 
-    fn apply_task_update(&mut self, value: &Value) -> bool {
+    fn apply_task_update(&mut self, value: &Value) -> (bool, bool) {
         let task_id = value["task_id"].as_str().unwrap_or("");
         if task_id.is_empty() {
-            return false;
+            return (false, false);
         }
         match value["subtype"].as_str().unwrap_or("") {
             "task_started" => {
                 if value["is_backgrounded"].as_bool() == Some(true) {
-                    self.shells.push(ShellInfo {
-                        id: task_id.to_string(),
-                        command: string(&value["description"]),
-                        status: ShellStatus::Running,
-                    });
-                    true
+                    if value["task_type"].as_str() == Some("local_agent") {
+                        let tool_use_id = value["tool_use_id"].as_str().unwrap_or("");
+                        if !tool_use_id.is_empty() {
+                            self.agent_task_map.insert(task_id.to_string(), tool_use_id.to_string());
+                            self.background_agents.insert(tool_use_id.to_string());
+                            if let Some(agent) = self.subagents.iter_mut().find(|a| a.id == tool_use_id) {
+                                agent.status = SubagentStatus::Running;
+                            }
+                        }
+                        (false, true)
+                    } else {
+                        if !self.shells.iter().any(|s| s.id == task_id) {
+                            self.shells.push(ShellInfo {
+                                id: task_id.to_string(),
+                                command: string(&value["description"]),
+                                status: ShellStatus::Running,
+                                output_file: None,
+                            });
+                            (true, false)
+                        } else {
+                            (false, false)
+                        }
+                    }
                 } else {
-                    false
+                    (false, false)
                 }
             }
-            "task_updated" => match value["patch"]["status"].as_str().and_then(task_status) {
-                Some(status) => {
-                    if let Some(shell) =
-                        self.shells.iter_mut().find(|shell| shell.id == task_id)
-                    {
-                        shell.status = status;
+            "task_updated" => {
+                if let Some(subagent_id) = self.agent_task_map.get(task_id).cloned() {
+                    if let Some(status) = value["patch"]["status"].as_str().and_then(agent_status) {
+                        if let Some(agent) = self.subagents.iter_mut().find(|a| a.id == subagent_id) {
+                            agent.status = status;
+                        }
+                        (false, true)
+                    } else {
+                        (false, false)
                     }
-                    true
-                }
-                None => false,
-            },
-            _ => match value["status"].as_str().and_then(task_status) {
-                Some(status) => {
-                    match self.shells.iter_mut().find(|shell| shell.id == task_id) {
-                        Some(shell) => shell.status = status,
-                        None => self.shells.push(ShellInfo {
-                            id: task_id.to_string(),
-                            command: string(&value["description"]),
-                            status,
-                        }),
+                } else {
+                    match value["patch"]["status"].as_str().and_then(task_status) {
+                        Some(status) => {
+                            if let Some(shell) = self.shells.iter_mut().find(|s| s.id == task_id) {
+                                shell.status = status;
+                            }
+                            (true, false)
+                        }
+                        None => (false, false),
                     }
-                    true
                 }
-                None => false,
-            },
+            }
+            _ => {
+                if let Some(subagent_id) = self.agent_task_map.get(task_id).cloned() {
+                    if let Some(status) = value["status"].as_str().and_then(agent_status) {
+                        if let Some(agent) = self.subagents.iter_mut().find(|a| a.id == subagent_id) {
+                            agent.status = status;
+                        }
+                        (false, true)
+                    } else {
+                        (false, false)
+                    }
+                } else {
+                    let mut sc = false;
+                    if let Some(shell) = self.shells.iter_mut().find(|s| s.id == task_id) {
+                        if let Some(status) = value["status"].as_str().and_then(task_status) {
+                            shell.status = status;
+                            sc = true;
+                        }
+                        if let Some(of) = value["output_file"].as_str() {
+                            shell.output_file = Some(of.to_string());
+                            sc = true;
+                        }
+                    }
+                    (sc, false)
+                }
+            }
         }
+    }
+    fn apply_snapshot(&mut self, value: &Value) -> (bool, bool) {
+        let tasks = match value["tasks"].as_array() {
+            Some(t) => t,
+            None => return (false, false),
+        };
+        let running_ids: HashSet<&str> = tasks.iter().filter_map(|t| t["task_id"].as_str()).collect();
+        let mut shells_changed = false;
+        let mut agents_changed = false;
+        for task in tasks {
+            if task["task_type"].as_str() == Some("local_bash") {
+                let task_id = task["task_id"].as_str().unwrap_or("");
+                if !task_id.is_empty() && !self.shells.iter().any(|s| s.id == task_id) {
+                    self.shells.push(ShellInfo {
+                        id: task_id.to_string(),
+                        command: string(&task["description"]),
+                        status: ShellStatus::Running,
+                        output_file: None,
+                    });
+                    shells_changed = true;
+                }
+            }
+        }
+        for shell in self.shells.iter_mut() {
+            if shell.status == ShellStatus::Running && !running_ids.contains(shell.id.as_str()) {
+                shell.status = ShellStatus::Completed;
+                shells_changed = true;
+            }
+        }
+        for (task_id, tool_use_id) in &self.agent_task_map {
+            if !running_ids.contains(task_id.as_str()) {
+                if let Some(agent) = self.subagents.iter_mut().find(|a| a.id == *tool_use_id && a.status == SubagentStatus::Running) {
+                    agent.status = SubagentStatus::Completed;
+                    agents_changed = true;
+                }
+            }
+        }
+        (shells_changed, agents_changed)
     }
 }
 #[cfg(test)]
@@ -570,7 +698,7 @@ mod tests {
             .flat_map(|line| translator.translate(line))
             .collect();
         assert!(
-            matches!(&events[..], [SessionEvent::SessionStarted { .. }, SessionEvent::AssistantTextDelta { text, .. }, SessionEvent::AssistantMessage { .. }, SessionEvent::ContextUsage { used_tokens: 82812, window_tokens: None }, SessionEvent::TurnCompleted { usage: Some(Usage { input_tokens: 4, output_tokens: 396, cache_read_tokens: 40354, cache_write_tokens: 42454 }), cost_usd: Some(_) }] if text == "Says")
+            matches!(&events[..], [SessionEvent::SessionStarted { .. }, SessionEvent::SubagentsChanged { .. }, SessionEvent::ShellsChanged { .. }, SessionEvent::AssistantTextDelta { text, .. }, SessionEvent::AssistantMessage { .. }, SessionEvent::ContextUsage { used_tokens: 82812, window_tokens: None }, SessionEvent::TurnCompleted { usage: Some(Usage { input_tokens: 4, output_tokens: 396, cache_read_tokens: 40354, cache_write_tokens: 42454 }), cost_usd: Some(_) }] if text == "Says")
         );
         let events: Vec<_> = include_str!("../tests/fixtures/tool-interrupt.jsonl")
             .lines()
@@ -611,11 +739,14 @@ mod tests {
             .lines()
             .flat_map(|line| translator.translate(line))
             .collect();
-        assert!(matches!(&events[..3], [
+        assert!(matches!(&events[..5], [
             SessionEvent::SessionStarted { .. },
             SessionEvent::CommandsAvailable { commands },
+            SessionEvent::SubagentsChanged { subagents },
+            SessionEvent::ShellsChanged { shells },
             SessionEvent::ToolCall { title, .. },
-        ] if commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>() == vec!["/help", "/compact"] && title == "Task"));
+        ] if commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>() == vec!["/help", "/compact"]
+            && subagents.is_empty() && shells.is_empty() && title == "Task"));
         assert!(events.iter().any(|event| matches!(event,
             SessionEvent::SubagentsChanged { subagents }
                 if subagents.len() == 1
@@ -624,7 +755,7 @@ mod tests {
                     && subagents[0].status == SubagentStatus::Running)));
         assert!(events.iter().any(|event| matches!(event,
             SessionEvent::SubagentsChanged { subagents }
-                if subagents[0].status == SubagentStatus::Completed)));
+                if subagents.first().is_some_and(|a| a.status == SubagentStatus::Completed))));
         assert!(events.iter().any(|event| matches!(event,
             SessionEvent::ShellsChanged { shells }
                 if shells.len() == 2
@@ -811,6 +942,98 @@ mod tests {
             &fallback[..],
             [SessionEvent::PermissionRequested { request_id, .. }] if request_id == "q-2"
         ));
+    }
+
+    #[test]
+    fn background_agent_running_after_tool_result_and_resolved_via_task_notification() {
+        let mut translator = Translator::default();
+        let events: Vec<_> = include_str!("../tests/fixtures/background-tasks.jsonl")
+            .lines()
+            .flat_map(|line| translator.translate(line))
+            .collect();
+        let agent_snapshots: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::SubagentsChanged { subagents } => Some(subagents.clone()),
+                _ => None,
+            })
+            .collect();
+        let shell_snapshots: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::ShellsChanged { shells } => Some(shells.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            agent_snapshots.iter().any(|s| s.iter().any(|a| a.id == "agent-bg" && a.status == SubagentStatus::Running)),
+            "agent-bg must be Running at some point"
+        );
+        assert!(
+            !agent_snapshots.iter().any(|s| s.iter().any(|a| a.id == "agent-bg" && a.status == SubagentStatus::Completed)),
+            "agent-bg must never be Completed"
+        );
+        let last_agents = agent_snapshots.last().expect("at least one SubagentsChanged");
+        assert_eq!(last_agents.len(), 1);
+        assert_eq!(last_agents[0].id, "agent-bg");
+        assert_eq!(last_agents[0].status, SubagentStatus::Failed);
+        assert!(
+            shell_snapshots.iter().all(|s| s.iter().all(|sh| sh.id != "task-agent")),
+            "task-agent must never appear as a shell"
+        );
+        let last_shells = shell_snapshots.last().expect("at least one ShellsChanged");
+        assert_eq!(last_shells.len(), 1);
+        assert_eq!(last_shells[0].id, "task-bash");
+        assert_eq!(last_shells[0].status, ShellStatus::Completed);
+    }
+
+    #[test]
+    fn background_snapshot_output_file_and_completion() {
+        let mut translator = Translator::default();
+        let events: Vec<_> = include_str!("../tests/fixtures/background-snapshot.jsonl")
+            .lines()
+            .flat_map(|line| translator.translate(line))
+            .collect();
+        let shell_snapshots: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::ShellsChanged { shells } => Some(shells.clone()),
+                _ => None,
+            })
+            .collect();
+        let agent_snapshots: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::SubagentsChanged { subagents } => Some(subagents.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            shell_snapshots.iter().any(|s| s.iter().any(|sh| sh.id == "snap-bash" && sh.output_file.as_deref() == Some("C:\\tmp\\tasks\\snap-bash.output"))),
+            "snap-bash must receive output_file from tool_result"
+        );
+        let last_shells = shell_snapshots.last().expect("at least one ShellsChanged");
+        let snap_bash = last_shells.iter().find(|s| s.id == "snap-bash").expect("snap-bash must exist in last snapshot");
+        assert_ne!(snap_bash.status, ShellStatus::Running, "snap-bash must not be Running after snapshot excluded it");
+        assert!(
+            agent_snapshots.iter().any(|s| s.iter().any(|a| a.id == "tu-agent" && a.status == SubagentStatus::Running)),
+            "tu-agent must stay Running after immediate tool_result ack"
+        );
+        let last_agents = agent_snapshots.last().expect("at least one SubagentsChanged");
+        let tu_agent = last_agents.iter().find(|a| a.id == "tu-agent").expect("tu-agent must exist");
+        assert_eq!(tu_agent.status, SubagentStatus::Completed, "tu-agent must end Completed");
+    }
+
+    #[test]
+    fn snapshot_only_unknown_bash_becomes_running_shell() {
+        let mut translator = Translator::default();
+        let events = translator.translate(
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"orphan-bash","task_type":"local_bash","description":"orphan cmd","start_time":1234}]}"#,
+        );
+        assert!(
+            matches!(&events[..], [SessionEvent::ShellsChanged { shells }] if shells.iter().any(|s| s.id == "orphan-bash" && s.status == ShellStatus::Running)),
+            "orphan local_bash from snapshot must become a Running shell"
+        );
     }
 
     #[test]

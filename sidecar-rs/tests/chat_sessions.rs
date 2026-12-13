@@ -448,6 +448,7 @@ async fn chat_sessions_snapshot_carries_commands_context_subagents_and_shells() 
                     id: "sh1".to_string(),
                     command: "sleep 1 && echo ok".to_string(),
                     status: chat_session::ShellStatus::Running,
+                    output_file: None,
                 }],
             },
         ];

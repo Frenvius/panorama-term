@@ -233,9 +233,13 @@ export const useChatPromptSource = ({
       },
       permissionOptions,
       currentPermission: selection.permissionMode,
-      subagents: chatState.subagents.map((s) => ({ id: s.id, status: s.status, description: s.description })),
+      subagents: chatState.subagents
+        .filter((s) => s.status === 'running')
+        .map((s) => ({ id: s.id, status: s.status, description: s.description })),
       viewingSubagent,
-      shells: chatState.shells.map((h) => ({ id: h.id, command: h.command })),
+      shells: chatState.shells
+        .filter((h) => h.status === 'running')
+        .map((h) => ({ id: h.id, command: h.command, outputFile: h.output_file })),
       progress,
       costUsd: lastCost,
       accounts: accounts.map((a) => ({ id: a.id, label: a.label, isDefault: a.isDefault })),

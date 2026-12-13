@@ -831,6 +831,17 @@ impl<W: Write> ClaudeCoordinator<W> {
                 return self.handle_control_ack(&value);
             }
         }
+        if !self.busy
+            && !self.interrupted_turn
+            && value["type"] == "stream_event"
+            && value["parent_tool_use_id"].is_null()
+            && value["event"]["type"] == "message_start"
+        {
+            self.busy = true;
+            if !self.emit(SessionEvent::TurnStarted) {
+                return false;
+            }
+        }
         for event in self.translator.translate_value(&value) {
             match event {
                 SessionEvent::TurnInterrupted => {
@@ -1218,6 +1229,66 @@ mod tests {
                 SessionEvent::Exited { code: Some(0) },
             ] if text == "first"
         ));
+    }
+
+    #[test]
+    fn self_started_turn_emits_turn_started_once() {
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Line(
+                    r#"{"type":"stream_event","parent_tool_use_id":"toolu_sub","event":{"type":"message_start","message":{"id":"m0"}}}"#
+                        .into(),
+                ),
+                Message::Line(
+                    r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m1"}}}"#
+                        .into(),
+                ),
+                Message::Line(
+                    r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m2"}}}"#
+                        .into(),
+                ),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        let turn_events: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::TurnStarted | SessionEvent::TurnCompleted { .. }))
+            .collect();
+        assert!(matches!(
+            turn_events.as_slice(),
+            [SessionEvent::TurnStarted, SessionEvent::TurnCompleted { .. }]
+        ));
+    }
+
+    #[test]
+    fn user_turn_message_start_does_not_restart_turn() {
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Send(UserInput {
+                    text: "first".into(),
+                    images: Vec::new(),
+                    selection: chat_session::TurnSelection {
+                        model: None,
+                        effort: None,
+                        permission_mode: PermissionMode::Ask,
+                        fast: false,
+                    },
+                })),
+                Message::Line(
+                    r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m1"}}}"#
+                        .into(),
+                ),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        let started = events.iter().filter(|e| matches!(e, SessionEvent::TurnStarted)).count();
+        assert_eq!(started, 1);
     }
 
     #[test]

@@ -1,0 +1,13 @@
+{"type":"system","subtype":"init","session_id":"snap-sess","model":"claude-haiku-5-5","slash_commands":[]}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu-bash","name":"Bash","input":{"command":"sleep 3","run_in_background":true}}]}}
+{"type":"system","subtype":"task_started","task_id":"snap-bash","tool_use_id":"tu-bash","description":"sleep 3","is_backgrounded":true,"task_type":"local_bash"}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu-agent","name":"Agent","input":{"description":"echo hi","prompt":"echo hi","subagent_type":"general-purpose","run_in_background":true}}]}}
+{"type":"system","subtype":"task_started","task_id":"snap-agent","tool_use_id":"tu-agent","description":"echo hi","is_backgrounded":true,"spawn_depth":1,"task_type":"local_agent"}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-bash","content":"Command running in background with ID: snap-bash. Output is being written to: C:\\tmp\\tasks\\snap-bash.output. You will be notified when it completes.","is_error":false}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-agent","content":"Async agent launched successfully.","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":"tu-agent","message":{"id":"m2","content":[{"type":"tool_use","id":"tu-sub","name":"Bash","input":{"command":"echo hi"}}]}}
+{"type":"user","parent_tool_use_id":"tu-agent","message":{"content":[{"type":"tool_result","tool_use_id":"tu-sub","content":"hi","is_error":false}]}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"snap-agent","task_type":"local_agent","description":"echo hi","start_time":1797176162825}]}
+{"type":"system","subtype":"task_notification","task_id":"snap-agent","tool_use_id":"tu-agent","status":"completed"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"result","subtype":"success","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"modelUsage":{}}

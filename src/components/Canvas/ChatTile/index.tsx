@@ -58,10 +58,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   const onChatEvents = React.useCallback(
     (events: ChatSessionEvent[]) => {
+      const latest = lastAssistantText(events);
+      if (latest) lastAssistantRef.current = latest;
       for (const event of events) {
         if (isWatching()) return;
         if (event.type === 'turn_completed') {
-          const text = notificationPreview(lastAssistantText(events) || lastAssistantRef.current);
+          const text = notificationPreview(lastAssistantRef.current);
           notifyClaude(tile.id, 'finished', text || undefined, notifyTitle());
         } else if (event.type === 'permission_requested') {
           const text = notificationPreview([event.title, event.detail].filter(Boolean).join(': '));

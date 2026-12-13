@@ -73,6 +73,7 @@ export interface ChatShell {
   id: string;
   command: string;
   status: ChatShellStatus;
+  output_file?: string;
 }
 
 export interface ChatParkedThread {

@@ -111,7 +111,6 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     if (batch.length === 0) return;
     pendingRef.current = [];
     setEvents((prev) => batch.reduce(appendChatEvent, prev));
-    callbacksRef.current?.onEvents?.(batch);
     let nextStamps = stampsRef.current;
     let running: number | null | undefined;
     for (const event of batch) {
@@ -180,14 +179,18 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
             }
           }
         } else if (frame.type === 'events') {
+          const fresh: ChatSessionEvent[] = [];
           for (const wire of frame.events) {
             if (wire.seq != null) {
               if (wire.seq <= lastSeqRef.current) continue;
               lastSeqRef.current = wire.seq;
             }
-            pendingRef.current.push(wire.event);
+            fresh.push(wire.event);
           }
-          if (pendingRef.current.length > 0 && rafRef.current == null) {
+          if (fresh.length === 0) return;
+          pendingRef.current.push(...fresh);
+          callbacksRef.current?.onEvents?.(fresh);
+          if (rafRef.current == null) {
             rafRef.current = requestAnimationFrame(flushPending);
           }
         } else if (frame.type === 'session') {

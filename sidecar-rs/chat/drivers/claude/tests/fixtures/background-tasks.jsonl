@@ -1,0 +1,11 @@
+{"type":"system","subtype":"init","session_id":"sess-bg","model":"claude-haiku-5-5","slash_commands":[],"terminal_slash_commands":[]}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"bash-bg","name":"Bash","input":{"command":"sleep 3","run_in_background":true}}]}}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"agent-bg","name":"Agent","input":{"description":"Reply ok","prompt":"reply ok","subagent_type":"general-purpose","run_in_background":true}}]}}
+{"type":"system","subtype":"task_started","task_id":"task-bash","tool_use_id":"bash-bg","description":"sleep 3","is_backgrounded":true,"task_type":"local_bash"}
+{"type":"system","subtype":"task_started","task_id":"task-agent","tool_use_id":"agent-bg","description":"Reply ok","subagent_type":"general-purpose","is_backgrounded":true,"spawn_depth":1,"task_type":"local_agent"}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"bash-bg","type":"tool_result","content":"Command running in background with ID: task-bash.","is_error":false}]}}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"agent-bg","type":"tool_result","content":"Async agent launched successfully.","is_error":false}]}}
+{"type":"system","subtype":"task_notification","task_id":"task-agent","tool_use_id":"agent-bg","status":"failed","summary":"Agent terminated due to an API error."}
+{"type":"system","subtype":"task_updated","task_id":"task-bash","patch":{"status":"completed"}}
+{"type":"system","subtype":"task_notification","task_id":"task-bash","tool_use_id":"bash-bg","status":"completed","summary":"Background command completed."}
+{"type":"result","subtype":"success","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"modelUsage":{}}

@@ -169,6 +169,8 @@ pub struct ShellInfo {
     pub id: String,
     pub command: String,
     pub status: ShellStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -783,6 +785,7 @@ mod tests {
                     id: "sh1".into(),
                     command: "sleep 1".into(),
                     status: ShellStatus::Running,
+                    output_file: None,
                 }],
             },
             SessionEvent::Error {
