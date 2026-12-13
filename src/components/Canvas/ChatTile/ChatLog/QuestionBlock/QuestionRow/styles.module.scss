@@ -1,0 +1,246 @@
+.row {
+  padding: 8px;
+  border-top: 1px solid var(--border-1);
+
+  &:first-child {
+    border-top: 0;
+  }
+}
+
+.rowOpen {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--chat-ask) 10%, transparent), transparent 55%);
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--text-muted);
+  background: var(--border-1);
+
+  .rowOpen & {
+    color: var(--chat-ask-ink);
+    background: var(--chat-ask);
+  }
+
+  .rowDone & {
+    color: var(--chat-ask);
+    background: color-mix(in srgb, var(--chat-ask) 12%, transparent);
+  }
+}
+
+.questionText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text-muted);
+
+  .rowOpen & {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 500;
+    color: var(--text-strong);
+  }
+}
+
+.answer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 45%;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-strong);
+}
+
+.answerCheck {
+  color: var(--chat-success);
+}
+
+.answerText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chevron {
+  flex-shrink: 0;
+  font-size: 9px;
+  color: var(--text-dim);
+  transition: transform 0.15s ease;
+
+  .rowOpen & {
+    transform: rotate(90deg);
+    color: var(--chat-ask);
+  }
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-1);
+  background: var(--surface-2);
+  font: inherit;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+
+  &:hover {
+    border-color: var(--border-3);
+  }
+}
+
+.optionCursor {
+  border-color: var(--border-3);
+}
+
+.optionSelected {
+  border-color: color-mix(in srgb, var(--chat-ask) 45%, transparent);
+  background: color-mix(in srgb, var(--chat-ask) 20%, transparent);
+
+  &:hover {
+    border-color: var(--chat-ask);
+  }
+}
+
+.key {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 4px;
+  border: 1px solid var(--border-3);
+  border-bottom-width: 2px;
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+
+  .optionSelected & {
+    color: var(--chat-ask-ink);
+    background: var(--chat-ask);
+    border-color: color-mix(in srgb, var(--chat-ask) 70%, black);
+  }
+}
+
+.optionBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.optionLabel {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.recommended {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--chat-ask) 45%, transparent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  vertical-align: 1px;
+  color: var(--chat-ask);
+
+  .optionSelected & {
+    color: var(--chat-ask-ink);
+    background: var(--chat-ask);
+    border-color: var(--chat-ask);
+  }
+}
+
+.optionDesc {
+  margin-top: 2px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.other {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-2);
+
+  &:focus-within {
+    border-style: solid;
+    border-color: var(--chat-ask);
+    background: color-mix(in srgb, var(--chat-ask) 10%, transparent);
+  }
+}
+
+.otherFilled {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--chat-ask) 45%, transparent);
+}
+
+.otherKey {
+  composes: key;
+  border-style: dashed;
+  border-bottom-width: 1px;
+  background: none;
+}
+
+.otherInput {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  outline: none;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text-strong);
+
+  &::placeholder {
+    color: var(--text-dim);
+  }
+}

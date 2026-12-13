@@ -236,3 +236,10 @@ export const errorHint = (errorClass: ChatErrorClass | null, resetsAt: number | 
   if (errorClass === 'auth') return 'sign in again to continue';
   return '';
 };
+
+const RECOMMENDED_SUFFIX = /\s*\(recommended\)\s*$/i;
+
+export const splitRecommended = (label: string) => ({
+  text: label.replace(RECOMMENDED_SUFFIX, ''),
+  recommended: RECOMMENDED_SUFFIX.test(label)
+});
