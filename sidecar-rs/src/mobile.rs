@@ -32,6 +32,7 @@ use crate::local_origins::LOCAL_ORIGINS;
 
 mod desktop_routes;
 mod groups;
+mod native_chat;
 mod presence;
 mod prompt;
 mod relay;
@@ -653,6 +654,8 @@ struct CanvasTileInfo {
     space_name: String,
     group_info: Option<groups::TileGroupInfo>,
     space_order: usize,
+    chat_session_id: Option<String>,
+    chat_provider: Option<String>,
 }
 
 struct SessionView {
@@ -800,6 +803,8 @@ fn canvas_tiles_for_space(space_id: &str, space_name: &str, state: &Value, space
                 .or_else(|| tile["workspacePath"].as_str())
                 .map(str::to_string)
         };
+        let chat_session_id = tile["chatSessionId"].as_str().map(str::to_string);
+        let chat_provider = tile["chatProvider"].as_str().map(str::to_string);
         result.push(CanvasTileInfo {
             id: id.to_string(),
             tile_type,
@@ -812,6 +817,8 @@ fn canvas_tiles_for_space(space_id: &str, space_name: &str, state: &Value, space
             space_name: space_name.to_string(),
             group_info: group_map.get(id).cloned(),
             space_order,
+            chat_session_id,
+            chat_provider,
         });
     }
     result
@@ -849,6 +856,7 @@ fn merge_tiles(
     sessions: &[SessionView],
     canvas: &[CanvasTileInfo],
     workers: &HashMap<String, crate::orch::WorkerTile>,
+    chat_sessions: &[chat_session::Session],
 ) -> Vec<Value> {
     let session_map: HashMap<&str, &SessionView> =
         sessions.iter().map(|s| (s.tile_id.as_str(), s)).collect();
@@ -950,6 +958,40 @@ fn merge_tiles(
                     "account": account,
                 }));
             }
+        } else if c.tile_type == "chat" {
+            use std::str::FromStr as _;
+            let session = c.chat_session_id.as_deref()
+                .and_then(|id| chat_session::SessionId::from_str(id).ok())
+                .and_then(|id| chat_sessions.iter().find(|s| s.id == id));
+            let agent = session
+                .map(|s| native_chat::provider_label(s.provider).to_string())
+                .or_else(|| c.chat_provider.clone())
+                .unwrap_or_else(|| "chat".to_string());
+            let model = session.and_then(|s| s.model.as_deref()).map(|m| json!(m)).unwrap_or(Value::Null);
+            let status = session.map(|s| native_chat::status_value(&s.status)).unwrap_or(json!("idle"));
+            let title = c.user_title.clone()
+                .or_else(|| session.map(|s| s.title.clone()).filter(|t| !t.is_empty()))
+                .or_else(|| c.title.clone());
+            result.push(json!({
+                "tileId": c.id,
+                "type": c.tile_type,
+                "kind": "chat",
+                "title": title,
+                "cwd": c.cwd,
+                "branch": Value::Null,
+                "alive": true,
+                "dormant": false,
+                "agent": agent,
+                "model": model,
+                "status": status,
+                "snippet": Value::Null,
+                "lastActivity": Value::Null,
+                "filePath": c.file_path,
+                "group": group,
+                "order": order,
+                "space": space,
+                "worker": Value::Null,
+            }));
         } else {
             result.push(json!({
                 "tileId": c.id,
@@ -1023,7 +1065,10 @@ async fn tiles_json() -> Value {
     let views: Vec<SessionView> = session_list.iter().map(session_to_view).collect();
     let canvas = canvas_all_tiles().await;
     let workers = crate::orch::worker_tiles();
-    Value::Array(merge_tiles(&views, &canvas, &workers))
+    let chat_sessions = crate::chat_sessions::manager()
+        .map(|m| m.list())
+        .unwrap_or_default();
+    Value::Array(merge_tiles(&views, &canvas, &workers, &chat_sessions))
 }
 
 fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -1352,6 +1397,7 @@ struct Subs {
     terms: HashMap<String, TermSub>,
     chats: HashMap<String, ChatCursor>,
     live_seen: HashMap<String, Value>,
+    native_chats: HashMap<String, native_chat::NativeChatSub>,
 }
 
 fn live_states() -> MutexGuard<'static, HashMap<String, Value>> {
@@ -1467,8 +1513,18 @@ fn chat_changed(tile_id: &str, cursor: &ChatCursor) -> bool {
         || agent_context(tile_id) != cursor.context
 }
 
-fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
+async fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
     let tile_id = str_param(p, "tileId")?;
+    let canvas = canvas_all_tiles().await;
+    if let Some(ct) = canvas.iter().find(|c| c.id == tile_id && c.tile_type == "chat") {
+        let Some(session_id) = ct.chat_session_id.as_deref().filter(|s| !s.is_empty()) else {
+            subs.native_chats.remove(tile_id);
+            return Ok(native_chat::empty_body());
+        };
+        let (sub, body) = native_chat::subscribe(session_id, ct.cwd.as_deref(), p["offset"].as_u64(), p["sessionId"].as_str())?;
+        subs.native_chats.insert(tile_id.to_string(), sub);
+        return Ok(body);
+    }
     let resume = p["sessionId"].as_str().map(|session_id| ChatCursor {
         session_id: session_id.to_string(),
         offset: p["offset"].as_u64().unwrap_or(0),
@@ -1568,7 +1624,7 @@ const METHODS: &[&str] = &[
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
-    "agent.attach", "agent.send", "push.register", "push.prefs", "push.setPrefs", "push.mute",
+    "agent.attach", "agent.send", "agent.stop", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "accounts.list", "accounts.switch", "accounts.rename",
 ];
 
@@ -1695,7 +1751,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             subs.terms.remove(str_param(p, "tileId")?);
             Ok(json!({}))
         }
-        "chat.subscribe" => subscribe_chat(p, subs),
+        "chat.subscribe" => subscribe_chat(p, subs).await,
         "chat.image" => {
             let (_, path) = transcript_for(str_param(p, "tileId")?)?;
             let path = path.ok_or("tile has no transcript")?;
@@ -1707,6 +1763,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let tile_id = str_param(p, "tileId")?;
             subs.chats.remove(tile_id);
             subs.live_seen.remove(tile_id);
+            subs.native_chats.remove(tile_id);
             Ok(json!({}))
         }
         "term.input" => {
@@ -1718,7 +1775,24 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             Ok(json!({}))
         }
         "agent.answer" => {
-            prompt::answer(str_param(p, "tileId")?, str_param(p, "promptId")?, &p["answer"])?;
+            let tile_id = str_param(p, "tileId")?;
+            let prompt_id = str_param(p, "promptId")?;
+            if let Some(sub) = subs.native_chats.get(tile_id) {
+                let session_id = sub.session_id;
+                let kind = sub.prompt["kind"].as_str().unwrap_or("tool");
+                let is_question = kind == "question";
+                let is_plan = kind == "plan";
+                if is_question {
+                    native_chat::answer_question(session_id, prompt_id.to_string(), &p["answer"]["answers"])?;
+                } else if is_plan {
+                    return Err("plan approval not supported from mobile".into());
+                } else {
+                    let action = p["answer"]["action"].as_str().unwrap_or("deny");
+                    native_chat::resolve_permission(session_id, prompt_id.to_string(), action)?;
+                }
+            } else {
+                prompt::answer(tile_id, prompt_id, &p["answer"])?;
+            }
             Ok(json!({}))
         }
         "agent.attach" => {
@@ -1726,6 +1800,8 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             blocking(move || attach::save(&p)).await
         }
         "agent.send" => {
+            let tile_id = str_param(p, "tileId")?;
+            let text = str_param(p, "text")?.to_string();
             let images: Vec<String> = p["images"]
                 .as_array()
                 .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -1734,7 +1810,35 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                 .as_array()
                 .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
-            attach::send(str_param(p, "tileId")?, str_param(p, "text")?, &images, &files).await?;
+            if let Some(sub) = subs.native_chats.get(tile_id) {
+                let session_id = sub.session_id;
+                let mgr = crate::chat_sessions::manager()
+                    .ok_or_else(|| "chat sessions unavailable".to_string())?;
+                let session_list = mgr.list();
+                let session = session_list
+                    .iter()
+                    .find(|s| s.id == session_id)
+                    .ok_or_else(|| "open this chat on the desktop first".to_string())?;
+                let request = native_chat::build_turn_request(session, &text, &images);
+                mgr.send(session_id, request)?;
+            } else {
+                attach::send(tile_id, &text, &images, &files).await?;
+            }
+            Ok(json!({}))
+        }
+        "agent.stop" => {
+            let tile_id = str_param(p, "tileId")?;
+            if let Some(sub) = subs.native_chats.get(tile_id) {
+                let session_id = sub.session_id;
+                let mgr = crate::chat_sessions::manager()
+                    .ok_or_else(|| "chat sessions unavailable".to_string())?;
+                mgr.interrupt(session_id)?;
+            } else {
+                let session = live_session(tile_id)?;
+                if !session.exited.load(Ordering::Relaxed) {
+                    write_input(&session, "\x1b");
+                }
+            }
             Ok(json!({}))
         }
         "push.register" => {
@@ -1857,6 +1961,34 @@ async fn push_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pacer: &mu
     Ok(())
 }
 
+async fn push_native_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pacer: &mut Option<pacer::Pacer>) -> Result<(), ()> {
+    let tile_ids: Vec<String> = subs.native_chats.keys().cloned().collect();
+    for tile_id in tile_ids {
+        let Some(sub) = subs.native_chats.get_mut(&tile_id) else { continue };
+        native_chat::process_frames(sub);
+        let send_live = sub.live_dirty;
+        let send_chat = sub.dirty;
+        if send_live {
+            sub.live_dirty = false;
+        }
+        if send_chat {
+            sub.dirty = false;
+        }
+        let live_body = send_live.then(|| native_chat::live_body(sub));
+        let chat_body = send_chat.then(|| {
+            let sid = sub.session_id.to_string();
+            native_chat::chat_body(sub, &sid, false)
+        });
+        if let Some(live) = live_body {
+            send_paced_json(tx, chan, &json!({ "t": "evt", "e": "live", "tileId": tile_id, "r": live }), pacer).await?;
+        }
+        if let Some(body) = chat_body {
+            send_paced_json(tx, chan, &json!({ "t": "evt", "e": "chat", "tileId": tile_id, "r": body }), pacer).await?;
+        }
+    }
+    Ok(())
+}
+
 fn text_view(session: &Session) -> Option<reflow::TextView> {
     let mut parser = session.parser.lock().unwrap_or_else(|e| e.into_inner());
     if parser.screen().alternate_screen() {
@@ -1944,6 +2076,7 @@ async fn serve(mut tx: Tx, mut rx: Rx, mut chan: Channel, device_id: String, rel
                 if !device_active(&subs.device_id)
                     || bounded!(push_terms(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
                     || bounded!(push_chats(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
+                    || bounded!(push_native_chats(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
                 {
                     break;
                 }
@@ -2242,7 +2375,7 @@ mod tests {
             snippet: None,
             last_activity: None,
         }];
-        let result = merge_tiles(&sessions, &[], &workers);
+        let result = merge_tiles(&sessions, &[], &workers, &[]);
         assert_eq!(result[0]["worker"]["runId"], "r1");
         assert_eq!(result[0]["worker"]["status"], "running");
         assert_eq!(result[0]["dormant"], false);
@@ -2262,8 +2395,10 @@ mod tests {
             space_name: "Main".into(),
             group_info: None,
             space_order: 0,
+            chat_session_id: None,
+            chat_provider: None,
         }];
-        let result = merge_tiles(&[], &canvas, &HashMap::new());
+        let result = merge_tiles(&[], &canvas, &HashMap::new(), &[]);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0]["dormant"], true);
         assert_eq!(result[0]["tileId"], "canvas1");
@@ -2284,6 +2419,8 @@ mod tests {
             space_name: "Frontend".into(),
             group_info: None,
             space_order: 0,
+            chat_session_id: None,
+            chat_provider: None,
         }];
         let sessions = vec![SessionView {
             tile_id: "tile2".into(),
@@ -2298,7 +2435,7 @@ mod tests {
             snippet: None,
             last_activity: None,
         }];
-        let result = merge_tiles(&sessions, &canvas, &HashMap::new());
+        let result = merge_tiles(&sessions, &canvas, &HashMap::new(), &[]);
         assert_eq!(result[0]["space"]["id"], "tab2");
         assert_eq!(result[0]["space"]["name"], "Frontend");
     }
@@ -2326,7 +2463,7 @@ mod tests {
             snippet: None,
             last_activity: None,
         }];
-        let result = merge_tiles(&sessions, &[], &workers);
+        let result = merge_tiles(&sessions, &[], &workers, &[]);
         assert_eq!(result[0]["cwd"], "/worktree");
     }
 

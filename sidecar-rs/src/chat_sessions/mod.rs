@@ -16,7 +16,7 @@ use tokio_tungstenite::WebSocketStream;
 
 pub use manager::{
     ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest, PermissionResolution, QueuedPrompt,
-    RevertTarget,
+    RevertTarget, WireEvent,
 };
 
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];

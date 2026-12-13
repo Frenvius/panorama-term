@@ -1,0 +1,548 @@
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use chat_session::{
+    PermissionDecision, PermissionMode, Provider, Question, Session, SessionEvent,
+    SessionId, SessionStatus, StoredEvent, ToolKind, TurnRequest, TurnSelection,
+};
+use serde_json::{json, Value};
+use tokio::sync::broadcast;
+
+use crate::chat_sessions::{manager, Frame, OpenRequest, PermissionResolution, WireEvent};
+
+const TEXT_CAP: usize = 8000;
+const OUTPUT_CAP: usize = 1500;
+const INITIAL_ITEMS: usize = 300;
+
+pub(super) struct NativeChatSub {
+    pub session_id: SessionId,
+    cwd: PathBuf,
+    pub rx: broadcast::Receiver<Frame>,
+    pub last_seq: u64,
+    items: Vec<Value>,
+    status: Value,
+    model: Value,
+    effort: Value,
+    context: Value,
+    pub prompt: Value,
+    pub pending_permission_id: Option<String>,
+    pub pending_question_id: Option<String>,
+    live_text: String,
+    live_message_id: String,
+    live_seq: u64,
+    pub dirty: bool,
+    pub live_dirty: bool,
+}
+
+pub(super) fn provider_label(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "claude",
+        Provider::Codex => "codex",
+        Provider::Antigravity => "acp",
+    }
+}
+
+pub(super) fn status_value(status: &SessionStatus) -> Value {
+    match status {
+        SessionStatus::Running => json!("busy"),
+        SessionStatus::AwaitingPermission => json!("waiting"),
+        SessionStatus::Idle => json!("idle"),
+        SessionStatus::Failed(_) | SessionStatus::Exited => Value::Null,
+    }
+}
+
+fn tool_kind_name(kind: &ToolKind, title: &str) -> String {
+    match kind {
+        ToolKind::Command => "Bash".to_string(),
+        ToolKind::FileEdit => "Edit".to_string(),
+        ToolKind::FileRead => "Read".to_string(),
+        ToolKind::Search => "Search".to_string(),
+        ToolKind::Web => "Web".to_string(),
+        ToolKind::Mcp { tool, .. } => tool.clone(),
+        ToolKind::Image => "Image".to_string(),
+        ToolKind::Other(_) if !title.is_empty() => title.to_string(),
+        ToolKind::Other(s) => s.clone(),
+    }
+}
+
+fn event_to_item(id: &str, event: &SessionEvent) -> Option<Value> {
+    match event {
+        SessionEvent::UserMessage { text, .. } => Some(json!({
+            "id": id, "kind": "user",
+            "text": crate::chat::clip(text, TEXT_CAP),
+        })),
+        SessionEvent::AssistantMessage { text, .. } => {
+            let t = text.trim();
+            (!t.is_empty()).then(|| json!({
+                "id": id, "kind": "assistant",
+                "text": crate::chat::clip(t, TEXT_CAP),
+            }))
+        }
+        SessionEvent::ToolCall { call_id, kind, title, input } => Some(json!({
+            "id": id, "kind": "tool",
+            "toolUseId": call_id,
+            "name": tool_kind_name(kind, title),
+            "summary": crate::chat::tool_summary(input),
+            "detail": crate::chat::clip(&input.to_string(), OUTPUT_CAP),
+        })),
+        SessionEvent::ToolResult { call_id, output, is_error } => Some(json!({
+            "id": id, "kind": "toolResult",
+            "toolUseId": call_id,
+            "isError": is_error,
+            "output": crate::chat::clip(output.trim(), OUTPUT_CAP),
+            "images": [],
+        })),
+        SessionEvent::Compacted { .. } => Some(json!({
+            "id": id, "kind": "notice", "text": "Conversation compacted",
+        })),
+        SessionEvent::Error { message, .. } => Some(json!({
+            "id": id, "kind": "notice",
+            "text": crate::chat::clip(message, TEXT_CAP),
+        })),
+        SessionEvent::TurnInterrupted => Some(json!({
+            "id": id, "kind": "notice", "text": "Interrupted",
+        })),
+        SessionEvent::ProposedPlan { text } => Some(json!({
+            "id": id, "kind": "assistant",
+            "text": crate::chat::clip(text.trim(), TEXT_CAP),
+        })),
+        _ => None,
+    }
+}
+
+fn items_from_stored(events: &[StoredEvent]) -> Vec<Value> {
+    let start = events.len().saturating_sub(INITIAL_ITEMS);
+    events[start..]
+        .iter()
+        .filter_map(|se| event_to_item(&se.seq.to_string(), &se.event))
+        .collect()
+}
+
+fn last_stored_seq(events: &[StoredEvent]) -> u64 {
+    events.iter().map(|se| se.seq).last().unwrap_or(0)
+}
+
+fn items_from_wire(events: &[WireEvent]) -> Vec<Value> {
+    let start = events.len().saturating_sub(INITIAL_ITEMS);
+    events[start..]
+        .iter()
+        .filter_map(|we| we.seq.map(|seq| (seq, &we.event)))
+        .filter_map(|(seq, event)| event_to_item(&seq.to_string(), event))
+        .collect()
+}
+
+fn last_wire_seq(events: &[WireEvent]) -> u64 {
+    events.iter().filter_map(|we| we.seq).last().unwrap_or(0)
+}
+
+fn effort_value(session: &Session) -> Value {
+    session.effort.map(|e| json!(e.as_str())).unwrap_or(Value::Null)
+}
+
+fn context_value(session: &Session) -> Value {
+    session.context.as_ref().map(|c| {
+        let percent = c
+            .window_tokens
+            .filter(|&w| w > 0)
+            .map(|w| ((c.used_tokens as f64 / w as f64) * 100.0).min(100.0) as u64)
+            .unwrap_or(0);
+        json!({ "tokens": c.used_tokens, "window": c.window_tokens, "percent": percent })
+    }).unwrap_or(Value::Null)
+}
+
+fn permission_prompt(request_id: &str, kind: &ToolKind, title: &str) -> Value {
+    json!({
+        "id": request_id,
+        "kind": "tool",
+        "tool": tool_kind_name(kind, title),
+        "summary": title,
+        "always": Value::Null,
+    })
+}
+
+fn question_prompt(request_id: &str, questions: &[Question]) -> Value {
+    let qs: Vec<Value> = questions.iter().map(|q| {
+        let options: Vec<Value> = q.options.iter().map(|o| {
+            json!({ "label": o.label, "description": o.description })
+        }).collect();
+        json!({
+            "question": q.question,
+            "header": q.header,
+            "multiSelect": q.multi_select,
+            "options": options,
+        })
+    }).collect();
+    json!({
+        "id": request_id,
+        "kind": "question",
+        "tool": "AskUserQuestion",
+        "questions": qs,
+    })
+}
+
+fn find_pending_prompt<'a>(
+    events: impl Iterator<Item = &'a SessionEvent>,
+) -> (Value, Option<String>, Option<String>) {
+    let mut resolved_perms: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut resolved_quests: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut perm: Option<(String, ToolKind, String)> = None;
+    let mut quest: Option<(String, Vec<Question>)> = None;
+    for event in events {
+        match event {
+            SessionEvent::PermissionResolved { request_id, .. } => {
+                resolved_perms.insert(request_id.clone());
+            }
+            SessionEvent::PermissionRequested { request_id, kind, title, .. }
+                if !resolved_perms.contains(request_id) =>
+            {
+                perm = Some((request_id.clone(), kind.clone(), title.clone()));
+            }
+            SessionEvent::QuestionResolved { request_id } => {
+                resolved_quests.insert(request_id.clone());
+            }
+            SessionEvent::QuestionRequested { request_id, questions }
+                if !resolved_quests.contains(request_id) =>
+            {
+                quest = Some((request_id.clone(), questions.clone()));
+            }
+            _ => {}
+        }
+    }
+    if let Some((id, kind, title)) = perm {
+        let prompt = permission_prompt(&id, &kind, &title);
+        return (prompt, Some(id), None);
+    }
+    if let Some((id, questions)) = quest {
+        let prompt = question_prompt(&id, &questions);
+        return (prompt, None, Some(id));
+    }
+    (Value::Null, None, None)
+}
+
+pub(super) fn empty_body() -> Value {
+    json!({
+        "sessionId": Value::Null, "reset": true, "offset": 0u64,
+        "items": [], "status": "idle", "compacting": false,
+        "prompt": Value::Null, "model": Value::Null,
+        "effort": Value::Null, "context": Value::Null,
+    })
+}
+
+pub(super) fn subscribe(
+    session_id_str: &str,
+    cwd: Option<&str>,
+    after_seq_param: Option<u64>,
+    param_session_id: Option<&str>,
+) -> Result<(NativeChatSub, Value), String> {
+    let mgr = manager().ok_or_else(|| "chat sessions unavailable".to_string())?;
+
+    let session_id = SessionId::from_str(session_id_str)
+        .map_err(|_| "invalid session id".to_string())?;
+
+    let after_seq = param_session_id
+        .filter(|&s| s == session_id_str)
+        .and(after_seq_param);
+
+    let cwd_path = PathBuf::from(cwd.unwrap_or("."));
+
+    let outcome = mgr.open(OpenRequest {
+        session_id: Some(session_id),
+        cwd: cwd_path.clone(),
+        selection: None,
+        resume: None,
+        after_seq,
+    })?;
+
+    let session = &outcome.session;
+    let events = &outcome.events;
+    let full = outcome.full;
+
+    let last_seq = last_stored_seq(events);
+    let items = items_from_stored(events);
+    let status = status_value(&session.status);
+    let model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
+    let effort = effort_value(session);
+    let context = context_value(session);
+    let (prompt, pending_permission_id, pending_question_id) =
+        find_pending_prompt(events.iter().map(|se| &se.event));
+
+    let body = json!({
+        "sessionId": session_id_str,
+        "reset": full || after_seq.is_none(),
+        "offset": last_seq,
+        "items": items,
+        "status": status,
+        "compacting": false,
+        "prompt": prompt,
+        "model": model,
+        "effort": effort,
+        "context": context,
+    });
+
+    let sub = NativeChatSub {
+        session_id,
+        cwd: cwd_path,
+        rx: outcome.rx,
+        last_seq,
+        items,
+        status,
+        model,
+        effort,
+        context,
+        prompt,
+        pending_permission_id,
+        pending_question_id,
+        live_text: String::new(),
+        live_message_id: String::new(),
+        live_seq: 0,
+        dirty: false,
+        live_dirty: false,
+    };
+
+    Ok((sub, body))
+}
+
+pub(super) fn process_frames(sub: &mut NativeChatSub) {
+    loop {
+        match sub.rx.try_recv() {
+            Ok(frame) => apply_frame(sub, frame),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                reopen_sub(sub);
+                break;
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => break,
+        }
+    }
+}
+
+fn reopen_sub(sub: &mut NativeChatSub) {
+    let Some(mgr) = manager() else { return };
+    let Ok(outcome) = mgr.open(OpenRequest {
+        session_id: Some(sub.session_id),
+        cwd: sub.cwd.clone(),
+        selection: None,
+        resume: None,
+        after_seq: None,
+    }) else {
+        return;
+    };
+    sub.rx = outcome.rx;
+    sub.last_seq = last_stored_seq(&outcome.events);
+    sub.items = items_from_stored(&outcome.events);
+    sub.status = status_value(&outcome.session.status);
+    sub.model = outcome.session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
+    sub.effort = effort_value(&outcome.session);
+    sub.context = context_value(&outcome.session);
+    let (prompt, perm_id, quest_id) =
+        find_pending_prompt(outcome.events.iter().map(|se| &se.event));
+    sub.prompt = prompt;
+    sub.pending_permission_id = perm_id;
+    sub.pending_question_id = quest_id;
+    sub.live_text.clear();
+    sub.live_message_id.clear();
+    sub.dirty = true;
+}
+
+fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
+    match frame {
+        Frame::Snapshot { session, events, .. } => {
+            sub.last_seq = last_wire_seq(&events);
+            sub.items = items_from_wire(&events);
+            sub.status = status_value(&session.status);
+            sub.model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
+            sub.effort = effort_value(&session);
+            sub.context = context_value(&session);
+            let (prompt, perm_id, quest_id) =
+                find_pending_prompt(events.iter().map(|we| &we.event));
+            sub.prompt = prompt;
+            sub.pending_permission_id = perm_id;
+            sub.pending_question_id = quest_id;
+            sub.live_text.clear();
+            sub.live_message_id.clear();
+            sub.dirty = true;
+        }
+        Frame::Events { events } => {
+            for we in events {
+                let seq = we.seq;
+                match we.event {
+                    SessionEvent::AssistantTextDelta { ref message_id, ref text } => {
+                        if sub.live_message_id != *message_id {
+                            sub.live_text.clear();
+                            sub.live_message_id = message_id.clone();
+                            sub.live_seq = sub.last_seq;
+                        }
+                        sub.live_text.push_str(text);
+                        sub.live_dirty = true;
+                    }
+                    SessionEvent::AssistantMessage { .. } | SessionEvent::TurnCompleted { .. } => {
+                        if !sub.live_text.is_empty() {
+                            sub.live_text.clear();
+                            sub.live_message_id.clear();
+                            sub.live_dirty = true;
+                        }
+                        if let Some(s) = seq {
+                            if let Some(item) = event_to_item(&s.to_string(), &we.event) {
+                                sub.items.push(item);
+                                sub.last_seq = s;
+                                sub.dirty = true;
+                            }
+                        }
+                    }
+                    SessionEvent::PermissionRequested { ref request_id, ref kind, ref title, .. } => {
+                        sub.prompt = permission_prompt(request_id, kind, title);
+                        sub.pending_permission_id = Some(request_id.clone());
+                        sub.pending_question_id = None;
+                        sub.dirty = true;
+                    }
+                    SessionEvent::PermissionResolved { .. } => {
+                        if sub.pending_permission_id.is_some() {
+                            sub.prompt = Value::Null;
+                            sub.pending_permission_id = None;
+                            sub.dirty = true;
+                        }
+                    }
+                    SessionEvent::QuestionRequested { ref request_id, ref questions } => {
+                        sub.prompt = question_prompt(request_id, questions);
+                        sub.pending_question_id = Some(request_id.clone());
+                        sub.pending_permission_id = None;
+                        sub.dirty = true;
+                    }
+                    SessionEvent::QuestionResolved { .. } => {
+                        if sub.pending_question_id.is_some() {
+                            sub.prompt = Value::Null;
+                            sub.pending_question_id = None;
+                            sub.dirty = true;
+                        }
+                    }
+                    SessionEvent::ContextUsage { used_tokens, window_tokens } => {
+                        let percent = window_tokens
+                            .filter(|&w| w > 0)
+                            .map(|w| ((used_tokens as f64 / w as f64) * 100.0).min(100.0) as u64)
+                            .unwrap_or(0);
+                        sub.context = json!({ "tokens": used_tokens, "window": window_tokens, "percent": percent });
+                        sub.dirty = true;
+                    }
+                    ref event => {
+                        if let Some(s) = seq {
+                            if let Some(item) = event_to_item(&s.to_string(), event) {
+                                sub.items.push(item);
+                                sub.last_seq = s;
+                                sub.dirty = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Frame::Session { session, .. } => {
+            let new_status = status_value(&session.status);
+            let new_model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
+            let new_effort = effort_value(&session);
+            let new_context = context_value(&session);
+            if new_status != sub.status
+                || new_model != sub.model
+                || new_effort != sub.effort
+                || new_context != sub.context
+            {
+                sub.status = new_status;
+                sub.model = new_model;
+                sub.effort = new_effort;
+                sub.context = new_context;
+                sub.dirty = true;
+            }
+        }
+        Frame::Error { message } => {
+            let id = format!("err-{}", sub.last_seq.wrapping_add(1));
+            sub.items.push(json!({ "id": id, "kind": "notice", "text": message }));
+            sub.dirty = true;
+        }
+        Frame::Reverted { .. } | Frame::Forked { .. } => {}
+    }
+}
+
+pub(super) fn chat_body(sub: &NativeChatSub, session_id_str: &str, reset: bool) -> Value {
+    json!({
+        "sessionId": session_id_str,
+        "reset": reset,
+        "offset": sub.last_seq,
+        "items": sub.items,
+        "status": sub.status,
+        "compacting": false,
+        "prompt": sub.prompt,
+        "model": sub.model,
+        "effort": sub.effort,
+        "context": sub.context,
+    })
+}
+
+pub(super) fn live_body(sub: &NativeChatSub) -> Value {
+    json!({
+        "seq": sub.live_seq,
+        "text": sub.live_text,
+        "turnId": sub.live_message_id,
+        "phase": "text",
+    })
+}
+
+pub(super) fn build_turn_request(session: &Session, text: &str, images: &[String]) -> TurnRequest {
+    let image_paths: Vec<std::path::PathBuf> = images.iter().map(PathBuf::from).collect();
+    TurnRequest {
+        text: text.to_string(),
+        images: image_paths,
+        provider: session.provider,
+        account: session.account.clone(),
+        selection: TurnSelection {
+            model: session.model.clone(),
+            effort: session.effort,
+            permission_mode: session.permission_mode.unwrap_or(PermissionMode::Ask),
+            fast: session.fast,
+        },
+    }
+}
+
+pub(super) fn permission_decision(action: &str) -> Result<PermissionDecision, String> {
+    match action {
+        "allow" => Ok(PermissionDecision::Allow),
+        "always" => Ok(PermissionDecision::AllowForSession),
+        "deny" => Ok(PermissionDecision::Deny),
+        _ => Err(format!("unknown action: {action}")),
+    }
+}
+
+pub(super) fn resolve_permission(
+    session_id: SessionId,
+    request_id: String,
+    action: &str,
+) -> Result<(), String> {
+    let mgr = manager().ok_or_else(|| "chat sessions unavailable".to_string())?;
+    let decision = permission_decision(action)?;
+    mgr.resolve_permission(
+        session_id,
+        PermissionResolution {
+            request_id,
+            decision,
+            mode: None,
+            message: None,
+        },
+    )
+}
+
+pub(super) fn answer_question(
+    session_id: SessionId,
+    request_id: String,
+    answers_json: &Value,
+) -> Result<(), String> {
+    let mgr = manager().ok_or_else(|| "chat sessions unavailable".to_string())?;
+    let obj = answers_json
+        .as_object()
+        .ok_or_else(|| "answers must be an object".to_string())?;
+    let answers: Vec<(String, Vec<String>)> = obj
+        .iter()
+        .map(|(q, a)| {
+            let ans = a.as_str().unwrap_or_default().to_string();
+            (q.clone(), vec![ans])
+        })
+        .collect();
+    mgr.answer_question(session_id, request_id, answers)
+}
