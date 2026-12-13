@@ -315,6 +315,18 @@ describe('settleTidyLayout', () => {
     expect(settled.framePatches).toEqual([{ id: 'other', patch: { x: 0, y: 0, width: 400, height: 300 } }]);
     expect(settled.newFrames[0]).toMatchObject({ title: 'New', x: 500, y: 0 });
   });
+
+  it('never puts a path frame in removedFrameIds even when emptied by tidy', () => {
+    const pathFrame = makeFrame('pf', { x: 0, y: 0, width: 400, height: 300, path: '/proj/a' });
+    const tileInFrame = makeTile('t1', { x: 20, y: 20 });
+    const movedLayout = {
+      tileMoves: [{ id: 't1', x: 2000, y: 20 }],
+      framePatches: [],
+      newFrames: []
+    };
+    const settled = settleTidyLayout(movedLayout, [tileInFrame], [pathFrame]);
+    expect(settled.removedFrameIds).not.toContain('pf');
+  });
 });
 
 describe('sanitizeTidyPlan locked frames', () => {

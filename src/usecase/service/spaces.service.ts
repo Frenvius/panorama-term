@@ -2,6 +2,8 @@ import type { CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { SpacesIndex, SpaceMeta, SpaceMode, SpaceState } from '~/domain/interfaces/space.interface';
 
 import { getPref, prefEntries, setPref } from '~/usecase/util/prefs';
+import { migrateProjectFrames } from '~/usecase/util/projects';
+import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { storeList, storeRead, storeWrite, storeDelete, storeWriteMany } from '~/adapter/store/store.client';
 
 const INDEX_FILE = 'spaces.json';
@@ -59,7 +61,7 @@ const normalizeSpace = (raw: unknown): SpaceState | null => {
   return {
     id: r.id,
     name: typeof r.name === 'string' && r.name.trim() ? r.name : 'Space',
-    mode: r.mode === 'project' ? 'project' : 'canvas',
+    mode: (r.mode === 'focus' || r.mode === 'project') ? 'focus' : 'canvas',
     state: normalizeState((r.state as CanvasState) ?? null)
   };
 };
@@ -93,7 +95,7 @@ const legacyMigrate = (raw: unknown): { name: string; spaces: SpaceState[]; acti
     spaces = r.tabs.map((t) => ({
       id: t.id ?? newSpaceId(),
       name: t.name ?? 'Space',
-      mode: t.mode === 'project' ? 'project' : 'canvas',
+      mode: (t.mode === 'focus' || t.mode === 'project') ? 'focus' : 'canvas',
       state: normalizeState(t.state ?? null)
     }));
   } else {
@@ -378,7 +380,17 @@ class Service {
     const space = await this.readSpace(spaceId);
     if (!space) return null;
     this.loadedSpaces.add(spaceId);
-    return normalizeState(space.state);
+    const normalized = normalizeState(space.state);
+    const { state, changed } = migrateProjectFrames(normalized, currentLayoutSpacing());
+    if (changed) {
+      await this.serial(async () => {
+        const s = await this.readSpace(spaceId);
+        if (!s) return;
+        s.state = state;
+        await this.writeSpace(s);
+      });
+    }
+    return state;
   }
 
   saveSpaceState(spaceId: string, state: CanvasState): Promise<void> {

@@ -99,7 +99,7 @@ test('migration from tabs.json into spaces keeping ids and renaming defaults', a
   db.set('tabs.json', { version: 1, activeTabId: 'tab-a', order: ['tab-a', 'tab-b', 'tab-c'] });
   db.set('tabs/tab-a.json', { id: 'tab-a', name: 'Tab', mode: 'canvas', state: emptyState() });
   db.set('tabs/tab-b.json', { id: 'tab-b', name: 'Tab 2', mode: 'canvas', state: emptyState() });
-  db.set('tabs/tab-c.json', { id: 'tab-c', name: 'My Custom Name', mode: 'project', state: emptyState() });
+  db.set('tabs/tab-c.json', { id: 'tab-c', name: 'My Custom Name', mode: 'focus', state: emptyState() });
 
   const res = await spacesService.load();
   expect(res.spaces.map((s) => s.id)).toEqual(['tab-a', 'tab-b', 'tab-c']);
@@ -207,18 +207,55 @@ test('createSpace with project mode and setSpaceMode persist across reloads', as
   db.clear();
   resetService();
 
-  const projectSpace = (await spacesService.createSpace('Project Space', 'project'))!;
-  expect(projectSpace.mode).toBe('project');
-  expect((await spacesService.load()).spaces.find((t) => t.id === projectSpace.id)?.mode).toBe('project');
+  const projectSpace = (await spacesService.createSpace('Project Space', 'focus'))!;
+  expect(projectSpace.mode).toBe('focus');
+  expect((await spacesService.load()).spaces.find((t) => t.id === projectSpace.id)?.mode).toBe('focus');
 
   await spacesService.setSpaceMode(projectSpace.id, 'canvas');
   expect((await spacesService.load()).spaces.find((t) => t.id === projectSpace.id)?.mode).toBe('canvas');
 
-  await spacesService.setSpaceMode(projectSpace.id, 'project');
+  await spacesService.setSpaceMode(projectSpace.id, 'focus');
   resetService();
 
   const reloadedSpaces = (await spacesService.load()).spaces;
-  expect(reloadedSpaces.find((t) => t.id === projectSpace.id)?.mode).toBe('project');
+  expect(reloadedSpaces.find((t) => t.id === projectSpace.id)?.mode).toBe('focus');
+});
+
+test('loadSpaceState runs migration: creates rect for path with no frame', async () => {
+  db.clear();
+  resetService();
+  const { spaces } = await spacesService.load();
+  const spaceId = spaces[0]!.id;
+  const tile = { id: 't1', type: 'note', x: 0, y: 0, width: 400, height: 300, zIndex: 1, workspacePath: '/work/a' };
+  const state = { version: 1, tiles: [tile], frames: [], viewport: { zoom: 1, centerX: 0, centerY: 0 }, projectView: { projects: ['/work/a'], activeProject: '/work/a', byProject: {} } };
+  await spacesService.saveSpaceState(spaceId, state as never);
+
+  const loaded = await spacesService.loadSpaceState(spaceId);
+  expect(loaded!.frames).toHaveLength(1);
+  expect(loaded!.frames![0]!.path).toBe('/work/a');
+  expect(loaded!.tiles[0]!.x).toBe(0);
+  expect(loaded!.tiles[0]!.y).toBe(0);
+});
+
+test('loadSpaceState migration is idempotent: second load changes nothing and writes nothing', async () => {
+  db.clear();
+  resetService();
+  const { spaces } = await spacesService.load();
+  const spaceId = spaces[0]!.id;
+  const tile = { id: 't1', type: 'note', x: 0, y: 0, width: 400, height: 300, zIndex: 1, workspacePath: '/work/a' };
+  const state = { version: 1, tiles: [tile], frames: [], viewport: { zoom: 1, centerX: 0, centerY: 0 }, projectView: { projects: ['/work/a'], activeProject: '/work/a', byProject: {} } };
+  await spacesService.saveSpaceState(spaceId, state as never);
+
+  const spaceKey = `spaces/${spaceId}.json`;
+  await spacesService.loadSpaceState(spaceId);
+  const afterFirst = clone(db.get(spaceKey));
+
+  resetService();
+  await spacesService.load();
+  await spacesService.loadSpaceState(spaceId);
+  const afterSecond = clone(db.get(spaceKey));
+
+  expect(afterFirst).toEqual(afterSecond);
 });
 
 test('alerts legacy tabId field is accepted on read', async () => {

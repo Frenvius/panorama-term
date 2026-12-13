@@ -2,7 +2,7 @@ import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import { test, expect, describe } from 'bun:test';
 
-import { projectsInUse, buildProjectGroups, tileOwnerResolver } from '~/usecase/util/projectGroups';
+import { buildProjectGroups, tileOwnerResolver } from '~/usecase/util/projectGroups';
 
 const makeTile = (id: string, overrides: Partial<Tile> = {}): Tile => ({
   id,
@@ -47,7 +47,7 @@ describe('buildProjectGroups - frame groups', () => {
     expect(group.path).toBe('/explicit/path');
   });
 
-  test('inferred path = most frequent tileProject among member tiles', () => {
+  test('frame with no explicit path gets null path regardless of member tiles', () => {
     const frame = makeFrame('f1', 0, 0, 1000, 1000);
     const projects = ['/proj/a', '/proj/b'];
     const tiles = [
@@ -57,19 +57,18 @@ describe('buildProjectGroups - frame groups', () => {
     ];
     const groups = buildProjectGroups({ frames: [frame], tiles, projects });
     const group = groups.find((g) => g.frameId === 'f1')!;
-    expect(group.path).toBe('/proj/a');
+    expect(group.path).toBeNull();
   });
 
-  test('inferred path tie resolves to first seen', () => {
-    const frame = makeFrame('f1', 0, 0, 1000, 1000);
-    const projects = ['/proj/a', '/proj/b'];
-    const tiles = [
-      makeTile('t1', { x: 100, y: 100, cwd: '/proj/a' }),
-      makeTile('t2', { x: 200, y: 200, cwd: '/proj/b' })
-    ];
-    const groups = buildProjectGroups({ frames: [frame], tiles, projects });
-    const group = groups.find((g) => g.frameId === 'f1')!;
-    expect(group.path).toBe('/proj/a');
+  test('duplicate path: first frame in array wins in outside routing', () => {
+    const f1 = makeFrame('f1', 0, 0, 200, 200, { path: '/proj/a' });
+    const f2 = makeFrame('f2', 300, 0, 200, 200, { path: '/proj/a' });
+    const outside = makeTile('t1', { x: 1000, y: 1000, cwd: '/proj/a' });
+    const groups = buildProjectGroups({ frames: [f1, f2], tiles: [outside], projects: ['/proj/a'] });
+    const g1 = groups.find((g) => g.frameId === 'f1')!;
+    const g2 = groups.find((g) => g.frameId === 'f2')!;
+    expect(g1.outside).toContain(outside);
+    expect(g2.outside).toHaveLength(0);
   });
 
   test('path is null when no member tiles match any project', () => {
@@ -80,8 +79,8 @@ describe('buildProjectGroups - frame groups', () => {
     expect(group.path).toBeNull();
   });
 
-  test('drifted contains member tiles whose tileProject differs from group path', () => {
-    const frame = makeFrame('f1', 0, 0, 1000, 1000);
+  test('drifted contains member tiles whose tileProject differs from explicit frame path', () => {
+    const frame = makeFrame('f1', 0, 0, 1000, 1000, { path: '/proj/a' });
     const projects = ['/proj/a', '/proj/b'];
     const tiles = [
       makeTile('t1', { x: 100, y: 100, cwd: '/proj/a' }),
@@ -122,35 +121,35 @@ describe('buildProjectGroups - outside routing', () => {
     const groups = buildProjectGroups({ frames: [frame], tiles: tiles.flatMap((tile) => [tile, { ...tile }]), projects: ['/proj/a', '/proj/b'] });
     expect(groups.map((group) => [group.kind, group.tiles.map((tile) => tile.id), group.outside.map((tile) => tile.id), group.drifted])).toEqual([
       ['frame', ['inside'], ['outside'], ['inside']],
-      ['path', ['path'], [], []],
-      ['loose', ['loose'], [], []]
+      ['loose', ['path', 'loose'], [], []]
     ]);
   });
 
-  test('non-frame tile matching frame group path goes to frame outside, not a path group', () => {
-    const frame = makeFrame('f1', 0, 0, 200, 200);
+  test('non-frame tile matching explicit frame path goes to frame outside, not loose', () => {
+    const frame = makeFrame('f1', 0, 0, 200, 200, { path: '/proj/a' });
     const projects = ['/proj/a'];
     const inFrame = makeTile('t1', { x: 50, y: 50, width: 20, height: 20, cwd: '/proj/a' });
     const outside = makeTile('t2', { x: 500, y: 500, cwd: '/proj/a' });
 
     const groups = buildProjectGroups({ frames: [frame], tiles: [inFrame, outside], projects });
     const frameGroup = groups.find((g) => g.frameId === 'f1')!;
-    const pathGroup = groups.find((g) => g.kind === 'path');
+    const looseGroup = groups.find((g) => g.kind === 'loose');
 
     expect(frameGroup.outside).toContain(outside);
-    expect(pathGroup).toBeUndefined();
+    expect(looseGroup).toBeUndefined();
   });
 
-  test('non-frame tile with no matching project goes to path group', () => {
+  test('non-frame tile whose project has no frame goes to loose', () => {
     const projects = ['/proj/a'];
     const tile = makeTile('t1', { x: 0, y: 0, cwd: '/proj/a' });
     const groups = buildProjectGroups({ frames: [], tiles: [tile], projects });
-    const pathGroup = groups.find((g) => g.kind === 'path' && g.path === '/proj/a');
-    expect(pathGroup).toBeDefined();
-    expect(pathGroup!.tiles).toContain(tile);
+    const looseGroup = groups.find((g) => g.kind === 'loose');
+    expect(looseGroup).toBeDefined();
+    expect(looseGroup!.tiles).toContain(tile);
   });
 
-  test('non-frame tile with no tileProject result goes to loose group', () => {
+
+  test('non-frame tile with no cwd goes to loose group', () => {
     const tile = makeTile('t1', { x: 0, y: 0 });
     const groups = buildProjectGroups({ frames: [], tiles: [tile], projects: [] });
     const looseGroup = groups.find((g) => g.kind === 'loose');
@@ -165,14 +164,13 @@ describe('buildProjectGroups - outside routing', () => {
 });
 
 describe('buildProjectGroups - empty project groups', () => {
-  test('emits empty path group for project with no tiles and no matching frame path', () => {
+  test('does not emit a path group for a project with no frame', () => {
     const groups = buildProjectGroups({ frames: [], tiles: [], projects: ['/proj/a'] });
-    const pg = groups.find((g) => g.path === '/proj/a');
-    expect(pg).toBeDefined();
-    expect(pg!.tiles).toHaveLength(0);
+    const pg = groups.find((g) => g.kind === 'path');
+    expect(pg).toBeUndefined();
   });
 
-  test('does not emit empty path group for project already covered by frame path', () => {
+  test('does not emit path group for project covered by frame path', () => {
     const frame = makeFrame('f1', 0, 0, 200, 200, { path: '/proj/a' });
     const groups = buildProjectGroups({ frames: [frame], tiles: [], projects: ['/proj/a'] });
     const pathGroups = groups.filter((g) => g.kind === 'path');
@@ -197,16 +195,12 @@ describe('buildProjectGroups - ordering', () => {
     expect(groups[1]?.frameId).toBe('f2');
   });
 
-  test('path groups follow projects order', () => {
-    const projects = ['/proj/a', '/proj/b'];
-    const tiles = [
-      makeTile('t1', { x: 0, y: 0, cwd: '/proj/b' }),
-      makeTile('t2', { x: 0, y: 0, cwd: '/proj/a' })
-    ];
-    const groups = buildProjectGroups({ frames: [], tiles, projects });
-    const pathGroups = groups.filter((g) => g.kind === 'path');
-    expect(pathGroups[0]?.path).toBe('/proj/a');
-    expect(pathGroups[1]?.path).toBe('/proj/b');
+  test('frame groups follow frames array order', () => {
+    const f1 = makeFrame('f1', 0, 0, 100, 100, { path: '/proj/a' });
+    const f2 = makeFrame('f2', 200, 0, 100, 100, { path: '/proj/b' });
+    const groups = buildProjectGroups({ frames: [f1, f2], tiles: [], projects: ['/proj/b', '/proj/a'] });
+    expect(groups[0]?.frameId).toBe('f1');
+    expect(groups[1]?.frameId).toBe('f2');
   });
 
   test('loose group is last', () => {
@@ -219,11 +213,11 @@ describe('buildProjectGroups - ordering', () => {
     expect(groups[groups.length - 1]?.kind).toBe('loose');
   });
 
-  test('path group keys use normalized path', () => {
-    const tiles = [makeTile('t1', { x: 0, y: 0, cwd: '/proj/a' })];
-    const groups = buildProjectGroups({ frames: [], tiles, projects: ['/proj/a'] });
-    const pg = groups.find((g) => g.kind === 'path')!;
-    expect(pg.key).toBe('path:/proj/a');
+  test('frame group key uses frame id', () => {
+    const frame = makeFrame('f1', 0, 0, 100, 100, { path: '/proj/a' });
+    const groups = buildProjectGroups({ frames: [frame], tiles: [], projects: ['/proj/a'] });
+    const fg = groups.find((g) => g.kind === 'frame')!;
+    expect(fg.key).toBe('frame:f1');
   });
 });
 
@@ -243,14 +237,5 @@ describe('tileOwnerResolver', () => {
   test('falls back to the tile path outside frames', () => {
     const term = makeTile('t1', { x: 2000, y: 2000, cwd: '/a/foo' });
     expect(tileOwnerResolver({ frames: [], tiles: [term], projects: ['/a/foo', '/b/bar'] })(term)).toBe('/a/foo');
-  });
-});
-
-describe('projectsInUse', () => {
-  test('keeps projects backed by a frame or a tile and drops the rest', () => {
-    const frame = makeFrame('f1', 0, 0, 200, 200, { path: '/proj/framed' });
-    const tiles = [makeTile('t', { x: 500, y: 500, cwd: '/proj/tiled' })];
-    const projects = ['/proj/framed', '/proj/tiled', '/proj/empty'];
-    expect(projectsInUse({ frames: [frame], tiles, projects })).toEqual(['/proj/framed', '/proj/tiled']);
   });
 });

@@ -27,13 +27,12 @@ export interface ProjectsPanelActions {
   onTerminateTerminals: (group: ProjectGroup) => void;
   onAddProject: () => void;
   onNewFrame: () => void;
-  onFixFrame: (group: ProjectGroup) => void;
   onMoveTileIntoFrame: (tile: Tile, frameId: string) => void;
   onMoveTileToGroup: (tile: Tile, group: ProjectGroup) => void;
   onRenameFrame: (frameId: string, title: string) => void;
   onDeleteFrame: (frameId: string) => void;
   onSetFolder: (frameId: string) => void;
-  onRemoveProject?: (path: string) => void;
+  onDeleteProject?: (frameId: string, withTiles: boolean) => void;
   onReorderProject: (path: string, targetPath: string, place: DropPlace) => void;
   onReorderFrame: (frameId: string, targetFrameId: string, place: DropPlace) => void;
   onOpenBoard?: (runId: string, group: ProjectGroup) => void;

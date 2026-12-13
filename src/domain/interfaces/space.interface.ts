@@ -1,6 +1,6 @@
 import type { CanvasState } from '~/domain/interfaces/canvas.interface';
 
-export type SpaceMode = 'canvas' | 'project';
+export type SpaceMode = 'canvas' | 'focus';
 
 export interface SpaceState {
   id: string;

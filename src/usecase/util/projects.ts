@@ -1,0 +1,420 @@
+import type { Spacing } from '~/usecase/util/reorderLayout';
+import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
+import type { Tile, Frame, CanvasState } from '~/domain/interfaces/canvas.interface';
+
+import { frameOf } from '~/usecase/util/frame';
+import { dominantProject } from '~/usecase/util/projectGroups';
+import { createId as defaultCreateId } from '~/usecase/util/id';
+import { findFreeRect, planGroupFrame } from '~/usecase/util/frameLayout';
+import { FRAME_WIDTH, FRAME_HEIGHT, FRAME_COLOR } from '~/usecase/util/constants';
+import {
+  DEFAULT_PROJECT,
+  projectName,
+  tileProject,
+  projectRootPath,
+  normalizeProjectPath
+} from '~/usecase/util/projectLayout';
+
+const rectsOverlap = (
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number }
+): boolean => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+export const projectPaths = (frames: Frame[]): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const frame of frames) {
+    if (!frame.path) continue;
+    const norm = projectRootPath(frame.path);
+    if (!norm || norm === DEFAULT_PROJECT) continue;
+    const key = norm.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(norm);
+  }
+  return result;
+};
+
+export const findProjectFrame = (frames: Frame[], path: string): Frame | undefined => {
+  const norm = projectRootPath(path).toLowerCase();
+  return frames.find((f) => f.path && projectRootPath(f.path).toLowerCase() === norm);
+};
+
+export const deriveProjects = (frames: Frame[], tiles: Tile[]): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const add = (raw: string | undefined): void => {
+    if (!raw) return;
+    const norm = projectRootPath(raw);
+    if (!norm) return;
+    const key = norm.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(norm);
+  };
+
+  for (const frame of frames) {
+    if (frame.path) add(frame.path);
+  }
+
+  if (result.length === 0 && tiles.length > 0) add(DEFAULT_PROJECT);
+
+  if (result.length > 1 && seen.has(DEFAULT_PROJECT)) {
+    const realProjects = result.filter((p) => p !== DEFAULT_PROJECT);
+    const usedDefault = tiles.some(
+      (t) =>
+        tileProject(t, result) === DEFAULT_PROJECT &&
+        (t.workspacePath === DEFAULT_PROJECT || t.cwd === DEFAULT_PROJECT)
+    );
+    if (!usedDefault) result.splice(0, result.length, ...realProjects);
+  }
+
+  return result;
+};
+
+interface PlanProjectFrameArgs {
+  frames: Frame[];
+  tiles: Tile[];
+  path: string;
+  near?: { x: number; y: number };
+  spacing: Spacing;
+}
+
+export const planProjectFrame = ({
+  frames,
+  tiles,
+  path,
+  near,
+  spacing
+}: PlanProjectFrameArgs): { x: number; y: number; width: number; height: number } => {
+  const pathNorm = projectRootPath(path).toLowerCase();
+  const projectTiles = tiles.filter(
+    (t) => t.workspacePath && projectRootPath(t.workspacePath).toLowerCase() === pathNorm
+  );
+
+  if (projectTiles.length > 0) {
+    const plan = planGroupFrame({ groupTiles: projectTiles, allTiles: tiles, frames, spacing });
+    if (plan.kind === 'wrap' && !frames.some((f) => rectsOverlap(plan.rect, f))) return plan.rect;
+  }
+
+  const centroid =
+    projectTiles.length > 0
+      ? {
+          x: projectTiles.reduce((s, t) => s + t.x + t.width / 2, 0) / projectTiles.length,
+          y: projectTiles.reduce((s, t) => s + t.y + t.height / 2, 0) / projectTiles.length
+        }
+      : near ?? { x: 0, y: 0 };
+
+  const { x, y } = findFreeRect({ width: FRAME_WIDTH, height: FRAME_HEIGHT, near: centroid, obstacles: frames });
+  return { x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT };
+};
+
+interface EnsureProjectFrameArgs {
+  frames: Frame[];
+  tiles: Tile[];
+  path: string;
+  spacing: Spacing;
+  createId?: () => string;
+}
+
+export const ensureProjectFrame = ({
+  frames,
+  tiles,
+  path,
+  spacing,
+  createId = defaultCreateId
+}: EnsureProjectFrameArgs): { frames: Frame[]; frameId: string; created: boolean } => {
+  const existing = findProjectFrame(frames, path);
+  if (existing) return { frames, frameId: existing.id, created: false };
+
+  const rect = planProjectFrame({ frames, tiles, path, spacing });
+  const id = createId();
+  const norm = projectRootPath(path);
+  const frame: Frame = {
+    id,
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+    title: projectName(norm),
+    color: FRAME_COLOR,
+    path: norm
+  };
+  return { frames: [...frames, frame], frameId: id, created: true };
+};
+
+export const migrateProjectFrames = (
+  state: CanvasState,
+  spacing: Spacing
+): { state: CanvasState; changed: boolean } => {
+  const tiles = state.tiles ?? [];
+  const { projectView } = state;
+  let nextFrames = [...(state.frames ?? [])];
+  let changed = false;
+
+  const seen = new Set<string>();
+  const allPaths: string[] = [];
+  const addPath = (raw: string | undefined): void => {
+    if (!raw) return;
+    const norm = projectRootPath(raw);
+    if (!norm || norm === DEFAULT_PROJECT) return;
+    const key = norm.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    allPaths.push(norm);
+  };
+
+  for (const p of projectView?.projects ?? []) addPath(p);
+  for (const t of tiles) {
+    if (t.workspacePath) addPath(t.workspacePath);
+  }
+
+  for (let i = 0; i < nextFrames.length; i++) {
+    const frame = nextFrames[i]!;
+    if (frame.path) continue;
+    const memberTiles = tiles.filter((t) => frameOf(nextFrames, t)?.id === frame.id);
+    const dominant = dominantProject(memberTiles, allPaths);
+    if (!dominant) continue;
+    const taken = nextFrames.some(
+      (f, j) => j !== i && f.path && projectRootPath(f.path).toLowerCase() === dominant.toLowerCase()
+    );
+    if (taken) continue;
+    nextFrames = nextFrames.map((f, j) => (j === i ? { ...f, path: dominant } : f));
+    changed = true;
+  }
+
+  const pathSeen = new Set<string>();
+  nextFrames = nextFrames.map((f) => {
+    if (!f.path) return f;
+    const key = projectRootPath(f.path).toLowerCase();
+    if (pathSeen.has(key)) {
+      changed = true;
+      const { path: _path, ...rest } = f;
+      return rest as Frame;
+    }
+    pathSeen.add(key);
+    return f;
+  });
+
+  for (const p of allPaths) {
+    const norm = projectRootPath(p);
+    const key = norm.toLowerCase();
+    if (nextFrames.some((f) => f.path && projectRootPath(f.path).toLowerCase() === key)) continue;
+    const result = ensureProjectFrame({ frames: nextFrames, tiles, path: p, spacing });
+    if (result.created) {
+      nextFrames = result.frames;
+      changed = true;
+    }
+  }
+
+  const derived = deriveProjects(nextFrames, tiles);
+  const prevProjects = projectView?.projects ?? [];
+  if (
+    derived.length !== prevProjects.length ||
+    derived.some((p, i) => p.toLowerCase() !== (prevProjects[i] ?? '').toLowerCase())
+  ) {
+    changed = true;
+  }
+
+  if (!changed) return { state, changed: false };
+
+  const nextState: CanvasState = {
+    ...state,
+    frames: nextFrames,
+    projectView: {
+      ...projectView,
+      projects: derived,
+      activeProject: projectView?.activeProject ?? (derived[0] ?? null),
+      byProject: projectView?.byProject ?? {}
+    }
+  };
+  return { state: nextState, changed: true };
+};
+
+export const reorderFramesByPaths = (frames: Frame[], paths: string[]): Frame[] => {
+  const pathFrameIndices = frames.map((f, i) => ({ f, i })).filter(({ f }) => !!f.path).map(({ i }) => i);
+  if (pathFrameIndices.length === 0) return frames;
+
+  const pathToFrame = new Map<string, Frame>();
+  for (const frame of frames) {
+    if (!frame.path) continue;
+    const key = projectRootPath(frame.path).toLowerCase();
+    if (!pathToFrame.has(key)) pathToFrame.set(key, frame);
+  }
+
+  const orderedPathFrames: Frame[] = [];
+  const usedKeys = new Set<string>();
+
+  for (const p of paths) {
+    const key = projectRootPath(p).toLowerCase();
+    const frame = pathToFrame.get(key);
+    if (frame && !usedKeys.has(key)) {
+      orderedPathFrames.push(frame);
+      usedKeys.add(key);
+    }
+  }
+
+  for (const frame of frames) {
+    if (!frame.path) continue;
+    const key = projectRootPath(frame.path).toLowerCase();
+    if (!usedKeys.has(key)) {
+      orderedPathFrames.push(frame);
+      usedKeys.add(key);
+    }
+  }
+
+  const result = [...frames];
+  for (let i = 0; i < pathFrameIndices.length; i++) {
+    const slotIdx = pathFrameIndices[i]!;
+    if (orderedPathFrames[i]) result[slotIdx] = orderedPathFrames[i]!;
+  }
+  return result;
+};
+
+interface ApplySetProjectFolderArgs {
+  frames: Frame[];
+  tiles: Tile[];
+  projectView: ProjectViewState;
+  frameId: string;
+  path: string;
+}
+
+interface ApplySetProjectFolderResult {
+  frames: Frame[];
+  tiles: Tile[];
+  projectView: ProjectViewState;
+  conflict: Frame | null;
+}
+
+export const applySetProjectFolder = ({
+  frames,
+  tiles,
+  projectView,
+  frameId,
+  path
+}: ApplySetProjectFolderArgs): ApplySetProjectFolderResult => {
+  const norm = projectRootPath(path);
+  if (!norm) return { frames, tiles, projectView, conflict: null };
+
+  const conflict =
+    frames.find((f) => f.id !== frameId && f.path && projectRootPath(f.path).toLowerCase() === norm.toLowerCase()) ??
+    null;
+  if (conflict) return { frames, tiles, projectView, conflict };
+
+  const targetFrame = frames.find((f) => f.id === frameId);
+  if (!targetFrame) return { frames, tiles, projectView, conflict: null };
+
+  const oldPath = targetFrame.path ? projectRootPath(targetFrame.path) : null;
+  const oldTitle = targetFrame.title;
+  const shouldRetitle =
+    oldTitle === 'Frame' ||
+    oldTitle === 'Project' ||
+    (oldPath != null && oldTitle === projectName(oldPath));
+  const newTitle = shouldRetitle ? projectName(norm) : oldTitle;
+
+  const nextFrames = frames.map((f) => (f.id === frameId ? { ...f, path: norm, title: newTitle } : f));
+
+  let nextTiles = tiles;
+  if (oldPath) {
+    const oldNorm = oldPath.toLowerCase();
+    nextTiles = tiles.map((t) => {
+      if (!t.workspacePath) return t;
+      if (projectRootPath(t.workspacePath).toLowerCase() !== oldNorm) return t;
+      return { ...t, workspacePath: norm };
+    });
+  }
+
+  let nextProjectView = projectView;
+  if (oldPath) {
+    const oldNorm = oldPath.toLowerCase();
+    const oldKey = projectView.projects.find((p) => normalizeProjectPath(p).toLowerCase() === oldNorm);
+    if (oldKey) {
+      const nextProjects = projectView.projects.map((p) =>
+        normalizeProjectPath(p).toLowerCase() === oldNorm ? norm : p
+      );
+      const existingB = projectView.byProject[norm];
+      const movedA = projectView.byProject[oldKey];
+      const nextByProject: Record<string, ProjectViewState['byProject'][string]> = {};
+      for (const [k, v] of Object.entries(projectView.byProject)) {
+        if (normalizeProjectPath(k).toLowerCase() === oldNorm) continue;
+        nextByProject[k] = v;
+      }
+      if (!existingB && movedA) nextByProject[norm] = movedA;
+      else if (existingB) nextByProject[norm] = existingB;
+      const nextActive =
+        projectView.activeProject &&
+        normalizeProjectPath(projectView.activeProject).toLowerCase() === oldNorm
+          ? norm
+          : projectView.activeProject;
+      nextProjectView = { ...projectView, projects: nextProjects, activeProject: nextActive, byProject: nextByProject };
+    }
+  }
+
+  return { frames: nextFrames, tiles: nextTiles, projectView: nextProjectView, conflict: null };
+};
+
+interface ApplyDeleteProjectArgs {
+  frames: Frame[];
+  tiles: Tile[];
+  projectView: ProjectViewState;
+  frameId: string;
+  withTiles?: boolean;
+}
+
+interface ApplyDeleteProjectResult {
+  frames: Frame[];
+  tiles: Tile[];
+  projectView: ProjectViewState;
+}
+
+export const applyDeleteProject = ({
+  frames,
+  tiles,
+  projectView,
+  frameId,
+  withTiles = false
+}: ApplyDeleteProjectArgs): ApplyDeleteProjectResult => {
+  const targetFrame = frames.find((f) => f.id === frameId);
+  if (!targetFrame) return { frames, tiles, projectView };
+
+  const path = targetFrame.path ? projectRootPath(targetFrame.path) : null;
+  const nextFrames = frames.filter((f) => f.id !== frameId);
+
+  const memberTileIds = withTiles
+    ? new Set(tiles.filter((t) => frameOf(frames, t)?.id === frameId).map((t) => t.id))
+    : new Set<string>();
+
+  let nextTiles = withTiles ? tiles.filter((t) => !memberTileIds.has(t.id)) : tiles;
+
+  if (path) {
+    const pathLower = path.toLowerCase();
+    nextTiles = nextTiles.map((t) => {
+      if (!t.workspacePath) return t;
+      if (projectRootPath(t.workspacePath).toLowerCase() !== pathLower) return t;
+      const { workspacePath: _wp, ...rest } = t;
+      return rest as Tile;
+    });
+  }
+
+  let nextProjectView = projectView;
+  if (path) {
+    const pathLower = path.toLowerCase();
+    const nextProjects = projectView.projects.filter(
+      (p) => normalizeProjectPath(p).toLowerCase() !== pathLower
+    );
+    const nextByProject: Record<string, ProjectViewState['byProject'][string]> = {};
+    for (const [k, v] of Object.entries(projectView.byProject)) {
+      if (normalizeProjectPath(k).toLowerCase() === pathLower) continue;
+      nextByProject[k] = v;
+    }
+    const nextActive =
+      projectView.activeProject &&
+      normalizeProjectPath(projectView.activeProject).toLowerCase() === pathLower
+        ? (nextProjects[0] ?? null)
+        : projectView.activeProject;
+    nextProjectView = { ...projectView, projects: nextProjects, activeProject: nextActive, byProject: nextByProject };
+  }
+
+  return { frames: nextFrames, tiles: nextTiles, projectView: nextProjectView };
+};

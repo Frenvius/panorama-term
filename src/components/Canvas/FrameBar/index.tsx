@@ -122,7 +122,7 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
     setMenu({ x: e.clientX, y: e.clientY });
   };
   const commitRename = (e: React.FocusEvent<HTMLInputElement> | React.KeyboardEvent<HTMLInputElement>) => {
-    actions.onRename(frame.id, (e.currentTarget as HTMLInputElement).value.trim() || 'Frame');
+    actions.onRename(frame.id, (e.currentTarget as HTMLInputElement).value.trim() || 'Project');
     setEditing(false);
   };
   const onRenameKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -172,9 +172,9 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
             {frame.title}
           </span>
         )}
-        <button className={styles.colorBtn} onClick={openColor} onPointerDown={stop} aria-label="Frame color" />
+        <button className={styles.colorBtn} onClick={openColor} onPointerDown={stop} aria-label="Project color" />
         <input ref={colorRef} type="color" value={frame.color} className={styles.colorInput} onChange={recolor} />
-        <button className={styles.delBtn} onClick={remove} onPointerDown={stop} aria-label="Delete frame">
+        <button className={styles.delBtn} onClick={remove} onPointerDown={stop} aria-label="Delete project">
           <X size={14} strokeWidth={2} />
         </button>
       </div>
@@ -185,6 +185,7 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
           onClose={closeMenu}
           items={[
             { label: 'Rename', icon: <PenLine size={15} strokeWidth={1.75} />, onSelect: startRename },
+            ...(board ? [{ label: frame.path ? 'Change folder...' : 'Set folder...', icon: <SquareKanban size={15} strokeWidth={1.75} />, onSelect: board.onSetFolder }] : []),
             { label: 'Change color', icon: <Palette size={15} strokeWidth={1.75} />, onSelect: openColor },
             { label: 'Fit to contents', icon: <Shrink size={15} strokeWidth={1.75} />, onSelect: fit },
             { label: 'Reorder', icon: <LayoutGrid size={15} strokeWidth={1.75} />, submenu: reorderEntries },
@@ -202,8 +203,8 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
                 ] as ContextMenuEntry[])
               : []),
             'separator',
-            { label: 'Delete frame', icon: <X size={15} strokeWidth={1.75} />, onSelect: remove },
-            { label: 'Delete frame and tiles', icon: <Trash2 size={15} strokeWidth={1.75} />, danger: true, onSelect: removeWithTiles }
+            { label: 'Delete project', icon: <X size={15} strokeWidth={1.75} />, onSelect: remove },
+            { label: 'Delete project and tiles', icon: <Trash2 size={15} strokeWidth={1.75} />, danger: true, onSelect: removeWithTiles }
           ] as ContextMenuEntry[]}
         />
       )}

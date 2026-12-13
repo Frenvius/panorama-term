@@ -238,7 +238,7 @@ export const computeTidyLayout = (plan: TidyPlan, tiles: Tile[], frames: Frame[]
     if (!plannedTiles.length) continue;
 
     const existingFrame = pf.frameId ? frameMap.get(pf.frameId) : undefined;
-    const title = pf.title.trim() || (pf.path ? projectName(pf.path) : 'Frame');
+    const title = pf.title.trim() || (pf.path ? projectName(pf.path) : 'Project');
 
     if (!existingFrame) {
       newFrameList.push({ ...placeRight(plannedTiles), title, color: FRAME_COLOR, ...(pf.path && { path: pf.path }) });
@@ -325,7 +325,7 @@ export const settleTidyLayout = (layout: TidyLayoutResult, tiles: Tile[], frames
 
   const before = groupByFrame(frames, tiles).members;
   const after = groupByFrame(nextFrames, movedTiles).members;
-  const removed = new Set(frames.filter((f) => before.get(f.id)?.length && !after.get(f.id)?.length).map((f) => f.id));
+  const removed = new Set(frames.filter((f) => !f.path && before.get(f.id)?.length && !after.get(f.id)?.length).map((f) => f.id));
   const keptFrames = nextFrames.filter((f) => !removed.has(f.id));
   const packed = recenter(cluster?.(movedTiles, keptFrames), centerOf([...tiles, ...frames]));
 

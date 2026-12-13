@@ -3,7 +3,7 @@ import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 
 import { test, expect, describe } from 'bun:test';
 
-import { spawnInGroup, fixGroupFrame, moveTileToGroup, moveTileIntoFrame } from '~/usecase/util/projectGroupActions';
+import { spawnInGroup, moveTileToGroup, moveTileIntoFrame } from '~/usecase/util/projectGroupActions';
 import type { GroupOps } from '~/usecase/util/projectGroupActions';
 
 const makeTile = (id: string, x = 0, y = 0, w = 200, h = 160): Tile => ({
@@ -46,38 +46,6 @@ const makeOps = (tiles: Tile[] = [], frames: Frame[] = []): { ops: GroupOps; cre
 
   return { ops, created, patched, moved };
 };
-
-describe('fixGroupFrame', () => {
-  test('no tiles: creates frame at free position near origin', () => {
-    const { ops, created } = makeOps();
-    const group = makeGroup({ title: 'Empty', path: '/foo' });
-    const id = fixGroupFrame({ ops, group, near: { x: 0, y: 0 } });
-    expect(id).toBe('f1');
-    expect(created).toHaveLength(1);
-    expect(created[0]!.path).toBe('/foo');
-    expect(created[0]!.title).toBe('Empty');
-  });
-
-  test('wrap: creates frame around tiles without moves', () => {
-    const tiles = [makeTile('t1', 100, 100), makeTile('t2', 400, 100)];
-    const { ops, created, moved } = makeOps(tiles);
-    const group = makeGroup({ kind: 'path', path: '/bar', tiles, title: 'Bar' });
-    fixGroupFrame({ ops, group, near: { x: 100, y: 100 } });
-    expect(created).toHaveLength(1);
-    expect(moved.flat()).toHaveLength(0);
-    expect(created[0]!.path).toBe('/bar');
-  });
-
-  test('gather: places tiles then creates frame', () => {
-    const groupTiles = [makeTile('t1', 0, 0), makeTile('t2', 0, 0)];
-    const outside = makeTile('blocker', 100, 80, 20, 20);
-    const { ops, created, moved } = makeOps([...groupTiles, outside]);
-    const group = makeGroup({ kind: 'path', path: null, tiles: groupTiles, title: 'G', outside: [] });
-    fixGroupFrame({ ops, group, near: { x: 0, y: 0 } });
-    expect(created).toHaveLength(1);
-    expect(moved.flat().length).toBeGreaterThanOrEqual(0);
-  });
-});
 
 describe('moveTileIntoFrame', () => {
   test('returns false when frameId not found', () => {

@@ -32,9 +32,10 @@ import { toStored, toRuntime, type RuntimeCanvas } from '~/usecase/util/spaceCan
 import { shouldPersist, listenPointerInteraction } from '~/usecase/util/storeSync';
 import { planFrameReorder, planCanvasCluster, planCanvasReorder } from '~/usecase/util/reorderLayout';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
-import { moveProject, moveFrameOrder } from '~/usecase/util/projectOrder';
-import { syncProjectViewWithTiles, projectRootPath } from '~/usecase/util/projectLayout';
-import { projectsInUse } from '~/usecase/util/projectGroups';
+import { createId } from '~/usecase/util/id';
+import { moveFrameOrder } from '~/usecase/util/projectOrder';
+import { deriveProjects, applyDeleteProject, reorderFramesByPaths } from '~/usecase/util/projects';
+import { projectRootPath } from '~/usecase/util/projectLayout';
 import {
   CELL,
   SNAP_PX,
@@ -65,8 +66,6 @@ import {
 const maxZoom = (): number => Math.min(ZOOM_MAX, Math.max(MAX_ZOOM_FLOOR, getSetting(MAX_ZOOM_KEY, 1)));
 
 type PanOrigin = { ox: number; oy: number; vx: number; vy: number; moved: boolean; pan: boolean; activateId: string | null };
-
-const createId = (): string => Math.random().toString(36).slice(2, 10);
 
 const CLOSED_KEY = 'panorama:closedTiles';
 const CLOSED_MAX = 20;
@@ -231,7 +230,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
     applied.current = { tiles: tilesRef.current, frames: framesRef.current };
     const projectView = initial.current.projectView && {
       ...initial.current.projectView,
-      projects: projectsInUse({ frames: framesRef.current, tiles: tilesRef.current, projects: initial.current.projectView.projects })
+      projects: deriveProjects(framesRef.current, tilesRef.current)
     };
     onPersistRef.current(toStored({ tiles: tilesRef.current, view: viewRef.current, frames: framesRef.current, projectView }));
   };
@@ -1005,7 +1004,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
         y: Math.round(y / CELL) * CELL,
         width: FRAME_WIDTH,
         height: FRAME_HEIGHT,
-        title: 'Frame',
+        title: 'Project',
         color: FRAME_COLOR
       }
     ]);
@@ -1111,7 +1110,17 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
   }, []);
 
   const removeFrame = React.useCallback((id: string) => {
+    const frame = framesRef.current.find((f) => f.id === id);
     setFrames((prev) => prev.filter((f) => f.id !== id));
+    if (frame?.path && initial.current.projectView) {
+      const result = applyDeleteProject({ frames: framesRef.current, tiles: tilesRef.current, projectView: initial.current.projectView, frameId: id });
+      initial.current = { ...initial.current, projectView: result.projectView };
+      if (result.tiles !== tilesRef.current) {
+        tilesRef.current = result.tiles;
+        setTiles(result.tiles);
+      }
+      setProjectViewRevision((r) => r + 1);
+    }
   }, []);
 
   const removeFrameWithTiles = React.useCallback((id: string) => {
@@ -1120,6 +1129,11 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
     const memberTiles = tilesRef.current.filter((t) => tileInFrame(frame, t));
     setFrames((prev) => prev.filter((f) => f.id !== id));
     for (const tile of memberTiles) closeTile(tile.id);
+    if (frame.path && initial.current.projectView) {
+      const result = applyDeleteProject({ frames: framesRef.current, tiles: tilesRef.current, projectView: initial.current.projectView, frameId: id });
+      initial.current = { ...initial.current, projectView: result.projectView };
+      setProjectViewRevision((r) => r + 1);
+    }
   }, [closeTile]);
 
   const fitFrame = React.useCallback((id: string) => {
@@ -1167,16 +1181,15 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
   }, []);
 
   const reorderProjects = React.useCallback((from: string, to: string, place: DropPlace) => {
-    const base = syncProjectViewWithTiles(initial.current.projectView, tilesRef.current);
-    const projects = moveProject({ projects: base.projects, from, to, place });
-    initial.current = { ...initial.current, projectView: { ...base, projects } };
-    setProjectViewRevision((r) => r + 1);
+    const nextFrames = moveFrameOrder({ frames: framesRef.current, from, to, place });
+    framesRef.current = nextFrames;
+    setFrames(nextFrames);
   }, []);
 
   const setProjectsOrder = React.useCallback((paths: string[]) => {
-    const base = syncProjectViewWithTiles(initial.current.projectView, tilesRef.current);
-    initial.current = { ...initial.current, projectView: { ...base, projects: paths } };
-    setProjectViewRevision((r) => r + 1);
+    const nextFrames = reorderFramesByPaths(framesRef.current, paths);
+    framesRef.current = nextFrames;
+    setFrames(nextFrames);
   }, []);
 
   const frameSelection = React.useCallback(() => {
@@ -1184,7 +1197,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
     const members = tilesRef.current.filter((t) => sel.has(t.id));
     if (!members.length) return;
     const box = frameBounds(members, currentLayoutSpacing().pad);
-    setFrames((prev) => [...prev, { id: createId(), ...box, title: 'Frame', color: FRAME_COLOR }]);
+    setFrames((prev) => [...prev, { id: createId(), ...box, title: 'Project', color: FRAME_COLOR }]);
     setSelected((prev) => (prev.size ? new Set() : prev));
   }, []);
 

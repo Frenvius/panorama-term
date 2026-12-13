@@ -12,6 +12,8 @@ import { clearSpaceAlerts } from '~/usecase/util/alerts';
 import { stripTileFromProjectView } from '~/usecase/util/spaceMove';
 import { spacesService } from '~/usecase/service/spaces.service';
 import { toStored, type RuntimeCanvas } from '~/usecase/util/spaceCanvas';
+import { ensureProjectFrame } from '~/usecase/util/projects';
+import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 
 export const useSpaces = () => {
   const [spaces, setSpaces] = React.useState<SpaceMeta[]>([]);
@@ -144,6 +146,10 @@ export const useSpaces = () => {
       if (!target) return;
       const zIndex = Math.max(0, ...target.tiles.map((t) => t.zIndex)) + 1;
       target.tiles = [...target.tiles, { ...tile, zIndex }];
+      if (tile.workspacePath) {
+        const { frames } = ensureProjectFrame({ frames: target.frames ?? [], tiles: target.tiles, path: tile.workspacePath, spacing: currentLayoutSpacing() });
+        target.frames = frames;
+      }
       await spacesService.saveSpaceState(targetSpaceId, target);
       await spacesService.setActiveSpace(targetSpaceId);
       await loadSpaces(targetSpaceId);

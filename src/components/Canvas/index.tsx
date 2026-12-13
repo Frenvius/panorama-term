@@ -36,12 +36,14 @@ import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
-import { TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT } from '~/usecase/util/constants';
+import { TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT, FRAME_COLOR } from '~/usecase/util/constants';
+import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { showToast } from '~/usecase/util/toasts';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
-import { projectsInUse, buildProjectGroups } from '~/usecase/util/projectGroups';
-import { spawnInGroup, fixGroupFrame } from '~/usecase/util/projectGroupActions';
-import { syncProjectViewWithTiles, projectName, projectRootPath, normalizeProjectPath } from '~/usecase/util/projectLayout';
+import { buildProjectGroups } from '~/usecase/util/projectGroups';
+import { deriveProjects, findProjectFrame, planProjectFrame } from '~/usecase/util/projects';
+import { spawnInGroup } from '~/usecase/util/projectGroupActions';
+import { projectName, projectRootPath, normalizeProjectPath } from '~/usecase/util/projectLayout';
 import { useProjectsPanelActions } from '~/usecase/hooks/useProjectsPanelActions';
 import AddProjectModal from '~/components/ProjectView/AddProjectModal';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
@@ -467,7 +469,7 @@ const Canvas = () => {
     }
     if (cmd === 'view.toggleMode') {
       if (!activeSpaceId) return false;
-      void setSpaceMode(activeSpaceId, 'project');
+      void setSpaceMode(activeSpaceId, 'focus');
       return true;
     }
     if (cmd === 'orch.toggleMode') {
@@ -993,10 +995,7 @@ const Canvas = () => {
   const folderPickerResolveRef = React.useRef<((p: string | null) => void) | null>(null);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
 
-  const canvasProjects = React.useMemo(
-    () => projectsInUse({ frames, tiles, projects: syncProjectViewWithTiles(activeState?.projectView, tiles).projects }),
-    [activeState?.projectView, frames, tiles]
-  );
+  const canvasProjects = React.useMemo(() => deriveProjects(frames, tiles), [frames, tiles]);
 
   const canvasGroups = React.useMemo(
     () => buildProjectGroups({ frames, tiles, projects: canvasProjects }),
@@ -1052,27 +1051,26 @@ const Canvas = () => {
     void openFolderPicker().then((path) => {
       if (!path) return;
       const norm = normalizeProjectPath(path);
+      const existing = findProjectFrame(framesR.current, norm);
+      if (existing) {
+        focusFrame(existing.id);
+        addTile(undefined, norm);
+        return;
+      }
       const near = getCanvasCenter();
-      const emptyGroup: ProjectGroup = {
-        key: `path:${norm}`,
-        kind: 'path',
-        title: projectName(norm),
-        path: norm,
-        frameId: null,
-        tiles: [],
-        outside: [],
-        drifted: []
-      };
-      fixGroupFrame({ ops: canvasGroupOps, group: emptyGroup, near });
+      const rect = planProjectFrame({ frames: framesR.current, tiles: tilesR.current, path: norm, near, spacing: currentLayoutSpacing() });
+      const frameId = createFrame({ ...rect, title: projectName(norm), color: FRAME_COLOR, path: norm });
+      focusFrame(frameId);
+      addTile(undefined, norm);
     });
-  }, [openFolderPicker, getCanvasCenter, canvasGroupOps]);
+  }, [openFolderPicker, getCanvasCenter, focusFrame, addTile, createFrame]);
 
   const canvasSpawnTerminal = React.useCallback((group: ProjectGroup | null) => {
     if (group?.kind === 'frame' && group.frameId) {
       const result = spawnInGroup({ ops: canvasGroupOps, group, width: TILE_WIDTH, height: TILE_HEIGHT });
       if (result) {
         addTile({ x: result.x, y: result.y }, group.path ?? undefined);
-        if (!result.fitted) showToast({ kind: 'info', message: 'No room in frame' });
+        if (!result.fitted) showToast({ kind: 'info', message: 'No room in project' });
       } else {
         addTile(undefined, group.path ?? undefined);
       }
@@ -1099,7 +1097,7 @@ const Canvas = () => {
       const result = spawnInGroup({ ops: canvasGroupOps, group, width: CHAT_WIDTH, height: CHAT_HEIGHT });
       if (result) {
         addChatTile({ x: result.x + CHAT_WIDTH / 2, y: result.y + CHAT_HEIGHT / 2 }, group.path ?? undefined);
-        if (!result.fitted) showToast({ kind: 'info', message: 'No room in frame' });
+        if (!result.fitted) showToast({ kind: 'info', message: 'No room in project' });
       } else {
         addChatTile(undefined, group.path ?? undefined);
       }
@@ -1129,21 +1127,17 @@ const Canvas = () => {
     void gitRoot(cwd)
       .catch(() => normalizeProjectPath(cwd))
       .then((repo) => {
+        const existing = findProjectFrame(framesR.current, repo);
+        if (existing) {
+          setNewBoard({ repo, nearTileId: tileId, frameId: existing.id });
+          return;
+        }
         const near = getCanvasCenterRef.current();
-        const group: ProjectGroup = {
-          key: `path:${repo}`,
-          kind: 'path',
-          title: projectName(repo),
-          path: repo,
-          frameId: null,
-          tiles: [tile],
-          outside: [],
-          drifted: []
-        };
-        const frameId = fixGroupFrame({ ops: canvasGroupOpsRef.current, group, near });
+        const rect = planProjectFrame({ frames: framesR.current, tiles: tilesR.current, path: repo, near, spacing: currentLayoutSpacing() });
+        const frameId = createFrame({ ...rect, title: projectName(repo), color: FRAME_COLOR, path: repo });
         setNewBoard({ repo, nearTileId: tileId, frameId });
       });
-  }, []);
+  }, [createFrame]);
 
   const boardOpenBoard = React.useCallback((runId: string, nearTileId?: string, repo?: string, frameId?: string) => {
     addOrchBoard(runId, nearTileId, allRuns.find((s) => s.run.id === runId)?.run.repo ?? repo, frameId);
@@ -1554,7 +1548,7 @@ const Canvas = () => {
           items={[
             { label: 'New terminal', icon: <SquareTerminal size={15} strokeWidth={1.75} />, onSelect: newTerminal },
             { label: 'New note', icon: <StickyNote size={15} strokeWidth={1.75} />, onSelect: newNote },
-            { label: 'New frame', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newFrame },
+            { label: 'New project', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newFrame },
             { label: 'Stop all terminals', icon: <Power size={15} strokeWidth={1.75} />, onSelect: sleepAllTerminals },
             {
               label: 'Reorder',
@@ -1565,7 +1559,7 @@ const Canvas = () => {
               ]
             },
             ...(selected.size
-              ? [{ label: 'Frame selection', icon: <Group size={15} strokeWidth={1.75} />, onSelect: frameSelection }]
+              ? [{ label: 'Project from selection', icon: <Group size={15} strokeWidth={1.75} />, onSelect: frameSelection }]
               : [])
           ]}
         />

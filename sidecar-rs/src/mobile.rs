@@ -765,12 +765,11 @@ fn canvas_tiles_for_space(space_id: &str, space_name: &str, state: &Value, space
         .map_or_else(Vec::new, |a| {
             a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
         });
-    let sync_projs = groups::sync_project_view_with_tiles(&view_projects, &all_tiles);
-    let used_projs = groups::projects_in_use(&frames, &all_tiles, &sync_projs);
+    let projects = groups::sync_project_view_with_tiles(&view_projects, &frames);
     let project_groups = groups::build_project_groups(&groups::GroupInputs {
         frames: &frames,
         tiles: &all_tiles,
-        projects: &used_projs,
+        projects: &projects,
     });
     let group_map = groups::assign_group_info(&project_groups);
     let mut result = Vec::new();

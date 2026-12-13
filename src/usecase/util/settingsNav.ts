@@ -43,7 +43,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'canvas.previewTabs', section: 'canvas', label: 'Preview tabs', keywords: ['tabs', 'preview', 'italic', 'pin'] },
   { id: 'canvas.maxZoom', section: 'canvas', label: 'Maximum zoom', keywords: ['zoom', 'scale'] },
   { id: 'canvas.reorderMode', section: 'canvas', label: 'Reorder layout', keywords: ['layout', 'spaced', 'compact'] },
-  { id: 'canvas.gap', section: 'canvas', label: 'Gap', keywords: ['padding', 'space', 'tiles', 'frames'] },
+  { id: 'canvas.gap', section: 'canvas', label: 'Gap', keywords: ['padding', 'space', 'tiles', 'frames', 'projects'] },
   { id: 'canvas.minimapPinned', section: 'canvas', label: 'Always visible minimap', keywords: ['minimap', 'pinned'] },
   { id: 'canvas.minimapCorner', section: 'canvas', label: 'Minimap position', keywords: ['minimap', 'corner'] },
   { id: 'canvas.sidebarMode', section: 'canvas', label: 'Sidebar placement', keywords: ['sidebar', 'float', 'beside', 'docked'] },

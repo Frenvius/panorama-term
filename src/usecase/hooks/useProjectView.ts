@@ -11,11 +11,21 @@ import { isRemote } from '~/adapter/transport';
 import { clearAlert } from '~/usecase/util/alerts';
 import { NOTE_DEFAULT_COLOR } from '~/usecase/util/note';
 import { getPref, setPref } from '~/usecase/util/prefs';
+import { createId } from '~/usecase/util/id';
 import { getTabScope, subscribeTabScope } from '~/usecase/util/tabScope';
 import { touchTile } from '~/usecase/util/tileRecency';
 import { placeTileInFrame } from '~/usecase/util/frameLayout';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
-import { moveProject, moveFrameOrder } from '~/usecase/util/projectOrder';
+import { showToast } from '~/usecase/util/toasts';
+import {
+  findProjectFrame,
+  reorderFramesByPaths,
+  applyDeleteProject,
+  applySetProjectFolder,
+  ensureProjectFrame,
+  deriveProjects
+} from '~/usecase/util/projects';
+import { moveFrameOrder } from '~/usecase/util/projectOrder';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { isHeadlessTile } from '~/usecase/util/agents';
@@ -46,10 +56,15 @@ import {
 import { useFrameLinks } from '~/usecase/hooks/useFrameLinks';
 import { buildProjectGroups, groupPathResolver, tileOwnerResolver } from '~/usecase/util/projectGroups';
 
-const createId = (): string => Math.random().toString(36).slice(2, 10);
-
-const syncWithFrames = (view: ProjectViewState | undefined, tiles: Tile[], frames: Frame[]): ProjectViewState =>
-  syncProjectViewWithTiles(view, tiles, groupPathResolver(buildProjectGroups({ frames, tiles, projects: view?.projects ?? [] })));
+const syncWithFrames = (view: ProjectViewState | undefined, tiles: Tile[], frames: Frame[]): ProjectViewState => {
+  const projects = deriveProjects(frames, tiles);
+  return syncProjectViewWithTiles(
+    view,
+    tiles,
+    projects,
+    groupPathResolver(buildProjectGroups({ frames, tiles, projects }))
+  );
+};
 
 const panelKey = (project: string): string => (getTabScope() === 'global' ? GLOBAL_PANEL : project);
 
@@ -362,20 +377,40 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     touchTile(activeTileId);
   }, [activeTileId]);
 
+  const ensureProject = React.useCallback((path: string) => {
+    const norm = normalizeProjectPath(path);
+    if (!norm || norm === DEFAULT_PROJECT) return;
+    const { frames: withFrame, created } = ensureProjectFrame({
+      frames: framesRef.current,
+      tiles: tilesRef.current,
+      path: norm,
+      spacing: currentLayoutSpacing()
+    });
+    if (created) {
+      framesRef.current = withFrame;
+      setFrames(withFrame);
+    }
+    setProjectView((prev) => {
+      if (prev.projects.some((p) => p.toLowerCase() === norm.toLowerCase())) return prev;
+      const next = { ...prev, projects: [...prev.projects, norm] };
+      projectViewRef.current = next;
+      return next;
+    });
+  }, []);
+
   const selectProject = React.useCallback(
     (path: string) => {
       const norm = normalizeProjectPath(path);
       if (!norm) return;
       pushRecentProjects([norm]);
+      ensureProject(norm);
       setProjectView((prev) => {
         const existing = prev.projects.find((p) => p.toLowerCase() === norm.toLowerCase());
         const canonical = existing ?? norm;
-        const nextProjects = existing ? prev.projects : [...prev.projects, canonical];
-        const matchingIds = ownedBy(tilesRef.current, framesRef.current, nextProjects, canonical).filter((t) => !t.tabClosed).map((t) => t.id);
+        const matchingIds = ownedBy(tilesRef.current, framesRef.current, prev.projects, canonical).filter((t) => !t.tabClosed).map((t) => t.id);
         const panel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState(matchingIds);
         const next: ProjectViewState = {
           ...prev,
-          projects: nextProjects,
           activeProject: canonical,
           byProject: {
             ...prev.byProject,
@@ -386,7 +421,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
         return next;
       });
     },
-    [pushRecentProjects]
+    [pushRecentProjects, ensureProject]
   );
 
   const addProject = React.useCallback(
@@ -395,25 +430,29 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
       if (!norm) return;
       pushRecentProjects([norm]);
 
-      const currentPv = projectViewRef.current;
-      const existing = currentPv.projects.find((p) => p.toLowerCase() === norm.toLowerCase());
-      const canonical = existing ?? norm;
-      const nextProjects = existing ? currentPv.projects : [...currentPv.projects, canonical];
-      const existingMatching = ownedBy(tilesRef.current, framesRef.current, nextProjects, canonical);
+      const existingFrame = findProjectFrame(framesRef.current, norm);
+      if (existingFrame) {
+        selectProject(norm);
+        return;
+      }
+
+      ensureProject(norm);
+
+      const existingMatching = ownedBy(tilesRef.current, framesRef.current, projectViewRef.current.projects, norm);
 
       let spawnedTileId: string | null = null;
       if (existingMatching.length === 0) {
         const id = createId();
         spawnedTileId = id;
         const prevTiles = tilesRef.current;
-        const slot = projectSlot(canonical, TILE_WIDTH, TILE_HEIGHT);
+        const slot = projectSlot(norm, TILE_WIDTH, TILE_HEIGHT);
         const zIndex = prevTiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
         const newTile: Tile = {
           id,
           type: 'term',
-          cwd: canonical,
-          workspacePath: canonical,
-          autoTitle: canonical,
+          cwd: norm,
+          workspacePath: norm,
+          autoTitle: norm,
           x: slot.x,
           y: slot.y,
           width: TILE_WIDTH,
@@ -426,15 +465,12 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
       }
 
       setProjectView((prev) => {
-        const prevExisting = prev.projects.find((p) => p.toLowerCase() === norm.toLowerCase());
-        const proj = prevExisting ?? norm;
-        const projects = prevExisting ? prev.projects : [...prev.projects, proj];
+        const proj = prev.projects.find((p) => p.toLowerCase() === norm.toLowerCase()) ?? norm;
         const baseIds = spawnedTileId ? [spawnedTileId] : existingMatching.filter((t) => !t.tabClosed).map((t) => t.id);
         const basePanel = prev.byProject[panelKey(proj)] ?? emptyProjectPanelState(baseIds);
         const nextPanel = spawnedTileId ? activateTileInProject(basePanel, { tileId: spawnedTileId }) : basePanel;
         const next: ProjectViewState = {
           ...prev,
-          projects,
           activeProject: proj,
           byProject: {
             ...prev.byProject,
@@ -445,21 +481,25 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
         return next;
       });
     },
-    [pushRecentProjects, projectSlot]
+    [pushRecentProjects, projectSlot, selectProject, ensureProject]
   );
 
   const reorderProjects = React.useCallback((from: string, to: string, place: DropPlace) => {
-    setProjectView((prev) => {
-      const next = { ...prev, projects: moveProject({ projects: prev.projects, from, to, place }) };
-      projectViewRef.current = next;
-      return next;
-    });
+    const fromFrame = findProjectFrame(framesRef.current, from);
+    const toFrame = findProjectFrame(framesRef.current, to);
+    if (fromFrame && toFrame) {
+      setFrames((prev) => {
+        const next = moveFrameOrder({ frames: prev, from: fromFrame.id, to: toFrame.id, place });
+        framesRef.current = next;
+        return next;
+      });
+    }
   }, []);
 
   const setProjectsOrder = React.useCallback((paths: string[]) => {
-    setProjectView((prev) => {
-      const next = { ...prev, projects: paths };
-      projectViewRef.current = next;
+    setFrames((prev) => {
+      const next = reorderFramesByPaths(prev, paths);
+      framesRef.current = next;
       return next;
     });
   }, []);
@@ -472,37 +512,30 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     });
   }, []);
 
-  const removeProject = React.useCallback((path: string) => {
-    const norm = normalizeProjectPath(path);
-    if (!norm) return;
-    const key = norm.toLowerCase();
-
-    setTiles((prev) => {
-      const next = prev.map((t) =>
-        t.workspacePath && normalizeProjectPath(t.workspacePath).toLowerCase() === key ? { ...t, workspacePath: undefined } : t
-      );
-      tilesRef.current = next;
-      return next;
+  const setProjectFolder = React.useCallback((frameId: string, path: string) => {
+    const result = applySetProjectFolder({
+      frames: framesRef.current,
+      tiles: tilesRef.current,
+      projectView: projectViewRef.current,
+      frameId,
+      path
     });
 
-    setProjectView((prev) => {
-      const nextProjects = prev.projects.filter((p) => p.toLowerCase() !== key);
-      const nextByProject: Record<string, ProjectPanelState> = {};
-      for (const [proj, panel] of Object.entries(prev.byProject)) {
-        if (proj.toLowerCase() !== key) nextByProject[proj] = panel;
-      }
-      const nextActive =
-        prev.activeProject && prev.activeProject.toLowerCase() !== key ? prev.activeProject : (nextProjects[0] ?? null);
-      const next: ProjectViewState = {
-        ...prev,
-        projects: nextProjects,
-        activeProject: nextActive,
-        byProject: nextByProject
-      };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
+    if (result.conflict) {
+      showToast({ kind: 'info', message: 'Already a project' });
+      const conflictPath = result.conflict.path ? normalizeProjectPath(result.conflict.path) : null;
+      if (conflictPath) selectProject(conflictPath);
+      return;
+    }
+
+    framesRef.current = result.frames;
+    tilesRef.current = result.tiles;
+    setFrames(result.frames);
+    setTiles(result.tiles);
+    pushRecentProjects([normalizeProjectPath(path)]);
+    projectViewRef.current = result.projectView;
+    setProjectView(result.projectView);
+  }, [selectProject, pushRecentProjects]);
 
   const focusGroup = React.useCallback((groupId: string) => {
     setProjectView((prev) => {
@@ -775,15 +808,14 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     setTiles(nextTiles);
     setFallbackActiveTileId(id);
 
+    if (realPath) ensureProject(realPath);
+
     setProjectView((prev) => {
-      const existing = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase());
-      const canonical = existing ?? targetProject;
-      const projects = existing ? prev.projects : [...prev.projects, canonical];
+      const canonical = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase()) ?? targetProject;
       const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState([id], groupId);
       const nextPanel = activateTileInProject(basePanel, { tileId: id, groupId });
       const next: ProjectViewState = {
         ...prev,
-        projects,
         activeProject: canonical,
         byProject: {
           ...prev.byProject,
@@ -795,7 +827,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     });
 
     return id;
-  }, [projectSlot]);
+  }, [projectSlot, ensureProject]);
 
   const addNote = React.useCallback((projectPath?: string, groupId?: string, at?: { x: number; y: number }): string => {
     const rawTarget = projectPath;
@@ -822,15 +854,14 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     setTiles(nextTiles);
     setFallbackActiveTileId(id);
 
+    if (realPath) ensureProject(realPath);
+
     setProjectView((prev) => {
-      const existing = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase());
-      const canonical = existing ?? targetProject;
-      const projects = existing ? prev.projects : [...prev.projects, canonical];
+      const canonical = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase()) ?? targetProject;
       const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState([id], groupId);
       const nextPanel = activateTileInProject(basePanel, { tileId: id, groupId });
       const next: ProjectViewState = {
         ...prev,
-        projects,
         activeProject: canonical,
         byProject: {
           ...prev.byProject,
@@ -842,7 +873,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     });
 
     return id;
-  }, [projectSlot]);
+  }, [projectSlot, ensureProject]);
 
   const addChat = React.useCallback((projectPath?: string, groupId?: string, sessionId?: string): string => {
     const rawTarget = projectPath;
@@ -869,15 +900,14 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     setTiles(nextTiles);
     setFallbackActiveTileId(id);
 
+    if (realPath) ensureProject(realPath);
+
     setProjectView((prev) => {
-      const existing = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase());
-      const canonical = existing ?? targetProject;
-      const projects = existing ? prev.projects : [...prev.projects, canonical];
+      const canonical = prev.projects.find((p) => p.toLowerCase() === targetProject.toLowerCase()) ?? targetProject;
       const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState([id], groupId);
       const nextPanel = activateTileInProject(basePanel, { tileId: id, groupId });
       const next: ProjectViewState = {
         ...prev,
-        projects,
         activeProject: canonical,
         byProject: {
           ...prev.byProject,
@@ -889,7 +919,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     });
 
     return id;
-  }, [projectSlot]);
+  }, [projectSlot, ensureProject]);
 
   const addOrchBoard = React.useCallback((runId: string, cwd?: string): string => {
     const existing = tilesRef.current.find((t) => t.type === 'orch' && runId && t.runId === runId);
@@ -910,14 +940,11 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
 
     setProjectView((prev) => {
       const proj = prev.activeProject ?? DEFAULT_PROJECT;
-      const existing2 = prev.projects.find((p) => p.toLowerCase() === proj.toLowerCase());
-      const canonical = existing2 ?? proj;
-      const projects = existing2 ? prev.projects : [...prev.projects, canonical];
+      const canonical = prev.projects.find((p) => p.toLowerCase() === proj.toLowerCase()) ?? proj;
       const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState([id]);
       const nextPanel = activateTileInProject(basePanel, { tileId: id });
       const next: ProjectViewState = {
         ...prev,
-        projects,
         activeProject: canonical,
         byProject: { ...prev.byProject, [canonical]: nextPanel }
       };
@@ -1099,10 +1126,9 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
       setFallbackActiveTileId(id);
 
       if (targetProj) {
+        ensureProject(targetProj);
         setProjectView((prev) => {
-          const existingProj = prev.projects.find((p) => p.toLowerCase() === targetProj.toLowerCase());
-          const canonical = existingProj ?? targetProj;
-          const projects = existingProj ? prev.projects : [...prev.projects, canonical];
+          const canonical = prev.projects.find((p) => p.toLowerCase() === targetProj.toLowerCase()) ?? targetProj;
           const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState();
           const srcGroup = Object.values(basePanel.groups).find((g) => g.tileIds.includes(srcId));
           const nextPanel =
@@ -1115,7 +1141,6 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
               : activateTileInProject(basePanel, { tileId: id });
           const next: ProjectViewState = {
             ...prev,
-            projects,
             activeProject: canonical,
             byProject: {
               ...prev.byProject,
@@ -1127,7 +1152,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
         });
       }
     },
-    [activateTile, projectFrameSlot]
+    [activateTile, projectFrameSlot, ensureProject]
   );
 
   const detachTile = React.useCallback((id: string) => {
@@ -1201,6 +1226,41 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     [bindKey, detachTile]
   );
 
+  const deleteProject = React.useCallback((frameId: string, opts?: { withTiles?: boolean }) => {
+    const withTiles = opts?.withTiles ?? false;
+    const targetFrame = framesRef.current.find((f) => f.id === frameId);
+    if (!targetFrame) return;
+
+    if (withTiles) {
+      const memberTiles = tilesRef.current.filter((t) => {
+        const f = framesRef.current.find(
+          (fr) => t.x >= fr.x && t.y >= fr.y && t.x + t.width <= fr.x + fr.width && t.y + t.height <= fr.y + fr.height
+        );
+        return f?.id === frameId;
+      });
+      for (const tile of memberTiles) closeTile(tile.id);
+    }
+
+    const result = applyDeleteProject({
+      frames: framesRef.current,
+      tiles: tilesRef.current,
+      projectView: projectViewRef.current,
+      frameId,
+      withTiles: false
+    });
+
+    framesRef.current = result.frames;
+    setFrames(result.frames);
+
+    if (result.tiles !== tilesRef.current) {
+      tilesRef.current = result.tiles;
+      setTiles(result.tiles);
+    }
+
+    projectViewRef.current = result.projectView;
+    setProjectView(result.projectView);
+  }, [closeTile]);
+
   const reopenTile = React.useCallback(() => {
     const stack = loadClosed();
     const tile = stack.pop();
@@ -1222,6 +1282,13 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     setTiles(nextTiles);
     setFallbackActiveTileId(restored.id);
 
+    const restoredProj =
+      (restored.workspacePath ? normalizeProjectPath(restored.workspacePath) : null) ??
+      tileOwnerResolver({ frames: framesRef.current, tiles: nextTiles, projects: projectViewRef.current.projects })(restored) ??
+      projectViewRef.current.activeProject;
+
+    if (restoredProj) ensureProject(restoredProj);
+
     setProjectView((prev) => {
       const proj =
         (restored.workspacePath ? normalizeProjectPath(restored.workspacePath) : null) ??
@@ -1232,14 +1299,11 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
         projectViewRef.current = next;
         return next;
       }
-      const existing = prev.projects.find((p) => p.toLowerCase() === proj.toLowerCase());
-      const canonical = existing ?? proj;
-      const projects = existing ? prev.projects : [...prev.projects, canonical];
+      const canonical = prev.projects.find((p) => p.toLowerCase() === proj.toLowerCase()) ?? proj;
       const basePanel = prev.byProject[panelKey(canonical)] ?? emptyProjectPanelState([restored.id]);
       const nextPanel = activateTileInProject(basePanel, { tileId: restored.id });
       const next: ProjectViewState = {
         ...prev,
-        projects,
         activeProject: canonical,
         byProject: {
           ...prev.byProject,
@@ -1249,7 +1313,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
       projectViewRef.current = next;
       return next;
     });
-  }, []);
+  }, [ensureProject]);
 
   const patchTile = React.useCallback((id: string, patch: Partial<Tile>) => {
     setTiles((prev) => {
@@ -1430,7 +1494,8 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     recentProjects,
     selectProject,
     addProject,
-    removeProject,
+    deleteProject,
+    setProjectFolder,
     reorderProjects,
     setProjectsOrder,
     reorderFrameGroups,

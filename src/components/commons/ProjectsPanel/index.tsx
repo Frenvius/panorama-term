@@ -214,8 +214,8 @@ const TileRow = ({
             type="button"
             onClick={handleMoveIntoFrame}
             className={styles.warningBtn}
-            aria-label="Outside frame. Click to move it in"
-            data-tooltip="Outside frame. Click to move it in"
+            aria-label="Outside project. Click to move it in"
+            data-tooltip="Outside project. Click to move it in"
             data-tooltip-place="right"
           >
             <TriangleAlert size={11} strokeWidth={1.75} />
@@ -333,11 +333,6 @@ const GroupRow = ({
     actions.onNewNote(group);
   };
 
-  const handleFixFrame = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    actions.onFixFrame(group);
-  };
-
   const startFrameRename = (e: React.MouseEvent) => {
     e.stopPropagation();
     setFrameDraft(group.title);
@@ -406,18 +401,6 @@ const GroupRow = ({
 
         <div className={styles.groupRight}>
           {groupSignal && <span className={styles.statusDot} data-kind={groupSignal} />}
-          {(group.kind === 'path' || group.kind === 'loose') && (
-            <button
-              type="button"
-              onClick={handleFixFrame}
-              className={styles.warningBtn}
-              aria-label="No frame on canvas"
-              data-tooltip="No frame on canvas. Click to create one"
-              data-tooltip-place="bottom"
-            >
-              <TriangleAlert size={13} strokeWidth={1.75} />
-            </button>
-          )}
           <div className={styles.countSlot}>
             <span className={styles.tileCountBadge}>{allTiles.length}</span>
             <div className={styles.groupHoverActions}>
@@ -659,12 +642,12 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     if (group.kind === 'frame' && group.frameId) {
       items.push('separator');
       items.push({
-        label: 'Rename frame',
+        label: 'Rename project',
         icon: <SquareDashed size={15} strokeWidth={1.75} />,
         onSelect: () => { if (group.frameId) actions.onRenameFrame(group.frameId, group.title); }
       });
       items.push({
-        label: 'Set folder...',
+        label: group.path ? 'Change folder...' : 'Set folder...',
         icon: <FolderPlus size={15} strokeWidth={1.75} />,
         onSelect: () => { if (group.frameId) actions.onSetFolder(group.frameId); }
       });
@@ -673,14 +656,6 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     if (group.path) {
       const groupRuns = actions.allRuns ? frameBoards(actions.allRuns, group.path, group.kind === 'frame' ? group.tiles.map((tile) => tile.id) : []) : [];
       items.push('separator');
-      if (group.kind !== 'frame') {
-        items.push({
-          label: 'Create frame',
-          icon: <SquareDashed size={15} strokeWidth={1.75} />,
-          onSelect: () => actions.onFixFrame(group)
-        });
-        items.push('separator');
-      }
       items.push({
         label: 'Reveal in explorer',
         icon: <FolderOpen size={15} strokeWidth={1.75} />,
@@ -706,21 +681,27 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
       }
     }
 
-    if (group.kind === 'frame' && group.frameId) {
+    if (group.kind === 'frame' && group.frameId && group.path && group.path !== '~' && actions.onDeleteProject) {
       items.push('separator');
       items.push({
-        label: 'Delete frame',
+        label: 'Delete project',
+        icon: <Trash2 size={15} strokeWidth={1.75} />,
+        danger: true,
+        onSelect: () => { if (group.frameId) actions.onDeleteProject!(group.frameId, false); }
+      });
+      items.push({
+        label: 'Delete project and tiles',
+        icon: <Trash2 size={15} strokeWidth={1.75} />,
+        danger: true,
+        onSelect: () => { if (group.frameId) actions.onDeleteProject!(group.frameId, true); }
+      });
+    } else if (group.kind === 'frame' && group.frameId && !group.path) {
+      items.push('separator');
+      items.push({
+        label: 'Delete project',
         icon: <Trash2 size={15} strokeWidth={1.75} />,
         danger: true,
         onSelect: () => { if (group.frameId) actions.onDeleteFrame(group.frameId); }
-      });
-    } else if (group.path && actions.onRemoveProject) {
-      items.push('separator');
-      items.push({
-        label: 'Remove project',
-        icon: <Trash2 size={15} strokeWidth={1.75} />,
-        danger: true,
-        onSelect: () => { if (group.path) actions.onRemoveProject!(group.path); }
       });
     }
 
@@ -795,8 +776,8 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
             type="button"
             className={styles.iconBtn}
             onClick={actions.onNewFrame}
-            aria-label="New frame"
-            data-tooltip="New frame"
+            aria-label="New project"
+            data-tooltip="New project"
             data-tooltip-place="bottom"
           >
             <SquareDashed size={14} strokeWidth={1.75} />

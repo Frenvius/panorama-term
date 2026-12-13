@@ -29,7 +29,7 @@ const App = () => {
   return (
     <>
       <Titlebar />
-      {activeSpaceId && (activeSpaceMode === 'project' ? <ProjectView key={spaceKey} /> : <Canvas key={spaceKey} />)}
+      {activeSpaceId && (activeSpaceMode === 'focus' ? <ProjectView key={spaceKey} /> : <Canvas key={spaceKey} />)}
       <StatusBar />
       <Tooltip />
     </>

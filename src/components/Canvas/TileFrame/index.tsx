@@ -646,7 +646,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     boardProject === null
       ? null
       : boardProject.kind === 'loose'
-      ? activeBoards.length === 0 ? { label: 'Create project...', icon: <SquareKanban size={15} strokeWidth={1.75} />, onSelect: () => boards.createProject(tile.id) } : { label: 'Board', icon: <SquareKanban size={15} strokeWidth={1.75} />, submenu: [...activeBoards.map((s) => ({ label: `Open board: ${s.run.title}`, onSelect: () => boards.openBoard(s.run.id, tile.id, s.run.repo) })), { label: 'Create project...', onSelect: () => boards.createProject(tile.id) }] }
+      ? activeBoards.length === 0 ? { label: 'Create board...', icon: <SquareKanban size={15} strokeWidth={1.75} />, onSelect: () => boards.createProject(tile.id) } : { label: 'Board', icon: <SquareKanban size={15} strokeWidth={1.75} />, submenu: [...activeBoards.map((s) => ({ label: `Open board: ${s.run.title}`, onSelect: () => boards.openBoard(s.run.id, tile.id, s.run.repo) })), { label: 'Create board...', onSelect: () => boards.createProject(tile.id) }] }
       : { label: 'Board', icon: <SquareKanban size={15} strokeWidth={1.75} />, submenu: boardSubmenuItems };
 
   const coordinatorBoards = activeBoards.filter((s) => s.run.coordinatorTile === tile.id);

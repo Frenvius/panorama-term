@@ -140,28 +140,6 @@ pub fn frame_of(frames: &[Value], tile: &Value) -> Option<String> {
     best_id
 }
 
-fn dominant_project(tiles: &[&Value], projects: &[String]) -> Option<String> {
-    let mut order: Vec<String> = Vec::new();
-    let mut freq: HashMap<String, usize> = HashMap::new();
-    for tile in tiles {
-        if let Some(p) = tile_project(tile, projects) {
-            if !freq.contains_key(&p) {
-                order.push(p.clone());
-            }
-            *freq.entry(p).or_insert(0) += 1;
-        }
-    }
-    let mut best: Option<String> = None;
-    let mut best_count = 0usize;
-    for proj in &order {
-        let count = freq[proj];
-        if count > best_count {
-            best = Some(proj.clone());
-            best_count = count;
-        }
-    }
-    best
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GroupKind {
@@ -209,7 +187,6 @@ pub fn build_project_groups(input: &GroupInputs) -> Vec<ProjectGroup> {
 
     let mut frame_groups: Vec<ProjectGroup> = Vec::new();
     let mut fg_path_index: HashMap<String, usize> = HashMap::new();
-    let mut framed_projects: HashSet<String> = HashSet::new();
 
     for frame in frames.iter() {
         let frame_id = frame["id"].as_str().unwrap_or("").to_string();
@@ -220,17 +197,14 @@ pub fn build_project_groups(input: &GroupInputs) -> Vec<ProjectGroup> {
             .filter(|t| frame_of(frames, t).as_deref() == Some(&frame_id))
             .collect();
 
-        for t in &member_tiles {
-            if let Some(p) = tile_project(t, projects) {
-                framed_projects.insert(p.to_lowercase());
-            }
-        }
-
         let path: Option<String> = frame["path"]
             .as_str()
             .map(normalize_project_path)
             .filter(|s| !s.is_empty())
-            .or_else(|| dominant_project(&member_tiles, projects));
+            .and_then(|p| {
+                let key = p.to_lowercase();
+                if fg_path_index.contains_key(&key) { None } else { Some(p) }
+            });
 
         let drifted_ids: Vec<String> = match &path {
             None => Vec::new(),
@@ -264,9 +238,9 @@ pub fn build_project_groups(input: &GroupInputs) -> Vec<ProjectGroup> {
                 match &path {
                     Some(p) => {
                         let n = project_name(p);
-                        if n.is_empty() { "Frame".to_string() } else { n }
+                        if n.is_empty() { "Project".to_string() } else { n }
                     }
-                    None => "Frame".to_string(),
+                    None => "Project".to_string(),
                 }
             }
         };
@@ -355,7 +329,7 @@ pub fn build_project_groups(input: &GroupInputs) -> Vec<ProjectGroup> {
             continue;
         }
         let norm_lower = norm.to_lowercase();
-        if fg_path_index.contains_key(&norm_lower) || framed_projects.contains(&norm_lower) {
+        if fg_path_index.contains_key(&norm_lower) {
             continue;
         }
         if !path_groups_map.contains_key(&norm_lower) {
@@ -406,74 +380,35 @@ pub fn build_project_groups(input: &GroupInputs) -> Vec<ProjectGroup> {
     result
 }
 
-pub fn projects_in_use(frames: &[Value], tiles: &[Value], projects: &[String]) -> Vec<String> {
-    projects
-        .iter()
-        .filter(|project| {
-            let key = normalize_project_path(project).to_lowercase();
-            if key.is_empty() {
-                return false;
-            }
-            if frames.iter().any(|f| {
-                f["path"]
-                    .as_str()
-                    .map_or(false, |fp| normalize_project_path(fp).to_lowercase() == key)
-            }) {
-                return true;
-            }
-            tiles
-                .iter()
-                .any(|t| tile_project(t, projects).map_or(false, |p| p.to_lowercase() == key))
-        })
-        .cloned()
-        .collect()
-}
-
-pub fn sync_project_view_with_tiles(view_projects: &[String], tiles: &[Value]) -> Vec<String> {
-    let mut known: Vec<String> = Vec::new();
+pub fn sync_project_view_with_tiles(view_projects: &[String], frames: &[Value]) -> Vec<String> {
+    let mut result: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    let add = |raw: &str, known: &mut Vec<String>, seen: &mut HashSet<String>| {
-        let norm = project_root_path(raw);
-        if norm.is_empty() {
-            return;
+    for frame in frames {
+        if let Some(fp) = frame["path"].as_str() {
+            let norm = project_root_path(fp);
+            if norm.is_empty() {
+                continue;
+            }
+            let key = norm.to_lowercase();
+            if seen.insert(key) {
+                result.push(norm);
+            }
+        }
+    }
+
+    for p in view_projects {
+        let norm = project_root_path(p);
+        if norm.is_empty() || norm == DEFAULT_PROJECT {
+            continue;
         }
         let key = norm.to_lowercase();
         if seen.insert(key) {
-            known.push(norm);
+            result.push(norm);
         }
-    };
+    }
 
-    for p in view_projects {
-        add(p, &mut known, &mut seen);
-    }
-    for t in tiles {
-        if let Some(ws) = t["workspacePath"].as_str() {
-            add(ws, &mut known, &mut seen);
-        }
-    }
-    if known.is_empty() {
-        for t in tiles {
-            let raw = t["folderPath"].as_str().or_else(|| t["cwd"].as_str()).unwrap_or("");
-            if !raw.is_empty() {
-                add(raw, &mut known, &mut seen);
-            }
-        }
-    }
-    if known.is_empty() && !tiles.is_empty() {
-        add(DEFAULT_PROJECT, &mut known, &mut seen);
-    }
-    if known.len() > 1 && seen.contains(DEFAULT_PROJECT) {
-        let needs_default = tiles.iter().any(|t| {
-            tile_project(t, &known).as_deref() == Some(DEFAULT_PROJECT)
-                && (t["workspacePath"].as_str() == Some(DEFAULT_PROJECT)
-                    || t["cwd"].as_str() == Some(DEFAULT_PROJECT))
-        });
-        if !needs_default {
-            known.retain(|p| p != DEFAULT_PROJECT);
-        }
-    }
-    known
+    result
 }
 
 #[derive(Debug, Clone)]
@@ -624,5 +559,64 @@ mod tests {
         let projects = vec!["/first-proj".to_string(), "/second-proj".to_string()];
         let proj = tile_project(&note, &projects);
         assert_eq!(proj.as_deref(), Some("/first-proj"));
+    }
+
+    #[test]
+    fn pathless_frame_no_longer_infers_path() {
+        let f = frame("f1", 0.0, 0.0, 200.0, 200.0);
+        let t = term("t1", 10.0, 10.0, 20.0, 20.0, "/some/project/src");
+        let projects = vec!["/some/project".to_string()];
+        let groups = build_project_groups(&GroupInputs {
+            frames: &[f],
+            tiles: &[t],
+            projects: &projects,
+        });
+        let frame_group = groups.iter().find(|g| g.kind == GroupKind::Frame).unwrap();
+        assert!(frame_group.path.is_none());
+    }
+
+    #[test]
+    fn duplicate_path_first_rect_wins() {
+        let f1 = frame_path("f1", 0.0, 0.0, 200.0, 200.0, "/proj");
+        let f2 = frame_path("f2", 300.0, 0.0, 200.0, 200.0, "/proj");
+        let t1 = term("t1", 10.0, 10.0, 20.0, 20.0, "/proj/a");
+        let t2 = term("t2", 310.0, 10.0, 20.0, 20.0, "/proj/b");
+        let projects = vec!["/proj".to_string()];
+        let groups = build_project_groups(&GroupInputs {
+            frames: &[f1, f2],
+            tiles: &[t1, t2],
+            projects: &projects,
+        });
+        let first = groups.iter().find(|g| g.frame_id.as_deref() == Some("f1")).unwrap();
+        let second = groups.iter().find(|g| g.frame_id.as_deref() == Some("f2")).unwrap();
+        assert_eq!(first.path.as_deref(), Some("/proj"));
+        assert!(second.path.is_none());
+    }
+
+    #[test]
+    fn legacy_view_project_without_rect_yields_path_group() {
+        let frames: Vec<Value> = vec![];
+        let view_projects = vec!["/legacy/path".to_string()];
+        let projects = sync_project_view_with_tiles(&view_projects, &frames);
+        assert_eq!(projects, vec!["/legacy/path"]);
+        let t = term("t1", 0.0, 0.0, 10.0, 10.0, "/legacy/path/src");
+        let groups = build_project_groups(&GroupInputs {
+            frames: &frames,
+            tiles: &[t],
+            projects: &projects,
+        });
+        let pg = groups.iter().find(|g| g.kind == GroupKind::Path).unwrap();
+        assert_eq!(pg.path.as_deref(), Some("/legacy/path"));
+        assert!(pg.tile_ids.contains(&"t1".to_string()));
+    }
+
+    #[test]
+    fn sync_frame_paths_before_legacy() {
+        let f = frame_path("f1", 0.0, 0.0, 100.0, 100.0, "/frame/proj");
+        let view_projects = vec!["/frame/proj".to_string(), "/legacy".to_string()];
+        let projects = sync_project_view_with_tiles(&view_projects, &[f]);
+        assert_eq!(projects[0], "/frame/proj");
+        assert_eq!(projects[1], "/legacy");
+        assert_eq!(projects.len(), 2);
     }
 }

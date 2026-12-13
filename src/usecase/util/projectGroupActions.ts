@@ -3,8 +3,7 @@ import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 
 import { frameOf } from '~/usecase/util/frame';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
-import { FRAME_COLOR, FRAME_WIDTH, FRAME_HEIGHT } from '~/usecase/util/constants';
-import { planGroupFrame, placeTileInFrame, findFreeRect, growFrameDownPushingBelow } from '~/usecase/util/frameLayout';
+import { findFreeRect, placeTileInFrame, growFrameDownPushingBelow } from '~/usecase/util/frameLayout';
 
 export interface GroupOps {
   tiles: Tile[];
@@ -13,35 +12,6 @@ export interface GroupOps {
   patchFrame: (id: string, patch: Partial<Omit<Frame, 'id'>>) => void;
   placeTiles: (moves: { id: string; x: number; y: number }[]) => void;
 }
-
-interface FixGroupFrameArgs {
-  ops: GroupOps;
-  group: ProjectGroup;
-  near: { x: number; y: number };
-}
-
-export const fixGroupFrame = ({ ops, group, near }: FixGroupFrameArgs): string => {
-  const { tiles, frames, createFrame, placeTiles } = ops;
-  const groupTiles = [...group.tiles, ...group.outside];
-  const spacing = currentLayoutSpacing();
-
-  if (groupTiles.length === 0) {
-    const obstacles = [
-      ...tiles.map((t) => ({ x: t.x, y: t.y, width: t.width, height: t.height })),
-      ...frames.map((f) => ({ x: f.x, y: f.y, width: f.width, height: f.height }))
-    ];
-    const { x, y } = findFreeRect({ near, obstacles, gap: spacing.gap, width: FRAME_WIDTH, height: FRAME_HEIGHT });
-    return createFrame({ x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT, title: group.title, color: FRAME_COLOR, path: group.path ?? undefined });
-  }
-
-  const result = planGroupFrame({ frames, spacing, groupTiles, allTiles: tiles });
-
-  if (result.kind === 'gather') {
-    placeTiles(result.moves);
-  }
-
-  return createFrame({ ...result.rect, title: group.title, color: FRAME_COLOR, path: group.path ?? undefined });
-};
 
 interface MoveTileIntoFrameArgs {
   ops: GroupOps;

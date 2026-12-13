@@ -79,7 +79,8 @@ const ProjectView = () => {
     recentProjects,
     selectProject,
     addProject,
-    removeProject,
+    deleteProject,
+    setProjectFolder,
     reorderProjects,
     setProjectsOrder,
     reorderFrameGroups,
@@ -784,7 +785,8 @@ const ProjectView = () => {
     onAddProject: openAddProjectModal,
     openFolderPicker,
     getViewCenter: pvGetViewCenter,
-    removeProjectOp: removeProject,
+    deleteProjectOp: (frameId: string, withTiles: boolean) => deleteProject(frameId, { withTiles }),
+    setProjectFolderOp: setProjectFolder,
     reorderProjectOp: reorderProjects,
     reorderFrameOp: reorderFrameGroups,
     sleepTileOp: sleepTile,
@@ -927,7 +929,7 @@ const ProjectView = () => {
                       <FolderGit2 size={20} strokeWidth={1.75} />
                     </div>
                     <div className={styles.landingTitles}>
-                      <h2 className={styles.landingTitle}>Project Panels</h2>
+                      <h2 className={styles.landingTitle}>Focus</h2>
                       <p className={styles.landingSubtitle}>
                         Work by project folder with split-pane terminals, file editors, diffs, and notes.
                       </p>

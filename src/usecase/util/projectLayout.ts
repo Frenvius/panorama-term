@@ -447,44 +447,10 @@ const syncPanelStateForProject = (existing: ProjectPanelState | undefined, proje
 export const syncProjectViewWithTiles = (
   view: ProjectViewState | undefined,
   tiles: Tile[],
+  projects: string[],
   tileKey?: (tile: Tile) => string | null
 ): ProjectViewState => {
-  const knownProjects: string[] = [];
-  const seen = new Set<string>();
-
-  const addProject = (raw: string | undefined) => {
-    if (!raw) return;
-    const norm = projectRootPath(raw);
-    if (!norm) return;
-    const key = norm.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    knownProjects.push(norm);
-  };
-
-  for (const p of view?.projects ?? []) addProject(p);
-  for (const t of tiles) {
-    if (t.workspacePath) addProject(t.workspacePath);
-  }
-  if (knownProjects.length === 0) {
-    for (const t of tiles) {
-      addProject(t.folderPath ?? t.cwd);
-    }
-  }
-  if (knownProjects.length === 0 && tiles.length > 0) {
-    addProject(DEFAULT_PROJECT);
-  }
-  if (knownProjects.length > 1 && seen.has(DEFAULT_PROJECT)) {
-    const realProjects = knownProjects.filter((p) => p !== DEFAULT_PROJECT);
-    if (
-      !tiles.some(
-        (t) =>
-          tileProject(t, knownProjects) === DEFAULT_PROJECT && (t.workspacePath === DEFAULT_PROJECT || t.cwd === DEFAULT_PROJECT)
-      )
-    ) {
-      knownProjects.splice(0, knownProjects.length, ...realProjects);
-    }
-  }
+  const knownProjects = projects;
 
   const prevActiveNorm = view?.activeProject ? normalizeProjectPath(view.activeProject) : null;
   const matchedActive = prevActiveNorm

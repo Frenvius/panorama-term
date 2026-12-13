@@ -9,7 +9,7 @@ import React from 'react';
 import { findFreeRect } from '~/usecase/util/frameLayout';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
-import { fixGroupFrame, moveTileToGroup, moveTileIntoFrame } from '~/usecase/util/projectGroupActions';
+import { moveTileToGroup, moveTileIntoFrame } from '~/usecase/util/projectGroupActions';
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import { projectName, normalizeProjectPath } from '~/usecase/util/projectLayout';
 import { FRAME_COLOR, FRAME_WIDTH, FRAME_HEIGHT } from '~/usecase/util/constants';
@@ -28,7 +28,8 @@ export interface UseProjectsPanelActionsOpts {
   onAddProject: () => void;
   openFolderPicker: () => Promise<string | null>;
   getViewCenter: () => { x: number; y: number };
-  removeProjectOp?: (path: string) => void;
+  deleteProjectOp?: (frameId: string, withTiles: boolean) => void;
+  setProjectFolderOp?: (frameId: string, path: string) => void;
   reorderProjectOp: (from: string, to: string, place: DropPlace) => void;
   reorderFrameOp: (from: string, to: string, place: DropPlace) => void;
   sleepTileOp: (id: string) => void;
@@ -71,13 +72,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
     ];
     const gap = currentLayoutSpacing().gap;
     const { x, y } = findFreeRect({ gap, near, obstacles, width: FRAME_WIDTH, height: FRAME_HEIGHT });
-    ops.createFrame({ x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT, title: 'Frame', color: FRAME_COLOR });
-  }, []);
-
-  const onFixFrame = React.useCallback((group: ProjectGroup) => {
-    const { ops, getViewCenter } = ref.current;
-    const near = getViewCenter();
-    fixGroupFrame({ ops, group, near });
+    ops.createFrame({ x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT, title: 'Project', color: FRAME_COLOR });
   }, []);
 
   const onMoveTileIntoFrame = React.useCallback((tile: Tile, frameId: string) => {
@@ -100,21 +95,28 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
 
   const onSetFolder = React.useCallback((frameId: string) => {
     void (async () => {
-      const path = await ref.current.openFolderPicker();
+      const { openFolderPicker, setProjectFolderOp, ops } = ref.current;
+      if (setProjectFolderOp) {
+        const path = await openFolderPicker();
+        if (!path) return;
+        setProjectFolderOp(frameId, normalizeProjectPath(path));
+        return;
+      }
+      const path = await openFolderPicker();
       if (!path) return;
       const norm = normalizeProjectPath(path);
-      const frame = ref.current.ops.frames.find((f) => f.id === frameId);
+      const frame = ops.frames.find((f) => f.id === frameId);
       const patch: Partial<Omit<Frame, 'id'>> = { path: norm };
-      if (frame?.title === 'Frame') patch.title = projectName(norm);
-      ref.current.ops.patchFrame(frameId, patch);
+      if (frame?.title === 'Project' || frame?.title === 'Frame') patch.title = projectName(norm);
+      ops.patchFrame(frameId, patch);
     })();
   }, []);
 
-  const onRemoveProject = React.useCallback((path: string) => {
-    ref.current.removeProjectOp?.(path);
+  const onDeleteProject = React.useCallback((frameId: string, withTiles: boolean) => {
+    ref.current.deleteProjectOp?.(frameId, withTiles);
   }, []);
 
-  const hasRemoveProject = Boolean(opts.removeProjectOp);
+  const hasDeleteProject = Boolean(opts.deleteProjectOp);
 
   const onReorderProject = React.useCallback((path: string, targetPath: string, place: DropPlace) => {
     ref.current.reorderProjectOp(path, targetPath, place);
@@ -150,27 +152,26 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onNewChat,
       onAddProject,
       onNewFrame,
-      onFixFrame,
       onMoveTileIntoFrame,
       onMoveTileToGroup,
       onRenameFrame,
       onDeleteFrame,
       onSetFolder,
-      onRemoveProject: hasRemoveProject ? onRemoveProject : undefined,
+      onDeleteProject: hasDeleteProject ? onDeleteProject : undefined,
       onReorderProject,
       onReorderFrame,
       onNewAgent,
       onEditAgent
     }),
     [
-      hasRemoveProject,
+      hasDeleteProject,
       onActivateTile,
       onPinTile,
       onAddProject,
       onCloseTile,
       onDeleteFrame,
+      onDeleteProject,
       onEditAgent,
-      onFixFrame,
       onMoveTileIntoFrame,
       onMoveTileToGroup,
       onNewAgent,
@@ -178,7 +179,6 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onNewFrame,
       onNewNote,
       onNewTerminal,
-      onRemoveProject,
       onRenameFrame,
       onRenameTile,
       onReorderFrame,

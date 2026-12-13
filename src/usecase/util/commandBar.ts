@@ -14,7 +14,7 @@ const SECTION_ORDER: CommandBarKind[] = ['tile', 'frame', 'space', 'command', 's
 const SECTION_TITLES: Record<CommandBarKind, string> = {
   space: 'Spaces',
   tile: 'Tiles',
-  frame: 'Frames',
+  frame: 'Projects',
   setting: 'Settings',
   command: 'Commands'
 };

@@ -15,7 +15,7 @@ const ModeSwitch = () => {
     if (mode !== activeSpaceMode) void setSpaceMode(activeSpaceId, mode);
   };
   const selectCanvas = () => selectMode('canvas');
-  const selectProject = () => selectMode('project');
+  const selectFocus = () => selectMode('focus');
   const shortcut = formatCombo(getBinding('view.toggleMode'));
 
   return (
@@ -37,14 +37,14 @@ const ModeSwitch = () => {
         type="button"
         role="radio"
         className={styles.option}
-        onClick={selectProject}
+        onClick={selectFocus}
         data-shortcut={shortcut}
         data-tooltip-place="bottom"
-        data-tooltip="Project mode"
-        aria-checked={activeSpaceMode === 'project'}
+        data-tooltip="Focus mode"
+        aria-checked={activeSpaceMode === 'focus'}
       >
         <Columns3 size={13} strokeWidth={1.75} />
-        <span>Project</span>
+        <span>Focus</span>
       </button>
     </div>
   );

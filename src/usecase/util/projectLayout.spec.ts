@@ -66,7 +66,7 @@ describe('project path helpers', () => {
       makeTile('a', { workspacePath: 'D:/repo', cwd: 'D:/repo' }),
       makeTile('b', { workspacePath: 'D:/repo/.claude/worktrees/pelican', cwd: 'D:/repo/.claude/worktrees/pelican' })
     ];
-    const view = syncProjectViewWithTiles(undefined, tiles);
+    const view = syncProjectViewWithTiles(undefined, tiles, ['D:/repo']);
     expect(view.projects).toEqual(['D:/repo']);
     expect(tileProject(tiles[1], view.projects)).toBe('D:/repo');
   });
@@ -248,17 +248,18 @@ describe('binary split panel tree operations', () => {
     expect(collectGroupIds(closed.layout)).toEqual(['g1', 'g2']);
   });
 
-  test('syncProjectViewWithTiles discovers projects and syncs tile memberships', () => {
+  test('syncProjectViewWithTiles syncs tile memberships from pre-derived projects', () => {
     const tiles = [
       makeTile('t1', { cwd: '/projects/alpha/src' }),
       makeTile('t2', { workspacePath: '/projects/beta', cwd: '/projects/beta' })
     ];
-    const synced = syncProjectViewWithTiles(undefined, tiles);
+    const synced = syncProjectViewWithTiles(undefined, tiles, ['/projects/beta']);
     expect(synced.projects).toEqual(['/projects/beta']);
 
     const syncedBoth = syncProjectViewWithTiles(
       { projects: ['/projects/alpha', '/projects/beta'], activeProject: '/projects/alpha', byProject: {} },
-      tiles
+      tiles,
+      ['/projects/alpha', '/projects/beta']
     );
     expect(syncedBoth.projects).toEqual(['/projects/alpha', '/projects/beta']);
     expect(syncedBoth.activeProject).toBe('/projects/alpha');
@@ -266,7 +267,7 @@ describe('binary split panel tree operations', () => {
     expect(alphaGroups.flatMap((g) => g.tileIds)).toEqual(['t1']);
 
     const unassignedTerm = [makeTile('t3', { type: 'term' })];
-    const syncedDefault = syncProjectViewWithTiles(undefined, unassignedTerm);
+    const syncedDefault = syncProjectViewWithTiles(undefined, unassignedTerm, ['~']);
     expect(syncedDefault.projects).toEqual(['~']);
     expect(syncedDefault.activeProject).toBe('~');
     const defaultGroups = Object.values(syncedDefault.byProject['~']!.groups);
@@ -278,7 +279,7 @@ describe('binary split panel tree operations', () => {
     const workspacePath = resolveKnownProject(view.projects, '/external', '/external/file.ts', view.activeProject)!;
     for (const type of ['editor', 'code'] as const) {
       const tile = makeTile(type, { type, workspacePath, cwd: '/external', filePath: '/external/file.ts' });
-      const synced = syncProjectViewWithTiles(view, [tile]);
+      const synced = syncProjectViewWithTiles(view, [tile], view.projects);
       expect(synced.projects).toEqual(view.projects);
       expect(Object.values(synced.byProject['/work/app']!.groups).flatMap((group) => group.tileIds)).toContain(type);
       expect(tile.cwd).toBe('/external');
@@ -294,7 +295,7 @@ describe('binary split panel tree operations', () => {
     const keyMap = new Map([['t1', '/projects/alpha'], ['t2', '/projects/beta']]);
     const tileKey = (t: Tile): string | null => keyMap.get(t.id) ?? null;
     const view = { projects: ['/projects/alpha', '/projects/beta'], activeProject: '/projects/alpha', byProject: {} };
-    const result = syncProjectViewWithTiles(view, tiles, tileKey);
+    const result = syncProjectViewWithTiles(view, tiles, view.projects, tileKey);
     const alphaIds = Object.values(result.byProject['/projects/alpha']!.groups).flatMap((g) => g.tileIds);
     const betaIds = Object.values(result.byProject['/projects/beta']!.groups).flatMap((g) => g.tileIds);
     expect(alphaIds).toEqual(['t1']);
@@ -305,7 +306,7 @@ describe('binary split panel tree operations', () => {
     const tiles = [makeTile('t1', { cwd: '/projects/alpha' }), makeTile('t2', {}), makeTile('t3', { cwd: '/projects/alpha/x' })];
     const tileKey = (t: Tile): string | null => (t.id === 't1' ? '/projects/alpha' : null);
     const view = { projects: ['/projects/alpha'], activeProject: '/projects/alpha', byProject: {} };
-    const result = syncProjectViewWithTiles(view, tiles, tileKey);
+    const result = syncProjectViewWithTiles(view, tiles, view.projects, tileKey);
     const alphaIds = Object.values(result.byProject['/projects/alpha']!.groups).flatMap((g) => g.tileIds);
     expect(alphaIds).toEqual(['t1', 't3']);
     expect(alphaIds).not.toContain('t2');
@@ -317,7 +318,7 @@ describe('binary split panel tree operations', () => {
       makeTile('t2', { workspacePath: '/projects/alpha', cwd: '/projects/alpha', tabClosed: true })
     ];
     const view = { projects: ['/projects/alpha'], activeProject: '/projects/alpha', byProject: {} };
-    const result = syncProjectViewWithTiles(view, tiles);
+    const result = syncProjectViewWithTiles(view, tiles, view.projects);
     const alphaIds = Object.values(result.byProject['/projects/alpha']!.groups).flatMap((g) => g.tileIds);
     expect(alphaIds).toContain('t1');
     expect(alphaIds).not.toContain('t2');
@@ -346,7 +347,7 @@ describe('orphanedTileIds', () => {
 
     const view = { projects: ['/projects/alpha'], activeProject: '/projects/alpha', byProject: nextByProject };
     const nextTiles = tiles.map((t) => (t.id === 't1' ? { ...t, tabClosed: true } : t));
-    const result = syncProjectViewWithTiles(view, nextTiles);
+    const result = syncProjectViewWithTiles(view, nextTiles, view.projects);
     const allIds = Object.values(result.byProject).flatMap((p) => Object.values(p.groups).flatMap((g) => g.tileIds));
     expect(allIds).not.toContain('t1');
     const alphaIds = Object.values(result.byProject['/projects/alpha']!.groups).flatMap((g) => g.tileIds);

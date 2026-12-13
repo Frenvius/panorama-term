@@ -117,7 +117,7 @@ export const useCommandBarItems = (sources: CommandBarSources): CommandBarItem[]
     const frameItems: CommandBarItem[] = frames.map((f) => ({
       id: `frame:${f.id}`,
       kind: 'frame',
-      label: f.title || 'Untitled frame',
+      label: f.title || 'Untitled project',
       color: f.color,
       run: () => actions.focusFrame(f.id)
     }));

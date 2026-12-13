@@ -20,8 +20,8 @@ const REORDER_OPTIONS = [
 ];
 
 const REORDER_DESC: Record<ReorderMode, string> = {
-  default: 'Leaves a gap between tiles and padding inside frames.',
-  compact: 'Packs tiles edge to edge and wraps frames tightly.'
+  default: 'Leaves a gap between tiles and padding inside projects.',
+  compact: 'Packs tiles edge to edge and wraps projects tightly.'
 };
 
 const SIDEBAR_OPTIONS = [
@@ -134,7 +134,7 @@ const CanvasSection = () => {
         <Row
           settingId="canvas.gap"
           label="Gap"
-          description="Space between tiles and inside frames. Compact always uses 0."
+          description="Space between tiles and inside projects. Compact always uses 0."
           disabled={reorderMode === 'compact'}
           stacked
         >

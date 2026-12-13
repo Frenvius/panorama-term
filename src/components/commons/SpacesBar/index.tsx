@@ -50,9 +50,9 @@ const SpacesBar = () => {
     void createSpace('canvas');
   };
 
-  const handleCreateProjectSpace = () => {
+  const handleCreateFocusSpace = () => {
     setAddMenuOpen(false);
-    void createSpace('project');
+    void createSpace('focus');
   };
 
   const closeCtxMenu = () => setCtxMenu(null);
@@ -85,12 +85,12 @@ const SpacesBar = () => {
     if (!ctxMenu) return [];
     const { space } = ctxMenu;
     const mode = space.mode ?? 'canvas';
-    const isProject = mode === 'project';
-    const nextMode = isProject ? 'canvas' : 'project';
+    const isFocus = mode === 'focus';
+    const nextMode = isFocus ? 'canvas' : 'focus';
     const items: ContextMenuEntry[] = [
       {
-        label: isProject ? 'Switch to Canvas' : 'Switch to Project panels',
-        icon: isProject ? <LayoutGrid size={14} /> : <Columns3 size={14} />,
+        label: isFocus ? 'Switch to Canvas' : 'Switch to Focus',
+        icon: isFocus ? <LayoutGrid size={14} /> : <Columns3 size={14} />,
         onSelect: () => void setSpaceMode(space.id, nextMode)
       },
       {
@@ -104,9 +104,9 @@ const SpacesBar = () => {
         onSelect: () => void createSpace('canvas')
       },
       {
-        label: 'New Project space',
+        label: 'New Focus space',
         icon: <Columns3 size={14} />,
-        onSelect: () => void createSpace('project')
+        onSelect: () => void createSpace('focus')
       }
     ];
     if (spaces.length > 1) {
@@ -147,7 +147,7 @@ const SpacesBar = () => {
           >
             {alerted.has(space.id) && space.id !== activeSpaceId && <span className={styles.dot} />}
             <span className={styles.modeIcon}>
-              {mode === 'project' ? <Columns3 size={12} /> : <LayoutGrid size={12} />}
+              {mode === 'focus' ? <Columns3 size={12} /> : <LayoutGrid size={12} />}
             </span>
             {renamingId === space.id ? (
               <input
@@ -196,13 +196,13 @@ const SpacesBar = () => {
                 <span className={styles.popoverDesc}>Infinite spatial canvas</span>
               </span>
             </button>
-            <button className={styles.popoverOption} onClick={handleCreateProjectSpace}>
+            <button className={styles.popoverOption} onClick={handleCreateFocusSpace}>
               <span className={styles.popoverIcon}>
                 <Columns3 size={14} />
               </span>
               <span className={styles.popoverText}>
-                <span className={styles.popoverTitle}>Project panels</span>
-                <span className={styles.popoverDesc}>Project sidebar & split panels</span>
+                <span className={styles.popoverTitle}>Focus</span>
+                <span className={styles.popoverDesc}>Projects sidebar & split panels</span>
               </span>
             </button>
           </div>
