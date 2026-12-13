@@ -93,6 +93,7 @@ export interface PanelGroupViewHandlers {
   onNoteEditor: (tileId: string, editor: EditorView | null) => void;
   onOpenDiff: (root: string, filePath: string, opts?: { sideSplit?: boolean }) => void;
   onOpenFile: (root: string, filePath: string, opts?: { preview?: boolean; sideSplit?: boolean }) => void;
+  onPickFolder: (startPath?: string) => Promise<string | null>;
   onOpenRunOutput: (srcId: string, cwd: string, sessionId: string, cmd: string) => void;
   onSplitGroup: (direction: SplitDirection, groupId: string, spawnTerm?: boolean) => void;
   onDragStartTab: (drag: DraggingTabState | null) => void;

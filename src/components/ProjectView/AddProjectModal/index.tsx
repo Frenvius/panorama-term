@@ -7,7 +7,14 @@ import styles from './styles.module.scss';
 import { readDir, homeDir } from '~/adapter/fs/fs.client';
 import { projectName, normalizeProjectPath } from '~/usecase/util/projectLayout';
 
+export interface FolderPickerLabels {
+  title: string;
+  submit: string;
+  pickRow: string;
+}
+
 export interface AddProjectModalProps {
+  labels?: FolderPickerLabels;
   recentProjects: string[];
   existingProjects: string[];
   initialPath?: string | null;
@@ -32,7 +39,9 @@ const resolveStartDir = (initialPath?: string | null, recentProjects: string[] =
   return '';
 };
 
-const AddProjectModal = ({ recentProjects, existingProjects, initialPath, onSelect, onClose }: AddProjectModalProps) => {
+const PROJECT_LABELS: FolderPickerLabels = { title: 'Add Project Folder', submit: 'Add project', pickRow: 'Add' };
+
+const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProjects, initialPath, onSelect, onClose }: AddProjectModalProps) => {
   const [inputPath, setInputPath] = React.useState(() => initialPath?.trim() ?? '');
   const [currentPath, setCurrentPath] = React.useState(() => resolveStartDir(initialPath, recentProjects));
   const [entries, setEntries] = React.useState<DirEntry[]>([]);
@@ -140,11 +149,11 @@ const AddProjectModal = ({ recentProjects, existingProjects, initialPath, onSele
 
   return (
     <div className={styles.backdrop} onMouseDown={handleBackdropMouseDown}>
-      <div className={styles.modal} role="dialog" aria-modal="true" aria-label="Add project">
+      <div className={styles.modal} role="dialog" aria-modal="true" aria-label={labels.title}>
         <header className={styles.header}>
           <span className={styles.headerTitle}>
             <FolderPlus size={15} strokeWidth={2} />
-            Add Project Folder
+            {labels.title}
           </span>
           <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="Close">
             <X size={14} strokeWidth={2} />
@@ -162,7 +171,7 @@ const AddProjectModal = ({ recentProjects, existingProjects, initialPath, onSele
             />
             <button type="submit" className={styles.primaryBtn} disabled={!inputPath.trim()}>
               <FolderPlus size={14} strokeWidth={2} />
-              Add project
+              {labels.submit}
             </button>
           </form>
 
@@ -238,7 +247,7 @@ const AddProjectModal = ({ recentProjects, existingProjects, initialPath, onSele
                         <span className={styles.dirName}>{entry.name}</span>
                       </span>
                       <button type="button" className={styles.addDirBtn} onClick={addSubdir}>
-                        Add
+                        {labels.pickRow}
                       </button>
                     </div>
                   );

@@ -7,6 +7,7 @@ import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { DropZone } from '~/domain/interfaces/projectView.interface';
 import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
+import type { FolderPickerLabels } from './AddProjectModal';
 import type { DraggingTabState, PanelSplitTreeProps } from './types';
 
 import React from 'react';
@@ -64,6 +65,9 @@ import AgentDialog from '~/components/commons/AgentDialog';
 import NewBoardDialog from '~/components/commons/NewBoardDialog';
 
 let pendingFocusTileId: string | null = null;
+
+const NO_PROJECTS: string[] = [];
+const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change Chat Folder', submit: 'Use folder', pickRow: 'Use' };
 
 const ProjectView = () => {
   const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, saveActiveState } = useSpacesContext();
@@ -157,6 +161,7 @@ const ProjectView = () => {
   const [gridSlack, setGridSlack] = React.useState(0);
   const [commandBarOpen, setCommandBarOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const [chatFolderStart, setChatFolderStart] = React.useState<string | null>(null);
   const [tileToClose, setTileToClose] = React.useState<{ id: string; path: string } | null>(null);
   const [noteEditors, setNoteEditors] = React.useState<Record<string, EditorView>>({});
   const [, setDiffFiles] = React.useState<string[]>([]);
@@ -609,11 +614,23 @@ const ProjectView = () => {
 
   const folderPickerResolveRef = React.useRef<((p: string | null) => void) | null>(null);
 
-  const openAddProjectModal = React.useCallback(() => setAddProjectOpen(true), []);
+  const openAddProjectModal = React.useCallback(() => {
+    setChatFolderStart(null);
+    setAddProjectOpen(true);
+  }, []);
 
   const openFolderPicker = React.useCallback((): Promise<string | null> => {
     return new Promise((resolve) => {
       folderPickerResolveRef.current = resolve;
+      setChatFolderStart(null);
+      setAddProjectOpen(true);
+    });
+  }, []);
+
+  const pickChatFolder = React.useCallback((startPath?: string): Promise<string | null> => {
+    return new Promise((resolve) => {
+      folderPickerResolveRef.current = resolve;
+      setChatFolderStart(startPath ?? '');
       setAddProjectOpen(true);
     });
   }, []);
@@ -659,6 +676,7 @@ const ProjectView = () => {
     onOpenDiff: openDiff,
     onOpenFile: openFile,
     onOpenRunOutput: openRunOutput,
+    onPickFolder: pickChatFolder,
     onSplitGroup: splitGroup,
     onDragStartTab: setDraggingTab,
     onDropTab: handleDropTab,
@@ -1033,8 +1051,9 @@ const ProjectView = () => {
       {addProjectOpen && (
         <AddProjectModal
           recentProjects={recentProjects}
-          existingProjects={projects}
-          initialPath={activeProject}
+          labels={chatFolderStart === null ? undefined : CHAT_FOLDER_LABELS}
+          existingProjects={chatFolderStart === null ? projects : NO_PROJECTS}
+          initialPath={chatFolderStart || activeProject}
           onSelect={handleAddProjectSelect}
           onClose={handleAddProjectClose}
         />

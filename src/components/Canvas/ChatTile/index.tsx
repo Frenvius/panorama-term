@@ -355,6 +355,15 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     restart({ cwd: tile.cwd ?? '', selection });
   }, [onPatchTile, restart, tile.cwd, selection]);
 
+  const changeCwd = React.useCallback(
+    (cwd: string) => {
+      if (cwd === tile.cwd) return;
+      onPatchTile({ cwd, chatSessionId: undefined, autoTitle: undefined });
+      restart({ cwd, selection });
+    },
+    [onPatchTile, restart, tile.cwd, selection]
+  );
+
   const resumeChat = React.useCallback(
     (entry: ChatHistoryEntry) => {
       onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
@@ -372,8 +381,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   );
 
   React.useEffect(() => {
-    if (controlsRef) controlsRef.current = { newChat, resume: resumeChat, openSession };
-  }, [controlsRef, newChat, resumeChat, openSession]);
+    if (controlsRef) controlsRef.current = { newChat, changeCwd, resume: resumeChat, openSession };
+  }, [controlsRef, newChat, changeCwd, resumeChat, openSession]);
 
   const onDiffRef = React.useRef(onDiff);
   React.useEffect(() => {

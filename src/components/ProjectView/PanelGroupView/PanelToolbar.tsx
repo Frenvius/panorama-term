@@ -56,6 +56,7 @@ export interface PanelToolbarHandlers {
   onToggleRaw: () => void;
   onRestart: (command?: string) => void;
   onResumeChat: (entry: ChatHistoryEntry) => void;
+  onChangeChatCwd: () => void;
   onPatchTile: (tileId: string, patch: Partial<Tile>) => void;
   onCwd: (tileId: string, cwd: string, branch?: string) => void;
   onOpenDiff: (root: string, filePath: string, opts?: { sideSplit?: boolean }) => void;
@@ -324,6 +325,9 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     if (p) writeClipboard(p);
   };
 
+  const pathChipClick = isChat ? handlers.onChangeChatCwd : copyTargetPath;
+  const pathChipTitle = isChat ? `Change folder: ${tile.cwd}` : `Click to copy: ${tile.runCwd ?? tile.cwd}`;
+
   const revealTargetPath = () => {
     const p = isTerm ? (tile.runCwd ?? tile.cwd) : tile.filePath ? toFullPath(tile.cwd ?? '', tile.filePath) : tile.cwd;
     if (p) revealPath(p);
@@ -442,8 +446,8 @@ const PanelToolbar = (props: PanelToolbarProps) => {
               <button
                 type="button"
                 className={styles.pathChip}
-                onClick={copyTargetPath}
-                title={`Click to copy: ${tile.runCwd ?? tile.cwd}`}
+                onClick={pathChipClick}
+                title={pathChipTitle}
               >
                 <span className={styles.pathText}>{tile.runCwd ?? tile.cwd}</span>
               </button>

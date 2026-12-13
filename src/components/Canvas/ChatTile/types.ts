@@ -23,6 +23,7 @@ export interface ChatTileProps {
 
 export interface ChatTileControls {
   newChat: () => void;
+  changeCwd: (cwd: string) => void;
   resume: (entry: ChatHistoryEntry) => void;
   openSession: (sessionId: string, seq: number) => void;
 }

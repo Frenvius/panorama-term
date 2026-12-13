@@ -337,6 +337,12 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
   const chatControls = React.useRef<ChatTileControls | null>(null);
   const resumeActiveChat = (entry: ChatHistoryEntry) => chatControls.current?.resume(entry);
 
+  const changeActiveChatCwd = async () => {
+    if (activeTile?.type !== 'chat') return;
+    const path = await handlers.onPickFolder(activeTile.cwd);
+    if (path) chatControls.current?.changeCwd(path);
+  };
+
   const restartActiveTerm = (command?: string) => {
     if (!activeTile) return;
     if (activeTile.type === 'chat') {
@@ -370,6 +376,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     onToggleRaw: toggleActiveNoteRaw,
     onRestart: restartActiveTerm,
     onResumeChat: resumeActiveChat,
+    onChangeChatCwd: changeActiveChatCwd,
     onPatchTile: handlers.onPatchTile,
     onCwd: handlers.onCwd,
     onOpenDiff: handlers.onOpenDiff,
