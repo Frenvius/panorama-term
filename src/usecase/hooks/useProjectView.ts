@@ -844,7 +844,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
     return id;
   }, [projectSlot]);
 
-  const addChat = React.useCallback((projectPath?: string, groupId?: string): string => {
+  const addChat = React.useCallback((projectPath?: string, groupId?: string, sessionId?: string): string => {
     const rawTarget = projectPath ?? projectViewRef.current.activeProject ?? undefined;
     const startDir = rawTarget ? normalizeProjectPath(rawTarget) : '';
     const targetProject = rawTarget ? projectRootPath(rawTarget) : DEFAULT_PROJECT;
@@ -861,7 +861,8 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
       width: CHAT_WIDTH,
       height: CHAT_HEIGHT,
       zIndex,
-      ...(realPath ? { cwd: startDir, folderPath: realPath, workspacePath: realPath } : {})
+      ...(realPath ? { cwd: startDir, folderPath: realPath, workspacePath: realPath } : {}),
+      ...(sessionId ? { chatSessionId: sessionId } : {})
     };
     const nextTiles = [...prevTiles, tile];
     tilesRef.current = nextTiles;

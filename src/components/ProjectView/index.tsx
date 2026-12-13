@@ -56,6 +56,7 @@ import { isTerminalBusy } from '~/adapter/pty/sidecar.client';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { type ShowAgentRequest, onShowAgentRequest } from '~/usecase/util/agentRequest';
+import { OPEN_CHAT_TILE_EVENT, type OpenChatTileRequest } from '~/components/Canvas/ChatTile/types';
 import { coordinatorActions, useOrchRuns } from '~/usecase/hooks/useOrchCoordinator';
 import { useTidyAI } from '~/usecase/hooks/useTidyAI';
 import { normalizeRepo } from '~/usecase/util/orch';
@@ -743,6 +744,15 @@ const ProjectView = () => {
     },
     [addChat]
   );
+
+  React.useEffect(() => {
+    const onOpenChatTile = (e: Event) => {
+      const req = (e as CustomEvent<OpenChatTileRequest>).detail;
+      addChat(req.cwd, undefined, req.sessionId);
+    };
+    window.addEventListener(OPEN_CHAT_TILE_EVENT, onOpenChatTile);
+    return () => window.removeEventListener(OPEN_CHAT_TILE_EVENT, onOpenChatTile);
+  }, [addChat]);
 
   const pvSelectGroupOp = React.useCallback(
     (group: ProjectGroup) => {

@@ -77,6 +77,13 @@ impl QueuedTurn {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Frame {
+    Snapshot {
+        session: Session,
+        events: Vec<WireEvent>,
+        queued: usize,
+        queue: Vec<QueuedPrompt>,
+        full: bool,
+    },
     Events {
         events: Vec<WireEvent>,
     },
@@ -578,7 +585,18 @@ impl ChatSessions {
                 event: row.event.clone(),
             })
             .collect();
-        self.broadcast_locked(&inner, session_id, Frame::Events { events });
+        let queue = queued_prompts(&inner, session_id);
+        self.broadcast_locked(
+            &inner,
+            session_id,
+            Frame::Snapshot {
+                session,
+                events,
+                queued: queue.len(),
+                queue,
+                full: true,
+            },
+        );
         Ok(())
     }
 
@@ -883,13 +901,17 @@ impl ChatSessions {
             .turn_queue
             .get(&session_id)
             .is_some_and(|queued| !queued.is_empty());
-        if inner.in_flight.contains_key(&session_id) || has_queued {
-            self.push_queued(inner, session_id, request);
-            return Ok(());
-        }
         let Some(session) = inner.sessions.get(&session_id) else {
             return Err("Session record was not found in the event store.".to_string());
         };
+        let busy = matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::AwaitingPermission
+        );
+        if inner.in_flight.contains_key(&session_id) || has_queued || busy {
+            self.push_queued(inner, session_id, request);
+            return Ok(());
+        }
         let state = ConversationState {
             provider: session.provider,
             account: session.account.clone(),
@@ -905,25 +927,11 @@ impl ChatSessions {
                 .iter()
                 .any(|thread| thread.provider == request.provider),
         };
-        let busy = matches!(
-            session.status,
-            SessionStatus::Running | SessionStatus::AwaitingPermission
-        );
         match decide_transition(&state, &requested) {
             Transition::Send => self.send_with_settings(inner, session_id, request),
-            Transition::RestartAndResume => {
-                if busy {
-                    self.push_queued(inner, session_id, request);
-                } else {
-                    self.restart_and_resume(inner, session_id, request);
-                }
-            }
+            Transition::RestartAndResume => self.restart_and_resume(inner, session_id, request),
             Transition::Handoff | Transition::ResumePreviousProvider => {
-                if busy {
-                    self.push_queued(inner, session_id, request);
-                } else {
-                    self.switch_provider(inner, session_id, request);
-                }
+                self.switch_provider(inner, session_id, request)
             }
         }
         Ok(())
@@ -1681,6 +1689,9 @@ impl ChatSessions {
             Some(turn) => turn,
             None => return,
         };
+        if opened.is_none() && checkpoint_recorded(&rows, last) {
+            return;
+        }
         let turn = opened.map_or(last, |first| first.min(last));
         let stats = match checkpoint::capture_end_range(&cwd, &session_id, turn, last) {
             Ok(stats) => stats,
@@ -2290,6 +2301,11 @@ fn fork_turn_count(rows: &[StoredEvent], cut_seq: u64) -> usize {
     turn_count
 }
 
+fn checkpoint_recorded(rows: &[StoredEvent], turn: usize) -> bool {
+    rows.iter()
+        .any(|row| matches!(row.event, SessionEvent::Checkpoint { turn: recorded, .. } if recorded == turn))
+}
+
 fn queued_prompts(inner: &State, session_id: SessionId) -> Vec<QueuedPrompt> {
     inner
         .turn_queue
@@ -2728,6 +2744,31 @@ mod tests {
         let queue = queued_prompts(&inner, id);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].text, "/compact");
+    }
+
+    #[test]
+    fn checkpoint_recorded_matches_only_the_same_turn() {
+        let rows: Vec<StoredEvent> = vec![
+            SessionEvent::UserMessage { text: "a".into(), images: Vec::new() },
+            SessionEvent::Checkpoint { turn: 0, files: 1, added: 1, removed: 0 },
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, event)| stored(index as u64 + 1, event))
+        .collect();
+        assert!(checkpoint_recorded(&rows, 0));
+        assert!(!checkpoint_recorded(&rows, 1));
+    }
+
+    #[test]
+    fn send_queues_on_the_server_while_a_turn_is_running() {
+        let (mgr, id, command_rx) = running_manager("send-busy", SessionStatus::Running);
+        mgr.send(id, turn_request("next prompt")).unwrap();
+        assert!(command_rx.try_recv().is_err());
+        let inner = mgr.inner.lock().unwrap();
+        let queue = queued_prompts(&inner, id);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].text, "next prompt");
     }
 
     #[test]

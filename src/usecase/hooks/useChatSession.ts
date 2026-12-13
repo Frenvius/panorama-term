@@ -164,7 +164,8 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
               setStamps(stampsRef.current);
             }
           }
-          lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), lastSeqRef.current);
+          const seqFloor = frame.full ? 0 : lastSeqRef.current;
+          lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), seqFloor);
           setQueued(frame.queued);
           setQueue(frame.queue);
           setRunningSince(frame.session.status === 'running' ? Date.now() : null);
