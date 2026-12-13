@@ -497,7 +497,7 @@ const Canvas = () => {
       return true;
     }
     if (cmd === 'chat.new') {
-      addChatTile(undefined, chatCwd());
+      addChatTile();
       return true;
     }
     if (cmd === 'chat.open') {

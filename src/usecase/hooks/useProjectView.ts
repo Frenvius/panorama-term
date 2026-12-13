@@ -752,7 +752,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
   }, []);
 
   const addTerminal = React.useCallback((projectPath?: string, groupId?: string, at?: { x: number; y: number }, tileId?: string): string => {
-    const rawTarget = projectPath ?? projectViewRef.current.activeProject ?? undefined;
+    const rawTarget = projectPath;
     const startDir = rawTarget ? normalizeProjectPath(rawTarget) : '';
     const targetProject = rawTarget ? projectRootPath(rawTarget) : DEFAULT_PROJECT;
     const realPath = targetProject === DEFAULT_PROJECT ? undefined : targetProject;
@@ -798,7 +798,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
   }, [projectSlot]);
 
   const addNote = React.useCallback((projectPath?: string, groupId?: string, at?: { x: number; y: number }): string => {
-    const rawTarget = projectPath ?? projectViewRef.current.activeProject ?? undefined;
+    const rawTarget = projectPath;
     const targetProject = rawTarget ? normalizeProjectPath(rawTarget) : DEFAULT_PROJECT;
     const realPath = targetProject === DEFAULT_PROJECT ? undefined : targetProject;
     const id = createId();
@@ -845,7 +845,7 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
   }, [projectSlot]);
 
   const addChat = React.useCallback((projectPath?: string, groupId?: string, sessionId?: string): string => {
-    const rawTarget = projectPath ?? projectViewRef.current.activeProject ?? undefined;
+    const rawTarget = projectPath;
     const startDir = rawTarget ? normalizeProjectPath(rawTarget) : '';
     const targetProject = rawTarget ? projectRootPath(rawTarget) : DEFAULT_PROJECT;
     const realPath = targetProject === DEFAULT_PROJECT ? undefined : targetProject;

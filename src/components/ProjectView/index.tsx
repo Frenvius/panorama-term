@@ -197,10 +197,10 @@ const ProjectView = () => {
         activateTile(id);
         return;
       }
-      addTerminal(cwd || activeProject || undefined, undefined, undefined, id);
+      addTerminal(cwd || undefined, undefined, undefined, id);
       if (orchWorker) patchTile(id, { orchWorker, runId: group?.id });
     },
-    [tiles, activeProject, activateTile, addTerminal, patchTile]
+    [tiles, activateTile, addTerminal, patchTile]
   );
   useRemoteTiles(openRemote);
 
@@ -389,10 +389,10 @@ const ProjectView = () => {
     (tileId: string) => {
       const src = tileMap.get(tileId);
       const group = panelState ? Object.values(panelState.groups).find((g) => g.tileIds.includes(tileId)) : undefined;
-      const newId = addTerminal(src?.cwd ?? src?.workspacePath ?? activeProject ?? undefined, group?.id);
+      const newId = addTerminal(src?.cwd ?? src?.workspacePath, group?.id);
       if (src?.userTitle) patchTile(newId, { userTitle: src.userTitle });
     },
-    [tileMap, panelState, activeProject, addTerminal, patchTile]
+    [tileMap, panelState, addTerminal, patchTile]
   );
 
   const handleDropTab = React.useCallback(
