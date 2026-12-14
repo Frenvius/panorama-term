@@ -244,6 +244,13 @@ fn brain_dispatcher(h: &'static HostHandle, mut stream: std::net::TcpStream) {
             }
         }
     }
+    // the host's terminals died with it; a brain still bound to the port would keep the next host
+    // from starting one that can reach it
+    let list: Vec<Arc<Session>> = sessions().lock().unwrap().values().cloned().collect();
+    for s in list {
+        flush_session(&s);
+    }
+    std::process::exit(0);
 }
 
 fn host_port() -> u16 {
