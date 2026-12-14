@@ -3,7 +3,7 @@ import type { ProjectViewState } from '~/domain/interfaces/projectView.interface
 
 export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch' | 'chat';
 
-export type ChatTilePatch = Pick<Tile, 'cwd' | 'chatSessionId' | 'autoTitle' | 'chatProvider'>;
+export type ChatTilePatch = Pick<Tile, 'cwd' | 'chatSessionId' | 'autoTitle' | 'chatProvider' | 'chatResumeProvider' | 'chatResumeId'>;
 
 export interface Tile {
   id: string;

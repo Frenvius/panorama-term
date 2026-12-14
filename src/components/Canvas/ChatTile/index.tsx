@@ -1,4 +1,5 @@
 import type { ChatAgentSelection, ChatCatalog, ChatPermissionMode, ChatProvider, ChatHistoryEntry, ChatSession, ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
+import type { ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
@@ -25,6 +26,8 @@ import { PROVIDER_LABEL, rowCopyText } from './constants';
 import { OPEN_CHAT_TILE_EVENT } from './types';
 import type { ChatFindActions, ChatFindState, ChatHandoff, OpenChatTileRequest, ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
 import styles from './styles.module.scss';
+
+const CLEAR_RESUME: ChatTilePatch = { chatResumeProvider: undefined, chatResumeId: undefined };
 
 const DEFAULT_SELECTION: ChatAgentSelection = {
   provider: 'claude',
@@ -140,10 +143,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   React.useEffect(() => {
     if (!session) return;
-    if (session.id !== tile.chatSessionId || session.title !== tile.autoTitle || session.provider !== tile.chatProvider) {
-      onPatchTile({ chatSessionId: session.id, autoTitle: session.title, chatProvider: session.provider });
-    }
-  }, [session, tile.chatSessionId, tile.autoTitle, tile.chatProvider, onPatchTile]);
+    const stale = session.id !== tile.chatSessionId || session.title !== tile.autoTitle || session.provider !== tile.chatProvider;
+    if (!stale && tile.chatResumeId === undefined) return;
+    onPatchTile({ chatSessionId: session.id, autoTitle: session.title, chatProvider: session.provider, ...CLEAR_RESUME });
+  }, [session, tile.chatSessionId, tile.autoTitle, tile.chatProvider, tile.chatResumeId, onPatchTile]);
 
   React.useEffect(() => {
     if (!prefsReady || !session || adoptedSessionRef.current === session.id) return;
@@ -370,14 +373,14 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   }, [sendCompact, tile.id]);
 
   const newChat = React.useCallback(() => {
-    onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
+    onPatchTile({ chatSessionId: undefined, autoTitle: undefined, ...CLEAR_RESUME });
     restart({ cwd: tile.cwd ?? '', selection });
   }, [onPatchTile, restart, tile.cwd, selection]);
 
   const changeCwd = React.useCallback(
     (cwd: string) => {
       if (cwd === tile.cwd) return;
-      onPatchTile({ cwd, chatSessionId: undefined, autoTitle: undefined });
+      onPatchTile({ cwd, chatSessionId: undefined, autoTitle: undefined, ...CLEAR_RESUME });
       restart({ cwd, selection });
     },
     [onPatchTile, restart, tile.cwd, selection]
@@ -385,7 +388,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   const resumeChat = React.useCallback(
     (entry: ChatHistoryEntry) => {
-      onPatchTile({ chatSessionId: undefined, autoTitle: undefined });
+      onPatchTile({ chatSessionId: undefined, autoTitle: undefined, ...CLEAR_RESUME });
       restart({ cwd: tile.cwd ?? '', selection, resume: { provider: entry.provider, providerSessionId: entry.providerSessionId } });
     },
     [onPatchTile, restart, tile.cwd, selection]
@@ -393,7 +396,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   const openSession = React.useCallback(
     (sessionId: string, seq: number) => {
-      onPatchTile({ chatSessionId: sessionId, autoTitle: undefined });
+      onPatchTile({ chatSessionId: sessionId, autoTitle: undefined, ...CLEAR_RESUME });
       restart({ cwd: tile.cwd ?? '', selection, sessionId, focusSeq: seq });
     },
     [onPatchTile, restart, tile.cwd, selection]
