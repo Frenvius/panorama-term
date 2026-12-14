@@ -2199,6 +2199,7 @@ pub(crate) mod tests {
             lock().agents.get_mut(&agent).unwrap().native_session = Some(crate::agents::model::NativeSession { agent: "claude".into(), id: "s-old".into(), bound_at: 1, model: None });
             agent
         };
+        crate::agents::rollover::record_start_for_test(&agent);
         crate::agents::fresh_session_for(&agent, "rtx", || true).await;
         let a = lock().agents[&agent].clone();
         assert!(a.native_session.is_none(), "the old conversation is dropped");
@@ -2492,6 +2493,7 @@ pub(crate) mod tests {
     async fn a_rollover_routine_sends_its_run_after_the_new_session_and_its_handoff() {
         let _s = serial();
         let (agent, name) = test_agent("ro", Desired::Stopped, false);
+        crate::agents::rollover::record_start_for_test(&agent);
         lock().agents.get_mut(&agent).unwrap().native_session = Some(crate::agents::model::NativeSession { agent: "claude".into(), id: "s-old".into(), bound_at: 1, model: None });
         let id = create(&name, json!({ "session": "rollover", "noNote": true }));
         assert_eq!(with_routines(|s| (s.routines[&id].session, s.routines[&id].rollover_note)), (SessionMode::Rollover, false));
@@ -2510,6 +2512,7 @@ pub(crate) mod tests {
     async fn a_fresh_run_left_unsent_at_boot_renews_the_session_before_it_is_sent() {
         let _s = serial();
         let (agent, name) = test_agent("rb", Desired::Stopped, false);
+        crate::agents::rollover::record_start_for_test(&agent);
         lock().agents.get_mut(&agent).unwrap().native_session = Some(crate::agents::model::NativeSession { agent: "claude".into(), id: "s-old".into(), bound_at: 1, model: None });
         let id = create(&name, json!({ "fresh": true }));
         let at = unix_ms() - 60_000;

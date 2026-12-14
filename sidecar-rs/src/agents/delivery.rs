@@ -429,7 +429,8 @@ mod tests {
     }
 
     fn queue(tag: &str, n: usize) -> (Party, Vec<String>) {
-        let suffix = format!("{tag}{:07}", crate::agents::unix_ms() % 10_000_000);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let suffix = format!("{tag}{:07}{}", crate::agents::unix_ms() % 10_000_000, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         queue_to(Party::Agent { id: format!("ad{suffix}") }, &suffix, n)
     }
 

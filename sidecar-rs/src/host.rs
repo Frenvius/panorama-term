@@ -495,6 +495,11 @@ fn emit_session_exit(
         return;
     }
     alive.store(false, Ordering::Relaxed);
+    let master = inner.sessions.lock().unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .filter(|s| Arc::ptr_eq(&s.child, child_arc))
+        .and_then(|s| s.master.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if let Some(master) = master { std::thread::spawn(move || drop(master)); }
     state.lock().unwrap_or_else(|e| e.into_inner()).subs.clear();
     let exit_code: Option<u32> = (0..10).find_map(|i| {
         if i > 0 {
@@ -813,10 +818,6 @@ fn host_spawn(
             };
             if exited {
                 std::thread::sleep(Duration::from_millis(200));
-                let m = inner_w.sessions.lock().unwrap_or_else(|e| e.into_inner())
-                    .get(&key_w)
-                    .and_then(|s| s.master.lock().unwrap_or_else(|e| e.into_inner()).take());
-                if let Some(m) = m { std::thread::spawn(move || drop(m)); }
                 emit_session_exit(
                     &exit_once_w,
                     &alive_w,

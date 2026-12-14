@@ -270,6 +270,17 @@ pub(crate) trait Backend {
 #[derive(Clone, Copy)]
 pub(crate) struct LiveBackend;
 
+#[cfg(test)]
+fn test_starts() -> &'static Mutex<std::collections::HashSet<String>> {
+    static IDS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    IDS.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+pub(crate) fn record_start_for_test(agent_id: &str) {
+    test_starts().lock().unwrap().insert(agent_id.to_owned());
+}
+
 impl Backend for LiveBackend {
     fn now(&self) -> u64 { unix_ms() }
     fn ready(&self, agent_id: &str) -> Ready {
@@ -298,6 +309,11 @@ impl Backend for LiveBackend {
         crate::agents::runtime::forget(agent_id, &tile);
     }
     fn start(&self, agent_id: &str, label: String) -> Result<(), String> {
+        #[cfg(test)]
+        if test_starts().lock().unwrap().remove(agent_id) {
+            return commit_cmd(agent_id, Cmd::Start { id: agent_id.into(), at: unix_ms(), live: false, started_by: Some(label) })
+                .map(|_| ()).map_err(|e| e.message);
+        }
         crate::agents::start_agent(agent_id, Some(label)).map_err(|e| e.message)
     }
     async fn sleep(&self, ms: u64) {
