@@ -401,12 +401,38 @@ fn find_image(path: &Path, image_ref: &str) -> Result<(String, String), String> 
 
 pub fn image_chunk(path: &Path, image_ref: &str, offset: usize) -> Result<Value, String> {
     let key = format!("{}|{image_ref}", path.display());
+    cached_chunk(key, offset, || find_image(path, image_ref))
+}
+
+pub fn image_file_chunk(path: &Path, offset: usize) -> Result<Value, String> {
+    use base64::Engine as _;
+    let key = format!("file|{}", path.display());
+    cached_chunk(key, offset, || {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        Ok((image_mime(path).to_string(), base64::engine::general_purpose::STANDARD.encode(bytes)))
+    })
+}
+
+fn image_mime(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ => "image/png",
+    }
+}
+
+fn cached_chunk(
+    key: String,
+    offset: usize,
+    load: impl FnOnce() -> Result<(String, String), String>,
+) -> Result<Value, String> {
     let mut cache = IMAGE_CACHE.lock().map_err(|e| e.to_string())?;
     if cache.as_ref().is_none_or(|c| c.key != key) {
-        let (mime, data) = find_image(path, image_ref)?;
+        let (mime, data) = load()?;
         *cache = Some(CachedImage { key, mime, data: Arc::new(data) });
     }
-    let cached = cache.as_ref().ok_or("image not found in transcript")?;
+    let cached = cache.as_ref().ok_or("image not found")?;
     let total = cached.data.len();
     let start = offset.min(total);
     let end = (start + IMAGE_CHUNK).min(total);

@@ -116,6 +116,21 @@ impl EventStore {
         Ok(sessions)
     }
 
+    pub fn last_event_times(&self) -> Result<Vec<(SessionId, i64)>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT session_id, MAX(at) FROM events GROUP BY session_id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+        let mut times = Vec::new();
+        for row in rows {
+            let (id, at) = row?;
+            if let Ok(id) = id.parse() {
+                times.push((id, at));
+            }
+        }
+        Ok(times)
+    }
+
     pub fn append_events(
         &mut self,
         session_id: SessionId,

@@ -239,6 +239,7 @@ pub struct ChatSessions {
     inner: Mutex<State>,
     store_tx: Sender<StoreCommand>,
     starter: DriverStarter,
+    activity: Mutex<HashMap<SessionId, i64>>,
 }
 
 impl ChatSessions {
@@ -250,6 +251,7 @@ impl ChatSessions {
         std::fs::create_dir_all(&data_dir).map_err(|error| format!("create data dir: {error}"))?;
         let store = EventStore::open(&data_dir.join("sessions.db")).map_err(|e| e.to_string())?;
         let sessions = store.list_sessions().map_err(|e| e.to_string())?;
+        let activity = store.last_event_times().map_err(|e| e.to_string())?.into_iter().collect();
         let store_tx = spawn_store_worker(store);
         let state = State {
             sessions: sessions.into_iter().map(|session| (session.id, session)).collect(),
@@ -273,6 +275,7 @@ impl ChatSessions {
             inner: Mutex::new(state),
             store_tx,
             starter,
+            activity: Mutex::new(activity),
         }))
     }
 
@@ -1660,7 +1663,18 @@ impl ChatSessions {
         self.broadcast_locked(inner, session_id, Frame::Error { message });
     }
 
+    pub fn last_activity(&self, session_id: SessionId) -> Option<i64> {
+        let activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        activity.get(&session_id).copied()
+    }
+
     fn broadcast_locked(&self, inner: &State, session_id: SessionId, frame: Frame) {
+        if let Frame::Events { events } = &frame {
+            if let Some(at) = events.iter().map(|event| event.at).max() {
+                let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+                activity.insert(session_id, at);
+            }
+        }
         if let Some(sender) = inner.channels.get(&session_id) {
             let _ = sender.send(frame);
         }

@@ -972,6 +972,11 @@ fn merge_tiles(
             let title = c.user_title.clone()
                 .or_else(|| session.map(|s| s.title.clone()).filter(|t| !t.is_empty()))
                 .or_else(|| c.title.clone());
+            let last_activity = session.map(|s| {
+                crate::chat_sessions::manager()
+                    .and_then(|m| m.last_activity(s.id))
+                    .unwrap_or(s.created_at * 1000)
+            });
             result.push(json!({
                 "tileId": c.id,
                 "type": c.tile_type,
@@ -985,7 +990,7 @@ fn merge_tiles(
                 "model": model,
                 "status": status,
                 "snippet": Value::Null,
-                "lastActivity": Value::Null,
+                "lastActivity": last_activity,
                 "filePath": c.file_path,
                 "group": group,
                 "order": order,
@@ -1398,6 +1403,7 @@ struct Subs {
     chats: HashMap<String, ChatCursor>,
     live_seen: HashMap<String, Value>,
     native_chats: HashMap<String, native_chat::NativeChatSub>,
+    native_checked: Option<std::time::Instant>,
 }
 
 fn live_states() -> MutexGuard<'static, HashMap<String, Value>> {
@@ -1513,9 +1519,69 @@ fn chat_changed(tile_id: &str, cursor: &ChatCursor) -> bool {
         || agent_context(tile_id) != cursor.context
 }
 
+const NATIVE_FOLLOW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn follow_native_sessions(subs: &mut Subs) {
+    if subs.native_chats.is_empty() || subs.native_checked.is_some_and(|at| at.elapsed() < NATIVE_FOLLOW_INTERVAL) {
+        return;
+    }
+    subs.native_checked = Some(std::time::Instant::now());
+    let canvas = canvas_all_tiles().await;
+    let tile_ids: Vec<String> = subs.native_chats.keys().cloned().collect();
+    for tile_id in tile_ids {
+        let Some(ct) = canvas.iter().find(|c| c.id == tile_id && c.tile_type == "chat") else { continue };
+        if let Some(session_id) = ct.chat_session_id.as_deref().filter(|s| !s.is_empty()) {
+            follow_native_session(subs, &tile_id, session_id, ct.cwd.as_deref());
+        }
+    }
+}
+
+fn follow_native_session(subs: &mut Subs, tile_id: &str, session_id: &str, cwd: Option<&str>) {
+    let Some(sub) = subs.native_chats.get(tile_id) else { return };
+    if sub.session_id.to_string() == session_id {
+        return;
+    }
+    match native_chat::subscribe(session_id, cwd, None, None) {
+        Ok((mut sub, _)) => {
+            sub.force_reset();
+            subs.native_chats.insert(tile_id.to_string(), sub);
+        }
+        Err(e) => eprintln!("[mobile] chat tile {tile_id}: follow session {session_id} failed: {e}"),
+    }
+}
+
+async fn native_chat_target(tile_id: &str, subs: &mut Subs) -> Result<Option<chat_session::SessionId>, String> {
+    use std::str::FromStr as _;
+    if live_session(tile_id).is_ok() {
+        return Ok(None);
+    }
+    let canvas = canvas_tiles_settled().await;
+    let Some(ct) = canvas.iter().find(|c| c.id == tile_id && c.tile_type == "chat") else {
+        return Ok(subs.native_chats.get(tile_id).map(|sub| sub.session_id));
+    };
+    let session_id = ct
+        .chat_session_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "open this chat on the desktop first".to_string())?;
+    follow_native_session(subs, tile_id, session_id, ct.cwd.as_deref());
+    chat_session::SessionId::from_str(session_id).map(Some).map_err(|_| "invalid session id".to_string())
+}
+
+async fn canvas_tiles_settled() -> Vec<CanvasTileInfo> {
+    for _ in 0..10 {
+        let tiles = canvas_all_tiles().await;
+        if !tiles.is_empty() {
+            return tiles;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    Vec::new()
+}
+
 async fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
     let tile_id = str_param(p, "tileId")?;
-    let canvas = canvas_all_tiles().await;
+    let canvas = if live_session(tile_id).is_ok() { Vec::new() } else { canvas_tiles_settled().await };
     if let Some(ct) = canvas.iter().find(|c| c.id == tile_id && c.tile_type == "chat") {
         let Some(session_id) = ct.chat_session_id.as_deref().filter(|s| !s.is_empty()) else {
             subs.native_chats.remove(tile_id);
@@ -1753,10 +1819,15 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         }
         "chat.subscribe" => subscribe_chat(p, subs).await,
         "chat.image" => {
-            let (_, path) = transcript_for(str_param(p, "tileId")?)?;
+            let tile_id = str_param(p, "tileId")?;
+            let offset = p["offset"].as_u64().unwrap_or(0) as usize;
+            if let Some(sub) = subs.native_chats.get(tile_id) {
+                let path = sub.image_path(str_param(p, "ref")?).ok_or("image not found")?;
+                return blocking(move || chat::image_file_chunk(&path, offset)).await;
+            }
+            let (_, path) = transcript_for(tile_id)?;
             let path = path.ok_or("tile has no transcript")?;
             let image_ref = str_param(p, "ref")?.to_string();
-            let offset = p["offset"].as_u64().unwrap_or(0) as usize;
             blocking(move || chat::image_chunk(&path, &image_ref, offset)).await
         }
         "chat.unsubscribe" => {
@@ -1777,8 +1848,8 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         "agent.answer" => {
             let tile_id = str_param(p, "tileId")?;
             let prompt_id = str_param(p, "promptId")?;
-            if let Some(sub) = subs.native_chats.get(tile_id) {
-                let session_id = sub.session_id;
+            if let Some(session_id) = native_chat_target(tile_id, subs).await? {
+                let sub = subs.native_chats.get(tile_id).ok_or("chat is not open on this phone")?;
                 let kind = sub.prompt["kind"].as_str().unwrap_or("tool");
                 let is_question = kind == "question";
                 let is_plan = kind == "plan";
@@ -1810,8 +1881,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                 .as_array()
                 .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
-            if let Some(sub) = subs.native_chats.get(tile_id) {
-                let session_id = sub.session_id;
+            if let Some(session_id) = native_chat_target(tile_id, subs).await? {
                 let mgr = crate::chat_sessions::manager()
                     .ok_or_else(|| "chat sessions unavailable".to_string())?;
                 let session_list = mgr.list();
@@ -1819,6 +1889,10 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                     .iter()
                     .find(|s| s.id == session_id)
                     .ok_or_else(|| "open this chat on the desktop first".to_string())?;
+                if images.iter().chain(&files).any(|path| !attach::is_attachment(path)) {
+                    return Err("unknown attachment".into());
+                }
+                let text = attach::build_send_text(&text, &files);
                 let request = native_chat::build_turn_request(session, &text, &images);
                 mgr.send(session_id, request)?;
             } else {
@@ -1828,8 +1902,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         }
         "agent.stop" => {
             let tile_id = str_param(p, "tileId")?;
-            if let Some(sub) = subs.native_chats.get(tile_id) {
-                let session_id = sub.session_id;
+            if let Some(session_id) = native_chat_target(tile_id, subs).await? {
                 let mgr = crate::chat_sessions::manager()
                     .ok_or_else(|| "chat sessions unavailable".to_string())?;
                 mgr.interrupt(session_id)?;
@@ -1962,6 +2035,7 @@ async fn push_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pacer: &mu
 }
 
 async fn push_native_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pacer: &mut Option<pacer::Pacer>) -> Result<(), ()> {
+    follow_native_sessions(subs).await;
     let tile_ids: Vec<String> = subs.native_chats.keys().cloned().collect();
     for tile_id in tile_ids {
         let Some(sub) = subs.native_chats.get_mut(&tile_id) else { continue };
@@ -1975,10 +2049,7 @@ async fn push_native_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pac
             sub.dirty = false;
         }
         let live_body = send_live.then(|| native_chat::live_body(sub));
-        let chat_body = send_chat.then(|| {
-            let sid = sub.session_id.to_string();
-            native_chat::chat_body(sub, &sid, false)
-        });
+        let chat_body = send_chat.then(|| native_chat::take_push_body(sub));
         if let Some(live) = live_body {
             send_paced_json(tx, chan, &json!({ "t": "evt", "e": "live", "tileId": tile_id, "r": live }), pacer).await?;
         }

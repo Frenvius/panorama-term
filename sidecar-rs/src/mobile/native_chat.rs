@@ -8,11 +8,13 @@ use chat_session::{
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::chat_sessions::{manager, Frame, OpenRequest, PermissionResolution, WireEvent};
+use crate::chat_sessions::{manager, Frame, OpenRequest, PermissionResolution, QueuedPrompt, WireEvent};
 
 const TEXT_CAP: usize = 8000;
 const OUTPUT_CAP: usize = 1500;
 const INITIAL_ITEMS: usize = 300;
+
+type ImagePaths = std::collections::HashMap<String, PathBuf>;
 
 pub(super) struct NativeChatSub {
     pub session_id: SessionId,
@@ -20,6 +22,10 @@ pub(super) struct NativeChatSub {
     pub rx: broadcast::Receiver<Frame>,
     pub last_seq: u64,
     items: Vec<Value>,
+    images: ImagePaths,
+    pending: Vec<Value>,
+    reset_pending: bool,
+    queue: Value,
     status: Value,
     model: Value,
     effort: Value,
@@ -63,6 +69,18 @@ fn tool_kind_name(kind: &ToolKind, title: &str) -> String {
         ToolKind::Other(_) if !title.is_empty() => title.to_string(),
         ToolKind::Other(s) => s.clone(),
     }
+}
+
+fn event_items(id: &str, event: &SessionEvent, images: &mut ImagePaths) -> Vec<Value> {
+    let Some(item) = event_to_item(id, event) else { return Vec::new() };
+    let SessionEvent::UserMessage { images: paths, .. } = event else { return vec![item] };
+    let mut items = vec![item];
+    for (n, path) in paths.iter().enumerate() {
+        let image_ref = format!("{id}:{n}");
+        images.insert(image_ref.clone(), PathBuf::from(path));
+        items.push(json!({ "id": format!("{id}:img{n}"), "kind": "image", "ref": image_ref }));
+    }
+    items
 }
 
 fn event_to_item(id: &str, event: &SessionEvent) -> Option<Value> {
@@ -110,11 +128,11 @@ fn event_to_item(id: &str, event: &SessionEvent) -> Option<Value> {
     }
 }
 
-fn items_from_stored(events: &[StoredEvent]) -> Vec<Value> {
+fn items_from_stored(events: &[StoredEvent], images: &mut ImagePaths) -> Vec<Value> {
     let start = events.len().saturating_sub(INITIAL_ITEMS);
     events[start..]
         .iter()
-        .filter_map(|se| event_to_item(&se.seq.to_string(), &se.event))
+        .flat_map(|se| event_items(&se.seq.to_string(), &se.event, images))
         .collect()
 }
 
@@ -122,17 +140,21 @@ fn last_stored_seq(events: &[StoredEvent]) -> u64 {
     events.iter().map(|se| se.seq).last().unwrap_or(0)
 }
 
-fn items_from_wire(events: &[WireEvent]) -> Vec<Value> {
+fn items_from_wire(events: &[WireEvent], images: &mut ImagePaths) -> Vec<Value> {
     let start = events.len().saturating_sub(INITIAL_ITEMS);
     events[start..]
         .iter()
         .filter_map(|we| we.seq.map(|seq| (seq, &we.event)))
-        .filter_map(|(seq, event)| event_to_item(&seq.to_string(), event))
+        .flat_map(|(seq, event)| event_items(&seq.to_string(), event, images))
         .collect()
 }
 
 fn last_wire_seq(events: &[WireEvent]) -> u64 {
     events.iter().filter_map(|we| we.seq).last().unwrap_or(0)
+}
+
+fn queue_value(queue: &[QueuedPrompt]) -> Value {
+    Value::Array(queue.iter().map(|q| json!({ "id": q.id, "text": q.text })).collect())
 }
 
 fn effort_value(session: &Session) -> Value {
@@ -259,11 +281,13 @@ pub(super) fn subscribe(
     let full = outcome.full;
 
     let last_seq = last_stored_seq(events);
-    let items = items_from_stored(events);
+    let mut images = ImagePaths::new();
+    let items = items_from_stored(events, &mut images);
     let status = status_value(&session.status);
     let model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
     let effort = effort_value(session);
     let context = context_value(session);
+    let queue = queue_value(&outcome.queue);
     let (prompt, pending_permission_id, pending_question_id) =
         find_pending_prompt(events.iter().map(|se| &se.event));
 
@@ -278,6 +302,8 @@ pub(super) fn subscribe(
         "model": model,
         "effort": effort,
         "context": context,
+        "queue": queue,
+        "live": Value::Null,
     });
 
     let sub = NativeChatSub {
@@ -286,6 +312,10 @@ pub(super) fn subscribe(
         rx: outcome.rx,
         last_seq,
         items,
+        images,
+        pending: Vec::new(),
+        reset_pending: false,
+        queue,
         status,
         model,
         effort,
@@ -331,7 +361,8 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     };
     sub.rx = outcome.rx;
     sub.last_seq = last_stored_seq(&outcome.events);
-    sub.items = items_from_stored(&outcome.events);
+    sub.items = items_from_stored(&outcome.events, &mut sub.images);
+    sub.queue = queue_value(&outcome.queue);
     sub.status = status_value(&outcome.session.status);
     sub.model = outcome.session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
     sub.effort = effort_value(&outcome.session);
@@ -343,14 +374,21 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     sub.pending_question_id = quest_id;
     sub.live_text.clear();
     sub.live_message_id.clear();
+    sub.force_reset();
+}
+
+fn push_item(sub: &mut NativeChatSub, item: Value) {
+    sub.items.push(item.clone());
+    sub.pending.push(item);
     sub.dirty = true;
 }
 
 fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
     match frame {
-        Frame::Snapshot { session, events, .. } => {
+        Frame::Snapshot { session, events, queue, .. } => {
             sub.last_seq = last_wire_seq(&events);
-            sub.items = items_from_wire(&events);
+            sub.items = items_from_wire(&events, &mut sub.images);
+            sub.queue = queue_value(&queue);
             sub.status = status_value(&session.status);
             sub.model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
             sub.effort = effort_value(&session);
@@ -362,7 +400,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
             sub.pending_question_id = quest_id;
             sub.live_text.clear();
             sub.live_message_id.clear();
-            sub.dirty = true;
+            sub.force_reset();
         }
         Frame::Events { events } => {
             for we in events {
@@ -385,9 +423,8 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                         }
                         if let Some(s) = seq {
                             if let Some(item) = event_to_item(&s.to_string(), &we.event) {
-                                sub.items.push(item);
+                                push_item(sub, item);
                                 sub.last_seq = s;
-                                sub.dirty = true;
                             }
                         }
                     }
@@ -427,17 +464,21 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                     }
                     ref event => {
                         if let Some(s) = seq {
-                            if let Some(item) = event_to_item(&s.to_string(), event) {
-                                sub.items.push(item);
+                            for item in event_items(&s.to_string(), event, &mut sub.images) {
+                                push_item(sub, item);
                                 sub.last_seq = s;
-                                sub.dirty = true;
                             }
                         }
                     }
                 }
             }
         }
-        Frame::Session { session, .. } => {
+        Frame::Session { session, queue, .. } => {
+            let new_queue = queue_value(&queue);
+            if new_queue != sub.queue {
+                sub.queue = new_queue;
+                sub.dirty = true;
+            }
             let new_status = status_value(&session.status);
             let new_model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
             let new_effort = effort_value(&session);
@@ -456,19 +497,36 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
         }
         Frame::Error { message } => {
             let id = format!("err-{}", sub.last_seq.wrapping_add(1));
-            sub.items.push(json!({ "id": id, "kind": "notice", "text": message }));
-            sub.dirty = true;
+            push_item(sub, json!({ "id": id, "kind": "notice", "text": message }));
         }
-        Frame::Reverted { .. } | Frame::Forked { .. } => {}
+        Frame::Reverted { .. } => reopen_sub(sub),
+        Frame::Forked { .. } => {}
     }
 }
 
-pub(super) fn chat_body(sub: &NativeChatSub, session_id_str: &str, reset: bool) -> Value {
+impl NativeChatSub {
+    pub(super) fn image_path(&self, image_ref: &str) -> Option<PathBuf> {
+        self.images.get(image_ref).cloned()
+    }
+
+    pub(super) fn force_reset(&mut self) {
+        self.pending.clear();
+        self.reset_pending = true;
+        self.dirty = true;
+    }
+}
+
+pub(super) fn take_push_body(sub: &mut NativeChatSub) -> Value {
+    let reset = std::mem::take(&mut sub.reset_pending);
+    let pending = std::mem::take(&mut sub.pending);
+    let tail_start = sub.items.len().saturating_sub(INITIAL_ITEMS);
+    let items = if reset { Value::Array(sub.items[tail_start..].to_vec()) } else { Value::Array(pending) };
     json!({
-        "sessionId": session_id_str,
+        "sessionId": sub.session_id.to_string(),
         "reset": reset,
         "offset": sub.last_seq,
-        "items": sub.items,
+        "items": items,
+        "queue": sub.queue,
         "status": sub.status,
         "compacting": false,
         "prompt": sub.prompt,
@@ -479,6 +537,9 @@ pub(super) fn chat_body(sub: &NativeChatSub, session_id_str: &str, reset: bool) 
 }
 
 pub(super) fn live_body(sub: &NativeChatSub) -> Value {
+    if sub.live_text.is_empty() {
+        return Value::Null;
+    }
     json!({
         "seq": sub.live_seq,
         "text": sub.live_text,

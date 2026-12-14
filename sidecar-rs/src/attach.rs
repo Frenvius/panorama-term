@@ -151,7 +151,7 @@ fn remove_stale(dir: &Path, keep: &Path) {
     }
 }
 
-fn is_attachment(path: &str) -> bool {
+pub(crate) fn is_attachment(path: &str) -> bool {
     let path = Path::new(path);
     path.parent() == Some(paste_dir().as_path()) && path.is_file()
 }
@@ -164,7 +164,7 @@ fn image_count(tile_id: &str) -> usize {
     parser.screen().contents().matches(IMAGE_TAG).count()
 }
 
-fn build_send_text(text: &str, files: &[String]) -> String {
+pub(crate) fn build_send_text(text: &str, files: &[String]) -> String {
     if files.is_empty() {
         return text.to_string();
     }
