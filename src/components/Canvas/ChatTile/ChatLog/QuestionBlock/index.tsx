@@ -115,6 +115,7 @@ const QuestionBlock = ({ requestId, questions, resolved, answers, onAnswer }: Qu
   const handleInputKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       rootRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -227,6 +228,9 @@ const QuestionBlock = ({ requestId, questions, resolved, answers, onAnswer }: Qu
           </span>
           <span>
             <span className={styles.hintKey}>Tab</span>next
+          </span>
+          <span>
+            <span className={styles.hintKey}>Esc</span>skip
           </span>
         </div>
         <button type="button" className={styles.send} disabled={remaining > 0} onClick={submit}>

@@ -450,6 +450,23 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     controllerRef.current?.setPromptText('');
   };
 
+  const handleTileEscape = (e: React.KeyboardEvent) => {
+    if (findOpen) {
+      e.preventDefault();
+      closeFind();
+      return;
+    }
+    if (revertRowId !== null) {
+      e.preventDefault();
+      cancelRevert();
+      return;
+    }
+    if (session?.status === 'running') {
+      e.preventDefault();
+      interrupt();
+    }
+  };
+
   const onTileKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement;
     if (matchCombo(e.nativeEvent, getBinding('chat.find'))) {
@@ -457,7 +474,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       openFind();
       return;
     }
-    if (target.closest('[data-chat-composer]') || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
+    const typing = target.closest('[data-chat-composer]') || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
+    if (e.key === 'Escape' && !typing) {
+      handleTileEscape(e);
+      return;
+    }
+    if (typing || target.tagName === 'BUTTON') return;
     const key = e.key;
     if (key === 'k' || key === 'ArrowUp') {
       e.preventDefault();
@@ -503,23 +525,6 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (key === 'n') {
       e.preventDefault();
       resolvePending('deny');
-      return;
-    }
-    if (key === 'Escape') {
-      if (findOpen) {
-        e.preventDefault();
-        closeFind();
-        return;
-      }
-      if (revertRowId !== null) {
-        e.preventDefault();
-        cancelRevert();
-        return;
-      }
-      if (session?.status === 'running') {
-        e.preventDefault();
-        interrupt();
-      }
       return;
     }
     if (e.ctrlKey && key === 'End') {
