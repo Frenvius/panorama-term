@@ -372,6 +372,10 @@ $accent: #d97757;
   text-transform: capitalize;
 }
 
+.chipLabelRaw {
+  text-transform: none;
+}
+
 .chipSub {
   margin-left: 1px;
   color: var(--text-muted);

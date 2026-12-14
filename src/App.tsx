@@ -6,6 +6,7 @@ import Titlebar from '~/components/commons/Titlebar';
 import StatusBar from '~/components/commons/StatusBar';
 import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { useBackgroundNotify } from '~/components/commons/Notifications/backgroundWatch';
+import { useBackgroundChatNotify } from '~/components/commons/Notifications/chatBackgroundWatch';
 import { useRemoteUpdate } from '~/usecase/hooks/useUpdater';
 import { useRemoteAccountEvents } from '~/usecase/hooks/useRemoteAccountEvents';
 
@@ -13,6 +14,7 @@ const App = () => {
   const { spaceKey, activeSpaceId, activeSpaceMode } = useSpacesContext();
 
   useBackgroundNotify();
+  useBackgroundChatNotify();
   useRemoteUpdate();
   useRemoteAccountEvents();
 

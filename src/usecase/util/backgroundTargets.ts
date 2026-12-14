@@ -18,3 +18,23 @@ export const backgroundTargets = (spaces: SpaceState[], isLive: (id: string) => 
       title: tile.userTitle || tile.cwd?.split(/[\\/]/).filter(Boolean).pop() || space.name,
       sessionKey: tile.ptySessionId ?? tile.id
     })));
+
+export interface ChatWatchTarget {
+  tileId: string;
+  spaceId: string;
+  title: string;
+  sessionId: string;
+  cwd: string;
+}
+
+export const backgroundChatTargets = (spaces: SpaceState[]): ChatWatchTarget[] =>
+  spaces.flatMap((space) => space.state.tiles.flatMap((tile) => {
+    if (tile.type !== 'chat' || !tile.chatSessionId) return [];
+    return [{
+      tileId: tile.id,
+      spaceId: space.id,
+      title: tile.userTitle || tile.autoTitle || space.name,
+      sessionId: tile.chatSessionId,
+      cwd: tile.cwd ?? ''
+    }];
+  }));

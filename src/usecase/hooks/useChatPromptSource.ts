@@ -105,6 +105,9 @@ export const useChatPromptSource = ({
   }, [provider?.defaultModel, selection.model, knownModel]);
   const model = provider?.models.find((m) => m.id === modelId);
   const accounts = provider?.accounts ?? [];
+  const currentAccount = accounts.some((a) => a.id === selection.account)
+    ? selection.account ?? null
+    : accounts.find((a) => a.isDefault)?.id ?? null;
   const running = session?.status === 'running';
   const providerCommands = chatState.commands.length ? chatState.commands : session?.commands ?? [];
   const commandList = React.useMemo(() => {
@@ -243,7 +246,7 @@ export const useChatPromptSource = ({
       progress,
       costUsd: lastCost,
       accounts: accounts.map((a) => ({ id: a.id, label: a.label, isDefault: a.isDefault })),
-      currentAccount: selection.account ?? null
+      currentAccount
     },
     actions: {
       submit,

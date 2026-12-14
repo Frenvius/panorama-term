@@ -5,13 +5,16 @@ import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 import React from 'react';
 
 import { getChatCatalog, getChatPrefs, postChatPrefs } from '~/adapter/chatSession/chatSession.client';
+import { watchAccountsEvents } from '~/adapter/ui/ui.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import PromptBar from '~/components/commons/PromptBar';
 import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
 import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
 import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
-import { chatDiffStat, lastAssistantText, notificationPreview, rowSearchText } from '~/usecase/util/chatFormat';
+import { chatNotification } from '~/usecase/util/chatNotify';
+import { markTerminalLive } from '~/usecase/util/liveTerminals';
+import { chatDiffStat, lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
 import { getBinding, matchCombo } from '~/usecase/util/keybindings';
 import { isTileWatching } from '~/usecase/util/tileWatch';
 import ChatLog from './ChatLog';
@@ -66,17 +69,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       if (latest) lastAssistantRef.current = latest;
       for (const event of events) {
         if (isWatching()) return;
-        if (event.type === 'turn_completed') {
-          const text = notificationPreview(lastAssistantRef.current);
-          notifyClaude(tile.id, 'finished', text || undefined, notifyTitle());
-        } else if (event.type === 'permission_requested') {
-          const text = notificationPreview([event.title, event.detail].filter(Boolean).join(': '));
-          notifyClaude(tile.id, 'permission', text || undefined, notifyTitle());
-        } else if (event.type === 'question_requested') {
-          const question = event.questions[0];
-          const text = notificationPreview(question ? (question.header ? `${question.header}: ${question.question}` : question.question) : '');
-          notifyClaude(tile.id, 'permission', text || undefined, notifyTitle());
-        }
+        const notification = chatNotification(event, () => lastAssistantRef.current);
+        if (notification) notifyClaude(tile.id, notification.kind, notification.text, notifyTitle());
       }
     },
     [isWatching, tile.id]
@@ -101,12 +95,17 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const controllerRef = React.useRef<PromptEditorController | null>(null);
   const scrollToBottomRef = React.useRef<(() => void) | null>(null);
   const openedRef = React.useRef(false);
+  const adoptedSessionRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     if (!connected) return;
-    getChatCatalog()
-      .then(setCatalog)
-      .catch(() => undefined);
+    const loadCatalog = () => {
+      getChatCatalog()
+        .then(setCatalog)
+        .catch(() => undefined);
+    };
+    loadCatalog();
+    return watchAccountsEvents(() => undefined, loadCatalog);
   }, [connected]);
 
   React.useEffect(() => {
@@ -131,8 +130,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
           : undefined,
       selection: DEFAULT_SELECTION
     });
+    markTerminalLive(tile.id, true);
     return () => {
       openedRef.current = false;
+      markTerminalLive(tile.id, false);
       close();
     };
   }, []);
@@ -143,6 +144,24 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       onPatchTile({ chatSessionId: session.id, autoTitle: session.title, chatProvider: session.provider });
     }
   }, [session, tile.chatSessionId, tile.autoTitle, tile.chatProvider, onPatchTile]);
+
+  React.useEffect(() => {
+    if (!prefsReady || !session || adoptedSessionRef.current === session.id) return;
+    adoptedSessionRef.current = session.id;
+    if (session.provider_session_id === null) return;
+    setSelection((prev) => {
+      const base = session.provider === prev.provider ? prev : { ...prev, account: null, model: null, effort: null };
+      return {
+        ...base,
+        provider: session.provider,
+        account: session.account ?? base.account,
+        model: session.model ?? base.model,
+        effort: session.effort ?? base.effort,
+        permissionMode: session.permission_mode ?? base.permissionMode,
+        fast: session.fast ?? base.fast
+      };
+    });
+  }, [prefsReady, session]);
 
   React.useEffect(() => {
     if (restoredPrompt === null) return;
@@ -530,13 +549,6 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
           from: { provider: session.provider, model: modelLabel(session.provider, session.model) }
         }
       : null;
-  const accountLabel =
-    selection.account !== null && selection.account !== undefined
-      ? catalog?.providers
-          .find((p) => p.provider === selection.provider)
-          ?.accounts.find((a) => a.id === selection.account)?.label ?? selection.account
-      : null;
-
   const context: ChatTileContext = {
     rows,
     session,
@@ -591,7 +603,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
         onSelectRow={setSelectedRowId}
         scrollToBottomRef={scrollToBottomRef}
       />
-      <ChatStatus chat={context} accountLabel={accountLabel} />
+      <ChatStatus chat={context} />
       {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
       <PromptBar source={source} controllerRef={controllerRef} inline active={active} />

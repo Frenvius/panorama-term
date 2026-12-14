@@ -414,7 +414,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
                 {(state.accounts?.length ?? 0) > 1 && actions.setAccount && (
                   <div className={styles.chipWrap} ref={accountRef}>
                     <button type="button" className={styles.chip} onClick={toggleAccountMenu} aria-label="Account">
-                      <span className={styles.chipLabel}>{accountLabel || 'Account'}</span>
+                      <span className={styles.chipLabelRaw}>{accountLabel || 'Account'}</span>
                     </button>
                     {accountMenu && (
                       <div className={styles.menu}>
