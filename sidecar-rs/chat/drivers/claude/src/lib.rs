@@ -224,6 +224,8 @@ fn claude_args(request: &StartRequest) -> Vec<String> {
 impl Driver for ClaudeDriver {
     fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError> {
         let mut command = chat_process::hidden_command("claude");
+        // The CLI drops the Artifact tool in -p mode unless this is set.
+        command.env("CLAUDE_CODE_ARTIFACT", "1");
         command.envs(request.env.iter().map(|(key, value)| (key, value)));
         command.args(claude_args(&request));
         let mut child = command
