@@ -97,7 +97,7 @@ export interface PromptBarState {
   viewingSubagent?: string;
   shells?: BackgroundShell[];
   progress?: number;
-  windowProgress?: number;
+  contextTokens?: number;
   costUsd?: number | null;
   accounts?: PromptBarAccountOption[];
   currentAccount?: string | null;

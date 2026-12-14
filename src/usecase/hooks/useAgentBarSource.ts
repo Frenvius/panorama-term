@@ -493,7 +493,6 @@ export const useAgentBarSource = ({ tileId, sessionId, active, send, getLines, g
     if (compactAt && structured?.contextTokens != null) {
       base.progress = Math.min(100, Math.round((structured.contextTokens / compactAt) * 100));
       base.contextInfo = windowLabel(structured.compactWindow ?? compactAt);
-      if (structured.contextWindow) base.windowProgress = (structured.contextTokens / structured.contextWindow) * 100;
     } else if (structured?.contextPercent != null) {
       base.progress = Math.min(100, Math.round(structured.contextPercent));
       base.contextInfo = structured.contextWindow ? windowLabel(structured.contextWindow) : base.contextInfo;
@@ -502,6 +501,7 @@ export const useAgentBarSource = ({ tileId, sessionId, active, send, getLines, g
       base.progress = Math.min(100, Math.round((structured.contextTokens / win) * 100));
       if (!base.contextInfo) base.contextInfo = windowLabel(win);
     }
+    if (base.progress != null && structured?.contextTokens != null) base.contextTokens = structured.contextTokens;
     return base;
   }, [status, scraped, structured, is1M, agentType, currentModel, liveMode]);
 
@@ -582,7 +582,7 @@ export const useAgentBarSource = ({ tileId, sessionId, active, send, getLines, g
       viewingSubagent: agentType === 'claude' ? structured?.viewing ?? '' : undefined,
       shells: agentType === 'claude' ? structured?.shells ?? [] : undefined,
       progress: parsed.progress,
-      windowProgress: parsed.windowProgress,
+      contextTokens: parsed.contextTokens,
       costUsd: structured?.costUsd,
       accounts: undefined,
       currentAccount: null,

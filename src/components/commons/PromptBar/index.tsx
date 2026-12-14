@@ -1,3 +1,4 @@
+import type { ContextLevel } from '~/usecase/util/contextLevel';
 import type { PromptBarSource } from '~/domain/interfaces/promptBar.interface';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
@@ -12,6 +13,7 @@ import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
 import { modeKey } from '~/components/Terminal/AgentBar/parse';
 import { usePromptEditor } from '~/usecase/hooks/usePromptEditor';
 import { KimiLogo, PiLogo, CodexLogo, OpenCodeLogo, AntigravityLogo, GenericAgentLogo } from '~/components/commons/AgentIcons';
+import { contextLevel } from '~/usecase/util/contextLevel';
 import { placeCaretAtEnd } from './editor';
 
 import ModelMenu from './ModelMenu';
@@ -39,8 +41,12 @@ const MODE_CLASS: Record<string, string> = {
   default: ''
 };
 
-const progressColor = (p: number): string =>
-  p > 30 ? '#ef4444' : p >= 20 ? '#f97316' : p >= 15 ? '#eab308' : '#22c55e';
+const LEVEL_COLOR: Record<ContextLevel, string> = {
+  fresh: '#22c55e',
+  warm: '#eab308',
+  heavy: '#f97316',
+  critical: '#ef4444'
+};
 
 const formatCost = (v: number): string => {
   if (v > 0 && v < 0.01) return '<$0.01';
@@ -444,7 +450,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
                         <span className={styles.track}>
                           <span
                             className={styles.fill}
-                            style={{ width: `${Math.min(100, Math.max(0, state.progress))}%`, background: progressColor(state.windowProgress ?? state.progress) }}
+                            style={{ width: `${Math.min(100, Math.max(0, state.progress))}%`, background: LEVEL_COLOR[contextLevel(state.progress, state.contextTokens)] }}
                           />
                         </span>
                         <span className={styles.progressLabel}>{state.progress}%</span>

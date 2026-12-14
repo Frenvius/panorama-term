@@ -244,6 +244,7 @@ export const useChatPromptSource = ({
         .filter((h) => h.status === 'running')
         .map((h) => ({ id: h.id, command: h.command, outputFile: h.output_file })),
       progress,
+      contextTokens: context?.used_tokens,
       costUsd: lastCost,
       accounts: accounts.map((a) => ({ id: a.id, label: a.label, isDefault: a.isDefault })),
       currentAccount
