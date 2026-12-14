@@ -252,15 +252,21 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn put(conn: &Connection, name: &str, value: &Value) -> Result<(), String> {
+fn put(conn: &Connection, name: &str, value: &Value) -> Result<bool, String> {
     let body = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    let current: Option<String> = conn
+        .query_row("SELECT value FROM kv WHERE name = ?1", params![name], |row| row.get(0))
+        .ok();
+    if current.as_deref() == Some(body.as_str()) {
+        return Ok(false);
+    }
     conn.execute(
         "INSERT INTO kv (name, value, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         params![name, body, now_ms()],
     )
     .map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(true)
 }
 
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
@@ -305,7 +311,9 @@ pub fn store_write(name: String, value: Value, origin: Option<String>) -> Result
     valid_name(&name)?;
     let conn = db()?.lock().map_err(|e| e.to_string())?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    put(&tx, &name, &value)?;
+    if !put(&tx, &name, &value)? {
+        return Ok(());
+    }
     let events = revisions(&tx, [name], origin)?;
     tx.commit().map_err(|e| e.to_string())?;
     changed(events);
@@ -317,8 +325,11 @@ pub fn store_write_many(entries: Vec<Entry>, origin: Option<String>) -> Result<(
     for entry in &entries { valid_name(&entry.name)?; }
     let conn = db()?.lock().map_err(|e| e.to_string())?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    for entry in &entries { put(&tx, &entry.name, &entry.value)?; }
-    let events = revisions(&tx, entries.into_iter().map(|entry| entry.name), origin)?;
+    let mut written = Vec::new();
+    for entry in entries {
+        if put(&tx, &entry.name, &entry.value)? { written.push(entry.name); }
+    }
+    let events = revisions(&tx, written, origin)?;
     tx.commit().map_err(|e| e.to_string())?;
     changed(events);
     Ok(())
@@ -458,6 +469,16 @@ mod tests {
         drop(tx);
         assert!(conn.query_row("SELECT value FROM meta WHERE key = 'store_revision'", [], |r| r.get::<_, String>(0)).is_err());
         assert_eq!(revisions(&conn, ["next".into()], None).unwrap()[0]["revision"], 1);
+    }
+
+    #[test]
+    fn rewriting_identical_content_is_not_a_change() {
+        let dir = temp_dir("identical");
+        let conn = open_db(&dir.join("panorama.db")).unwrap();
+        let value = serde_json::json!({ "tiles": [{ "id": "a", "width": 640 }] });
+        assert!(put(&conn, "workspaces/a.json", &value).unwrap());
+        assert!(!put(&conn, "workspaces/a.json", &value).unwrap());
+        assert!(put(&conn, "workspaces/a.json", &serde_json::json!({ "tiles": [] })).unwrap());
     }
 
     #[test]

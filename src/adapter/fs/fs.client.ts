@@ -14,9 +14,13 @@ export const readDir = (path: string): Promise<DirEntry[]> => {
   return isRemote() ? result : result.catch(() => [] as DirEntry[]);
 };
 
-export const homeDir = (): Promise<string> => tauriHomeDir().catch(() => '');
+// A remote client reads the host's files, so it needs the host's home.
+export const homeDir = (): Promise<string> => (isRemote() ? invoke<string>('home_dir') : tauriHomeDir()).catch(() => '');
 
 export const readTextFile =(path: string): Promise<string> => invoke<string>('read_text_file', { path });
+
+export const readFileHead = (path: string, maxBytes: number): Promise<string> =>
+  invoke<string>('read_file_head', { path, maxBytes });
 
 export const readFileTail = (path: string, maxBytes: number): Promise<string> =>
   invoke<string>('read_file_tail', { path, maxBytes });

@@ -83,6 +83,7 @@ const migrate = (raw: unknown): WorkspaceFile | null => {
 class Service {
   private cachedIndex: WorkspaceIndex | null = null;
   private cachedFiles = new Map<string, WorkspaceFile>();
+  private reading = new Map<string, Promise<WorkspaceFile | null>>();
   private loadedTabs = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -115,6 +116,19 @@ class Service {
   private async readWorkspace(id: string): Promise<WorkspaceFile | null> {
     const cached = this.cachedFiles.get(id);
     if (cached) return structuredClone(cached);
+    let read = this.reading.get(id);
+    if (!read) {
+      const started = this.fetchWorkspace(id).finally(() => {
+        if (this.reading.get(id) === started) this.reading.delete(id);
+      });
+      this.reading.set(id, started);
+      read = started;
+    }
+    const file = await read;
+    return file && structuredClone(file);
+  }
+
+  private async fetchWorkspace(id: string): Promise<WorkspaceFile | null> {
     const raw = await storeRead<unknown>(wsFile(id));
     const file = migrate(raw);
     if (!file) return null;
@@ -165,11 +179,15 @@ class Service {
         if (name === '*') {
           this.cachedIndex = null;
           this.cachedFiles.clear();
+          this.reading.clear();
           continue;
         }
         if (name === INDEX_FILE) this.cachedIndex = null;
         const match = /^workspaces\/([^/]+)\.json$/.exec(name);
-        if (match) this.cachedFiles.delete(match[1]!);
+        if (match) {
+          this.cachedFiles.delete(match[1]!);
+          this.reading.delete(match[1]!);
+        }
       }
       changed();
     });

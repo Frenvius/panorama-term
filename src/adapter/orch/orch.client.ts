@@ -186,6 +186,9 @@ export interface WorkerStopOpts {
 export const workerStop = (opts: WorkerStopOpts): Promise<void> =>
   post('worker-stop', opts).then(() => undefined);
 
+export const workerRead = (runId: string, dispatchId: string, lines: number): Promise<string> =>
+  post<{ text: string }>('worker-read', { runId, dispatchId, lines }).then((r) => r.text);
+
 export interface TaskAcceptOpts {
   runId: string;
   taskId: string;

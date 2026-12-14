@@ -262,12 +262,24 @@ pub(crate) trait Backend {
     fn ready(&self, agent_id: &str) -> Ready;
     fn status(&self, agent_id: &str) -> (bool, LiveStatus);
     fn typed_at(&self, agent_id: &str) -> u64;
-    async fn stop(&self, agent_id: &str);
+    fn stop(&self, agent_id: &str) -> impl std::future::Future<Output = ()> + Send;
     fn start(&self, agent_id: &str, label: String) -> Result<(), String>;
-    async fn sleep(&self, ms: u64);
+    fn sleep(&self, ms: u64) -> impl std::future::Future<Output = ()> + Send;
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct LiveBackend;
+
+#[cfg(test)]
+fn test_starts() -> &'static Mutex<std::collections::HashSet<String>> {
+    static IDS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    IDS.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+pub(crate) fn record_start_for_test(agent_id: &str) {
+    test_starts().lock().unwrap().insert(agent_id.to_owned());
+}
 
 impl Backend for LiveBackend {
     fn now(&self) -> u64 { unix_ms() }
@@ -297,6 +309,11 @@ impl Backend for LiveBackend {
         crate::agents::runtime::forget(agent_id, &tile);
     }
     fn start(&self, agent_id: &str, label: String) -> Result<(), String> {
+        #[cfg(test)]
+        if test_starts().lock().unwrap().remove(agent_id) {
+            return commit_cmd(agent_id, Cmd::Start { id: agent_id.into(), at: unix_ms(), live: false, started_by: Some(label) })
+                .map(|_| ()).map_err(|e| e.message);
+        }
         crate::agents::start_agent(agent_id, Some(label)).map_err(|e| e.message)
     }
     async fn sleep(&self, ms: u64) {
@@ -525,6 +542,10 @@ fn read_ctx_after(agent_id: &str) {
 }
 
 pub(crate) fn repair_after_boot() {
+    repair_after_boot_with(LiveBackend);
+}
+
+fn repair_after_boot_with<B: Backend + Copy + Send + Sync + 'static>(backend: B) {
     let open: Vec<(String, crate::agents::model::Rollover)> = lock().agents.values()
         .filter_map(|a| a.rollover.open.clone().map(|o| (a.id.clone(), o)))
         .collect();
@@ -537,7 +558,7 @@ pub(crate) fn repair_after_boot() {
         let run = roll.run.clone();
         crate::agents::runtime::spawn_background(async move {
             let wanted = move || run.as_deref().and_then(crate::agents::routines::parse_run_id).is_none_or(|(rid, n)| crate::agents::routines::still_wanted(&rid, n));
-            let outcome = drive(&LiveBackend, &id, roll.n, &wanted).await;
+            let outcome = drive(&backend, &id, roll.n, &wanted).await;
             if let Some(run) = roll.run.as_deref() {
                 crate::agents::routines::after_rollover(run, &outcome);
             }
@@ -762,6 +783,29 @@ mod tests {
         async fn sleep(&self, _: u64) { tokio::task::yield_now().await; }
     }
 
+    #[derive(Clone, Copy)]
+    struct RepairBackend;
+
+    impl Backend for RepairBackend {
+        fn now(&self) -> u64 { LiveBackend.now() }
+        fn ready(&self, id: &str) -> Ready { LiveBackend.ready(id) }
+        fn status(&self, id: &str) -> (bool, LiveStatus) { LiveBackend.status(id) }
+        fn typed_at(&self, id: &str) -> u64 { LiveBackend.typed_at(id) }
+        async fn stop(&self, id: &str) { LiveBackend.stop(id).await }
+        fn start(&self, id: &str, label: String) -> Result<(), String> {
+            commit_cmd(id, Cmd::Start { id: id.into(), at: unix_ms(), live: false, started_by: Some(label) }).map(|_| ()).map_err(|e| e.message)
+        }
+        async fn sleep(&self, ms: u64) { LiveBackend.sleep(ms).await }
+    }
+
+    async fn wait_for_repair(id: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while agent(id).rollover.open.is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("rollover repair timed out");
+    }
+
     #[tokio::test]
     async fn a_full_rollover_clears_after_the_turn_and_queues_the_handoff_first() {
         let _serial = serial();
@@ -834,21 +878,16 @@ mod tests {
         let n = open(&cleared, "threshold", true, "cleared");
         lock().agents.get_mut(&cleared).unwrap().native_session = Some(NativeSession { agent: "claude".into(), id: "s-new".into(), bound_at: 2, model: None });
         lock().agents.get_mut(&cleared).unwrap().desired = Desired::Stopped;
-        repair_after_boot();
+        repair_after_boot_with(RepairBackend);
         let a = agent(&turn);
         assert_eq!(a.rollover.last.as_ref().map(|l| (l.n, l.outcome.as_str())), Some((n_turn, "aborted:restart")));
         assert_eq!(a.native_session.as_ref().map(|s| s.id.as_str()), Some("s-old"), "nothing cleared");
-        for _ in 0..200 {
-            if agent(&cleared).rollover.open.is_none() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        wait_for_repair(&cleared).await;
         let b = agent(&cleared);
         assert_eq!(b.rollover.last.as_ref().map(|l| l.outcome.as_str()), Some("done_no_note"));
         assert_eq!(b.native_session.as_ref().map(|s| s.id.as_str()), Some("s-new"), "the repair does not clear again");
         assert_eq!(b.started_by.as_deref(), Some(format!("rollover {n}").as_str()));
-        repair_after_boot();
+        repair_after_boot_with(RepairBackend);
         let handoffs = with_mailbox(|mb| mb.messages.values().filter(|m| m.id == handoff_id(&cleared, n)).count());
         assert_eq!(handoffs, 1);
     }
@@ -956,18 +995,13 @@ mod tests {
             if with_clear {
                 commit_cmd(&id, Cmd::SessionClear { id: id.clone(), at: unix_ms(), reason: "rollover".into() }).unwrap();
             }
-            repair_after_boot();
-            for _ in 0..300 {
-                if agent(&id).rollover.open.is_none() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
+            repair_after_boot_with(RepairBackend);
+            wait_for_repair(&id).await;
             let a = agent(&id);
             assert_eq!(a.rollover.last.as_ref().map(|l| l.outcome.as_str()), Some("done_no_note"), "with_clear={with_clear}");
             assert_eq!((a.desired, a.started_by.clone()), (Desired::Running, Some(format!("rollover {n}"))), "the agent is started again");
             assert!(a.native_session.is_none());
-            repair_after_boot();
+            repair_after_boot_with(RepairBackend);
             assert_eq!(with_mailbox(|mb| mb.messages.values().filter(|m| m.id == handoff_id(&id, n)).count()), 1);
         }
     }

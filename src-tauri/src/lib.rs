@@ -822,6 +822,18 @@ fn read_text_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn read_file_head(path: String, max_bytes: u64) -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .map_err(|e| e.to_string())?
+        .take(max_bytes.min(MAX_TEXT_FILE))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tauri::command]
 fn read_file_tail(path: String, max_bytes: u64) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
@@ -979,10 +991,25 @@ fn compact_traffic_lights(ns_window: tauri::Result<*mut std::ffi::c_void>) {
     }
 }
 
+// Suspected cause, not reproduced: on Wayland, WebKitGTK's DMABUF renderer leaves the main window
+// black after it is maximized while the toast overlay is up (reported on KDE with an AMD GPU).
+// The older renderer avoids it; a value the user set wins.
+#[cfg(any(target_os = "linux", test))]
+fn disable_dmabuf(session: Option<&str>, user_set: bool) -> bool {
+    session == Some("wayland") && !user_set
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     appimage::use_bundled_fontconfig();
+    #[cfg(target_os = "linux")]
+    if disable_dmabuf(
+        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+        std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some(),
+    ) {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
@@ -1054,6 +1081,7 @@ pub fn run() {
             reveal_path,
             read_dir,
             read_text_file,
+            read_file_head,
             read_file_tail,
             read_file_bytes,
             watch_text_file,
@@ -1131,6 +1159,14 @@ pub fn run() {
 #[cfg(test)]
 mod instance_tests {
     use super::*;
+    #[test]
+    fn dmabuf_is_disabled_only_on_wayland_when_the_user_did_not_choose() {
+        assert!(disable_dmabuf(Some("wayland"), false));
+        assert!(!disable_dmabuf(Some("wayland"), true));
+        assert!(!disable_dmabuf(Some("x11"), false));
+        assert!(!disable_dmabuf(None, false));
+    }
+
     #[test]
     fn ports_use_defaults_and_overrides() {
         assert_eq!(configured_port(None, SIDECAR_PORT), if cfg!(debug_assertions) { 9877 } else { 9777 });

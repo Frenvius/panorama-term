@@ -1,6 +1,7 @@
 import { expect, test, mock } from 'bun:test';
 
 const db = new Map<string, unknown>();
+const reads: string[] = [];
 const clone = <T>(v: T): T => structuredClone(v);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 
@@ -8,6 +9,7 @@ mock.module('~/adapter/store/store.client', () => ({
   storeList: async () => [],
   storeDelete: async (name: string) => void db.delete(name),
   storeRead: async (name: string) => {
+    reads.push(name);
     await tick();
     return db.has(name) ? clone(db.get(name)) : null;
   },
@@ -80,4 +82,14 @@ test('createTab with project mode and setTabMode persist across reloads', async 
 
   const reloadedTabs = (await workspaceService.getTabs(wsId)).tabs;
   expect(reloadedTabs.find((t) => t.id === projectTab.id)?.mode).toBe('project');
+});
+
+test('concurrent loads of a changed workspace read it from the store once', async () => {
+  const { activeId } = await workspaceService.list();
+  const key = `workspaces/${activeId}.json`;
+  await workspaceService.invalidate([key]);
+  reads.length = 0;
+  const [tabs, peeked] = await Promise.all([workspaceService.getTabs(activeId!), workspaceService.peekTabs(activeId!)]);
+  expect(reads.filter((name) => name === key)).toHaveLength(1);
+  expect(peeked.map((t) => t.id)).toEqual(tabs.tabs.map((t) => t.id));
 });
