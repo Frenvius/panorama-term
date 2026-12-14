@@ -1,5 +1,6 @@
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 import { parseFrontTitle } from '~/usecase/util/noteMeta';
+import { isNoteTarget } from '~/usecase/util/frameLinks';
 
 const ADJ_GAP = 24;
 
@@ -7,7 +8,7 @@ export const adjacentTerm = (note: Tile, tiles: Tile[]): Tile | null => {
   let best: Tile | null = null;
   let bestScore = Infinity;
   for (const t of tiles) {
-    if (t.type !== 'term' || t.id === note.id) continue;
+    if (!isNoteTarget(t) || t.id === note.id) continue;
     const dx = Math.max(note.x - (t.x + t.width), t.x - (note.x + note.width));
     const dy = Math.max(note.y - (t.y + t.height), t.y - (note.y + note.height));
     const score = Math.max(dx, dy);

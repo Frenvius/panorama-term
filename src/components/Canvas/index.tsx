@@ -28,10 +28,12 @@ import ContextMenu from '~/components/commons/ContextMenu';
 import { useCanvas } from '~/usecase/hooks/useCanvas';
 import { useRemoteTiles, useRemoteWake, useRemoteTileChanges } from '~/usecase/hooks/useRemoteTiles';
 import { useBackdrop } from '~/usecase/hooks/useBackdrop';
+import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
 import { writeNote } from '~/adapter/notes/notes.client';
 import { fileKey, splitKey } from '~/usecase/util/fileTree';
 import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import { adjacentTerm, termName, flowPath } from '~/usecase/util/noteLink';
+import { isNoteTarget } from '~/usecase/util/frameLinks';
 import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
@@ -333,23 +335,23 @@ const Canvas = () => {
       const v = viewR.current;
       const wx = (e.clientX - v.x) / v.k;
       const wy = (e.clientY - v.y) / v.k;
-      const term = tilesR.current.find(
-        (t) =>
-          t.type === 'term' &&
-          t.id !== dragId &&
-          !t.runCwd &&
-          wx >= t.x &&
-          wx <= t.x + t.width &&
-          wy >= t.y &&
-          wy <= t.y + t.height
-      );
-      setLinkDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY, over: term?.id ?? null } : d));
+      const src = tilesR.current.find((t) => t.id === dragId);
+      const over = tilesR.current.find((t) => {
+        if (t.id === dragId) return false;
+        if (wx < t.x || wx > t.x + t.width || wy < t.y || wy > t.y + t.height) return false;
+        if (src?.type === 'term') return t.type === 'term' && !t.runCwd;
+        if (src?.type === 'chat') return t.type === 'note';
+        return isNoteTarget(t);
+      });
+      setLinkDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY, over: over?.id ?? null } : d));
     };
     const up = () =>
       setLinkDrag((d) => {
         if (d?.over) {
           const src = tilesR.current.find((t) => t.id === d.srcId);
+          const overTile = tilesR.current.find((t) => t.id === d.over);
           if (src?.type === 'term') linkTermTo(d.srcId, d.over);
+          else if (src?.type === 'chat' && overTile?.type === 'note') linkNoteTo(d.over, d.srcId);
           else linkNoteTo(d.srcId, d.over);
         }
         return null;
@@ -795,10 +797,12 @@ const Canvas = () => {
       if (tiles.some((t) => t.id === tileId)) {
         activateAndClear(tileId);
         focusTile(tileId, true);
+        requestTileFocus(tileId);
         return;
       }
       if (!spaceId || !spaces.some((t) => t.id === spaceId)) return;
       pendingFocusTileId = tileId;
+      requestTileFocus(tileId);
       void switchSpace(spaceId);
     },
     [tiles, spaces, activateAndClear, focusTile, switchSpace, addOrchBoard]
@@ -1405,7 +1409,9 @@ const Canvas = () => {
                         ...tiles.filter((x) => x.type === 'term' && (x.linkedTo ?? []).includes(t.id)).map((x) => x.id)
                       ])
                     ]
-                  : [];
+                  : t.type === 'chat'
+                    ? tiles.filter((x) => x.type === 'note' && (x.linkedTo ?? []).includes(t.id)).map((x) => x.id)
+                    : [];
             const linkActive = t.type === 'note' && linkedIds.some((id) => id === activeTile || selected.has(id));
             const cand = t.type === 'note' ? adjacentTerm(t, tiles) : null;
             const linkCand = cand && !linkedIds.includes(cand.id) ? cand : null;

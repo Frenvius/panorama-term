@@ -13,6 +13,7 @@ import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
 import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
 import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
+import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
 import { chatNotification } from '~/usecase/util/chatNotify';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
 import { chatDiffStat, lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
@@ -126,6 +127,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     openedRef.current = true;
     open({
       cwd: tile.cwd ?? '',
+      tileId: tile.id,
       sessionId: tile.chatSessionId,
       resume:
         tile.chatResumeProvider && tile.chatResumeId
@@ -309,6 +311,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const focusComposer = React.useCallback(() => {
     controllerRef.current?.focus(false);
   }, []);
+
+  useTileFocusRequest(tile.id, active, focusComposer);
 
   const pendingPermissionRow = React.useMemo(() => {
     for (let i = rows.length - 1; i >= 0; i--) {

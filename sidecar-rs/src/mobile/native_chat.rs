@@ -248,6 +248,7 @@ pub(super) fn subscribe(
     let outcome = mgr.open(OpenRequest {
         session_id: Some(session_id),
         cwd: cwd_path.clone(),
+        tile_id: None,
         selection: None,
         resume: None,
         after_seq,
@@ -321,6 +322,7 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     let Ok(outcome) = mgr.open(OpenRequest {
         session_id: Some(sub.session_id),
         cwd: sub.cwd.clone(),
+        tile_id: None,
         selection: None,
         resume: None,
         after_seq: None,

@@ -8,27 +8,32 @@ export type FrameLink = { kind: 'note'; a: string; b: string } | { kind: 'term';
 const isEligibleTerm = (t: Tile): boolean =>
   t.type === 'term' && !t.runCwd && !t.runId && !isHeadlessTile(t);
 
+export const isNoteTarget = (t: Tile): boolean =>
+  isEligibleTerm(t) || (t.type === 'chat' && !isHeadlessTile(t));
+
 export const frameLinks = (tiles: Tile[], frames: Frame[]): FrameLink[] => {
-  const byFrame = new Map<string, { notes: Tile[]; terms: Tile[] }>();
+  const byFrame = new Map<string, { notes: Tile[]; terms: Tile[]; noteTargets: Tile[] }>();
 
   for (const tile of tiles) {
-    if (tile.type !== 'note' && !isEligibleTerm(tile)) continue;
+    const eligible = isEligibleTerm(tile);
+    if (tile.type !== 'note' && !isNoteTarget(tile)) continue;
     const frame = frameOf(frames, tile);
     if (!frame) continue;
     let group = byFrame.get(frame.id);
     if (!group) {
-      group = { notes: [], terms: [] };
+      group = { notes: [], terms: [], noteTargets: [] };
       byFrame.set(frame.id, group);
     }
     if (tile.type === 'note') group.notes.push(tile);
-    else group.terms.push(tile);
+    if (eligible) group.terms.push(tile);
+    if (isNoteTarget(tile)) group.noteTargets.push(tile);
   }
 
   const links: FrameLink[] = [];
-  for (const { notes, terms } of byFrame.values()) {
+  for (const { notes, terms, noteTargets } of byFrame.values()) {
     for (const note of notes) {
-      for (const term of terms) {
-        links.push({ kind: 'note', a: note.id, b: term.id });
+      for (const target of noteTargets) {
+        links.push({ kind: 'note', a: note.id, b: target.id });
       }
     }
     for (let i = 0; i < terms.length; i++) {

@@ -21,12 +21,27 @@ use tokio::sync::broadcast;
 
 use crate::chat_sessions::checkpoint::{self, CheckpointPhase};
 use crate::chat_sessions::idle_compact;
+use crate::linked_notes_context;
 
 const CHANNEL_CAPACITY: usize = 256;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TITLE_CHARS: usize = 48;
 const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 const MAX_REPLAY_GAP: usize = 2000;
+
+const NOTES_CONTEXT_MARKER: &str = "[Session notes]";
+const NOTES_CONTEXT_SEPARATOR: &str = "\n\nUser message:\n";
+
+fn wrap_notes_context(ctx: &str) -> String {
+    format!("{NOTES_CONTEXT_MARKER}\n{ctx}")
+}
+
+fn strip_notes_context(text: &str) -> &str {
+    if !text.starts_with(NOTES_CONTEXT_MARKER) {
+        return text;
+    }
+    text.split_once(NOTES_CONTEXT_SEPARATOR).map_or(text, |(_, user_text)| user_text)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WireEvent {
@@ -126,6 +141,7 @@ pub type DriverStarter =
 pub struct OpenRequest {
     pub session_id: Option<SessionId>,
     pub cwd: PathBuf,
+    pub tile_id: Option<String>,
     pub selection: Option<AgentSelection>,
     pub resume: Option<(Provider, String)>,
     pub after_seq: Option<u64>,
@@ -215,6 +231,8 @@ struct State {
     next_queue_id: u64,
     next_idle_generation: u64,
     open_checkpoints: HashMap<SessionId, usize>,
+    tile_ids: HashMap<SessionId, String>,
+    last_notes_contexts: HashMap<SessionId, String>,
 }
 
 pub struct ChatSessions {
@@ -248,6 +266,8 @@ impl ChatSessions {
             next_queue_id: 1,
             next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
+            tile_ids: HashMap::new(),
+            last_notes_contexts: HashMap::new(),
         };
         Ok(Arc::new(Self {
             inner: Mutex::new(state),
@@ -314,6 +334,9 @@ impl ChatSessions {
                     id
                 }
             };
+            if let Some(tid) = request.tile_id {
+                inner.tile_ids.insert(session_id, tid);
+            }
             let sender = inner
                 .channels
                 .entry(session_id)
@@ -790,6 +813,8 @@ impl ChatSessions {
         inner.fork_targets.remove(&session_id);
         inner.idle_generations.remove(&session_id);
         inner.open_checkpoints.remove(&session_id);
+        inner.tile_ids.remove(&session_id);
+        inner.last_notes_contexts.remove(&session_id);
         if let Some(running) = inner.drivers.remove(&session_id) {
             let _ = running.driver.shutdown();
         }
@@ -1058,6 +1083,7 @@ impl ChatSessions {
     }
 
     fn stop_driver(inner: &mut State, session_id: SessionId) -> Option<Receiver<()>> {
+        inner.last_notes_contexts.remove(&session_id);
         inner.drivers.remove(&session_id).map(|running| {
             let _ = running.driver.shutdown();
             running.drain_rx
@@ -1231,11 +1257,30 @@ impl ChatSessions {
         );
     }
 
+    fn fresh_notes_context(inner: &mut State, session_id: SessionId) -> Option<String> {
+        let ctx = inner.tile_ids.get(&session_id).and_then(|tid| linked_notes_context(tid));
+        let Some(ctx) = ctx else {
+            inner.last_notes_contexts.remove(&session_id);
+            return None;
+        };
+        if inner.last_notes_contexts.get(&session_id) == Some(&ctx) {
+            return None;
+        }
+        let wrapped = wrap_notes_context(&ctx);
+        inner.last_notes_contexts.insert(session_id, ctx);
+        Some(wrapped)
+    }
+
     fn send_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, input: UserInput) {
         self.capture_turn_start(inner, session_id);
-        let input = match inner.seed_contexts.remove(&session_id) {
-            Some(seed) => UserInput {
-                text: with_handoff(&seed, &input.text),
+        let notes = Self::fresh_notes_context(inner, session_id);
+        let prefix = match (inner.seed_contexts.remove(&session_id), notes) {
+            (Some(seed), Some(notes)) => Some(format!("{seed}\n\n{notes}")),
+            (seed, notes) => seed.or(notes),
+        };
+        let input = match prefix {
+            Some(prefix) => UserInput {
+                text: with_handoff(&prefix, &input.text),
                 images: input.images,
                 selection: input.selection,
             },
@@ -1294,6 +1339,14 @@ impl ChatSessions {
 
         let provider = session.provider;
         let fork = inner.fork_targets.remove(&session_id);
+        let mut env = vec![(
+            OsString::from("PANORAMA_SESSION_ID"),
+            OsString::from(session_id.to_string()),
+        )];
+        if let Some(tid) = inner.tile_ids.get(&session_id) {
+            env.push((OsString::from("PANORAMA_CHAT_TILE_ID"), OsString::from(tid.clone())));
+            env.push((OsString::from("PANORAMA_CLI"), OsString::from(crate::panorama_cli_path())));
+        }
         let request = StartRequest {
             cwd: session.cwd.clone(),
             model: session.model.clone(),
@@ -1301,10 +1354,7 @@ impl ChatSessions {
             effort: session.effort,
             permission_mode,
             fast: session.fast,
-            env: vec![(
-                OsString::from("PANORAMA_SESSION_ID"),
-                OsString::from(session_id.to_string()),
-            )],
+            env,
             append_system_prompt: None,
             fork,
         };
@@ -1866,7 +1916,8 @@ fn is_persisted_event(event: &SessionEvent) -> bool {
 
 fn strip_user_handoff(event: &mut SessionEvent) {
     if let SessionEvent::UserMessage { text, .. } = event {
-        let stripped = strip_handoff(text);
+        let after_handoff = strip_handoff(text);
+        let stripped = strip_notes_context(after_handoff);
         if stripped.len() != text.len() {
             *text = stripped.to_string();
         }
@@ -2333,6 +2384,17 @@ fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option
 mod tests {
     use super::*;
 
+    #[test]
+    fn notes_prefix_is_stripped_alone_and_after_a_handoff() {
+        let notes = wrap_notes_context("- \"Todo\": /n/a.md");
+        let alone = with_handoff(&notes, "append this");
+        assert_eq!(strip_notes_context(strip_handoff(&alone)), "append this");
+        let seed = "[Conversation handoff]\nUser: hi";
+        let both = with_handoff(&format!("{seed}\n\n{notes}"), "append this");
+        assert_eq!(strip_notes_context(strip_handoff(&both)), "append this");
+        assert_eq!(strip_notes_context("plain"), "plain");
+    }
+
     fn text_delta(message_id: &str, text: &str) -> SessionEvent {
         SessionEvent::AssistantTextDelta {
             message_id: message_id.to_string(),
@@ -2528,6 +2590,8 @@ mod tests {
             next_queue_id: 1,
             next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
+            tile_ids: HashMap::new(),
+            last_notes_contexts: HashMap::new(),
         }
     }
 
@@ -2705,6 +2769,7 @@ mod tests {
             .open(OpenRequest {
                 session_id: None,
                 cwd: dir.join("cwd"),
+                tile_id: None,
                 selection: Some(AgentSelection {
                     provider: Provider::Claude,
                     account: None,
@@ -2835,6 +2900,7 @@ mod tests {
             .open(OpenRequest {
                 session_id: None,
                 cwd: dir.join("cwd"),
+                tile_id: None,
                 selection: Some(AgentSelection {
                     provider: Provider::Claude,
                     account: None,

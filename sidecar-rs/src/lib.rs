@@ -37,6 +37,7 @@ mod orch;
 mod agents;
 mod accounts;
 pub mod chat_sessions;
+mod notes_cli;
 
 enum ConsumerMsg {
     Data(u64, Vec<u8>),
@@ -642,6 +643,10 @@ pub fn cli_main() {
     }
     if std::env::args().nth(1).as_deref() == Some("app") {
         app_cmd();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("note") {
+        notes_cli::note_cli_main();
         return;
     }
     eprintln!("panorama-cli: unknown command");
@@ -1657,7 +1662,7 @@ pub(crate) fn binding_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn read_binding_rec(tile_id: &str) -> Option<serde_json::Value> {
+pub(crate) fn read_binding_rec(tile_id: &str) -> Option<serde_json::Value> {
     let raw = std::fs::read_to_string(binding_path(tile_id)?).ok()?;
     serde_json::from_str(&raw).ok()
 }
@@ -3250,7 +3255,7 @@ fn run_context(cwd: &str) -> Option<String> {
     ))
 }
 
-fn front_title(path: &str) -> Option<String> {
+pub(crate) fn front_title(path: &str) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let rest = raw
         .strip_prefix("---\n")
@@ -3272,7 +3277,7 @@ fn front_title(path: &str) -> Option<String> {
     None
 }
 
-fn linked_notes_context(tile_id: &str) -> Option<String> {
+pub(crate) fn linked_notes_context(tile_id: &str) -> Option<String> {
     let rec = read_binding_rec(tile_id)?;
     let notes = rec.get("notes").and_then(|n| n.as_array())?;
     let mut lines: Vec<String> = notes
@@ -3293,7 +3298,7 @@ fn linked_notes_context(tile_id: &str) -> Option<String> {
     }
     lines.insert(
         0,
-        "Notes linked to this terminal are plain markdown files (checkbox = \"- [ ]\" unchecked / \"- [x]\" checked). The note title is the `title:` field in the leading YAML frontmatter; edit it there to rename. A note may be split into tabs: each tab starts with a `<!-- tab: Name -->` line, and the frontmatter `tab:` field names the tab the user currently has open (\"this tab\" / \"the open tab\" means that one). Keep the markers intact when editing. Read or edit these files only when the user asks:"
+        "Notes linked to this session are plain markdown files (checkbox = \"- [ ]\" unchecked / \"- [x]\" checked). The note title is the `title:` field in the leading YAML frontmatter; edit it there to rename. A note may be split into tabs: each tab starts with a `<!-- tab: Name -->` line, and the frontmatter `tab:` field names the tab the user currently has open (\"this tab\" / \"the open tab\" means that one). Keep the markers intact when editing. Read or edit these files only when the user asks. They can also be listed, read and appended to with `\"$PANORAMA_CLI\" note list`, `note read <noteId>` and `note append <noteId> <text>`:"
             .to_string(),
     );
     Some(lines.join("\n"))

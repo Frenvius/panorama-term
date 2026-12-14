@@ -14,6 +14,7 @@ import { keyToBytes } from '~/usecase/util/terminalKeys';
 import { forgetFrame, recallFrame, rememberFrame } from '~/usecase/util/frameCache';
 import { hasAgentUi } from '~/components/Terminal/AgentBar/parse';
 import { createAgentNotifier } from '~/usecase/util/agentNotify';
+import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
 import { isTileWatching } from '~/usecase/util/tileWatch';
 import { mergeClaudeState } from '~/usecase/util/claudeState';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
@@ -284,6 +285,8 @@ const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows
     const el = isLinux ? textareaRef.current : termRef.current;
     el?.focus({ preventScroll: true });
   }, []);
+
+  useTileFocusRequest(tileId, active, focusTerminal);
 
   const isWatching = React.useCallback((): boolean => isTileWatching(termRef.current, activeRef.current), []);
 

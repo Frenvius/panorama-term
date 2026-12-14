@@ -686,6 +686,11 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
         if (t.type === 'term') void unlinkTerm(bindKey(t.id), bindKey(id)).catch(() => {});
       }
     }
+    if (closing?.type === 'chat') {
+      for (const t of tilesRef.current) {
+        if (t.type === 'note' && (t.linkedTo ?? []).includes(id)) void unlinkNote(t.id, id).catch(() => {});
+      }
+    }
     setTiles((prev) =>
       prev
         .filter((t) => t.id !== id)

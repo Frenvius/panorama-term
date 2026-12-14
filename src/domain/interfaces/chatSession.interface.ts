@@ -159,6 +159,7 @@ export interface ChatOpenFrame {
   type: 'open';
   sessionId?: string;
   cwd: string;
+  tileId?: string;
   selection?: ChatAgentSelection;
   resume?: { provider: ChatProvider; providerSessionId: string };
   afterSeq?: number;

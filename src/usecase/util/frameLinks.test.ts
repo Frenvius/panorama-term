@@ -2,7 +2,7 @@ import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import { expect, test, describe } from 'bun:test';
 
-import { frameLinks, isManualLink, linkKey } from '~/usecase/util/frameLinks';
+import { frameLinks, isManualLink, isNoteTarget, linkKey } from '~/usecase/util/frameLinks';
 
 const frame = (id: string, rect: Pick<Frame, 'x' | 'y' | 'width' | 'height'>): Frame => ({
   id,
@@ -149,5 +149,76 @@ describe('linkKey', () => {
 
   test('term key format', () => {
     expect(linkKey({ kind: 'term', a: 'ta', b: 'tb' })).toBe('term:ta:tb');
+  });
+});
+
+describe('isNoteTarget', () => {
+  test('regular term qualifies', () => {
+    expect(isNoteTarget(tile('t1', 'term', { x: 0, y: 0 }))).toBe(true);
+  });
+
+  test('run term excluded (runCwd)', () => {
+    expect(isNoteTarget(tile('t1', 'term', { x: 0, y: 0 }, { runCwd: '/tmp' }))).toBe(false);
+  });
+
+  test('chat tile qualifies', () => {
+    expect(isNoteTarget(tile('c1', 'chat', { x: 0, y: 0 }))).toBe(true);
+  });
+
+  test('headless chat excluded (orchWorker)', () => {
+    expect(isNoteTarget(tile('c1', 'chat', { x: 0, y: 0 }, { orchWorker: true }))).toBe(false);
+  });
+
+  test('note tile does not qualify', () => {
+    expect(isNoteTarget(tile('n1', 'note', { x: 0, y: 0 }))).toBe(false);
+  });
+});
+
+describe('frameLinks - chat tile', () => {
+  test('note x chat in same frame produces note link', () => {
+    const f = frame('f1', { x: 0, y: 0, width: 500, height: 500 });
+    const n = tile('n1', 'note', { x: 50, y: 50 });
+    const c = tile('c1', 'chat', { x: 200, y: 50 });
+    const links = frameLinks([n, c], [f]);
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ kind: 'note', a: 'n1', b: 'c1' });
+  });
+
+  test('chat x chat in same frame does not produce term peer link', () => {
+    const f = frame('f1', { x: 0, y: 0, width: 500, height: 500 });
+    const c1 = tile('c1', 'chat', { x: 50, y: 50 });
+    const c2 = tile('c2', 'chat', { x: 200, y: 50 });
+    const links = frameLinks([c1, c2], [f]);
+    const termLinks = links.filter((l) => l.kind === 'term');
+    expect(termLinks).toHaveLength(0);
+  });
+
+  test('note linked to both term and chat produces two note links', () => {
+    const f = frame('f1', { x: 0, y: 0, width: 600, height: 600 });
+    const n = tile('n1', 'note', { x: 50, y: 50 });
+    const t = tile('t1', 'term', { x: 200, y: 50 });
+    const c = tile('c1', 'chat', { x: 350, y: 50 });
+    const links = frameLinks([n, t, c], [f]);
+    const noteLinks = links.filter((l) => l.kind === 'note');
+    expect(noteLinks).toHaveLength(2);
+  });
+
+  test('term x term peer links still produced alongside chat', () => {
+    const f = frame('f1', { x: 0, y: 0, width: 600, height: 600 });
+    const t1 = tile('t1', 'term', { x: 50, y: 50 });
+    const t2 = tile('t2', 'term', { x: 200, y: 50 });
+    const c = tile('c1', 'chat', { x: 350, y: 50 });
+    const links = frameLinks([t1, t2, c], [f]);
+    const termLinks = links.filter((l) => l.kind === 'term');
+    expect(termLinks).toHaveLength(1);
+    expect(termLinks[0]).toMatchObject({ kind: 'term', a: 't1', b: 't2' });
+  });
+
+  test('headless chat excluded from note links', () => {
+    const f = frame('f1', { x: 0, y: 0, width: 500, height: 500 });
+    const n = tile('n1', 'note', { x: 50, y: 50 });
+    const c = tile('c1', 'chat', { x: 200, y: 50 }, { orchWorker: true });
+    const links = frameLinks([n, c], [f]);
+    expect(links).toHaveLength(0);
   });
 });

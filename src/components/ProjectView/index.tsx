@@ -36,6 +36,7 @@ import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { useProjectView } from '~/usecase/hooks/useProjectView';
 import { useRemoteTiles } from '~/usecase/hooks/useRemoteTiles';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
+import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
 import { visiblePanels } from '~/usecase/util/dockLayout';
 import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { dockerAvailable } from '~/adapter/docker/docker.client';
@@ -437,10 +438,12 @@ const ProjectView = () => {
       if (tiles.some((t) => t.id === tileId)) {
         clearAlert(tileId);
         activateTile(tileId);
+        requestTileFocus(tileId);
         return;
       }
       if (!spaceId || !spaces.some((t) => t.id === spaceId)) return;
       pendingFocusTileId = tileId;
+      requestTileFocus(tileId);
       void switchSpace(spaceId);
     },
     [tiles, spaces, activateTile, switchSpace, addOrchBoard]

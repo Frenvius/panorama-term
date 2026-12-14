@@ -80,7 +80,11 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const { actions, spaces, activeSpaceId, fsBox, exiting, boards } = useTileHost();
   const { live, active, hidden, visible, selected, fullscreen, alert } = status;
   const { active: linkActive, target: linkTarget, linkedTerms } = link;
-  const unlink = tile.type === 'term' ? actions.unlinkTerm : actions.unlinkNote;
+  const unlink = tile.type === 'term'
+    ? actions.unlinkTerm
+    : tile.type === 'chat'
+      ? (tileId: string, noteId: string) => actions.unlinkNote(noteId, tileId)
+      : actions.unlinkNote;
   const {
     onSnap, onClose, onReveal, onLink, onCwd, onMove, onRename, onResize, onActivate,
     onSleep, onWake, onCopyNote, onCopyPath, onPasteNote, onNoteTitle, onOscTitle, onDuplicate, onFocusTile,

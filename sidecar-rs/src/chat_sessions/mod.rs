@@ -69,6 +69,8 @@ enum ClientFrame {
         #[serde(default, rename = "sessionId")]
         session_id: Option<String>,
         cwd: String,
+        #[serde(default, rename = "tileId")]
+        tile_id: Option<String>,
         #[serde(default)]
         selection: Option<SelectionWire>,
         #[serde(default)]
@@ -219,7 +221,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                     }
                 };
                 match frame {
-                    ClientFrame::Open { session_id, cwd, selection, resume, after_seq } => {
+                    ClientFrame::Open { session_id, cwd, tile_id, selection, resume, after_seq } => {
                         let Some(mgr) = manager() else {
                             send_error(&mut tx, "chat sessions unavailable".to_string()).await;
                             continue;
@@ -254,6 +256,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                         let request = OpenRequest {
                             session_id: parsed_id,
                             cwd: cwd_path,
+                            tile_id: tile_id.filter(|s| !s.is_empty()),
                             selection: parsed_selection,
                             resume: resume.map(|resume| (resume.provider, resume.provider_session_id)),
                             after_seq,

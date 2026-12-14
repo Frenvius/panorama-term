@@ -17,6 +17,7 @@ import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState
 export interface ChatOpenParams {
   sessionId?: string;
   cwd: string;
+  tileId?: string;
   selection?: ChatAgentSelection;
   resume?: { provider: ChatProvider; providerSessionId: string };
   focusSeq?: number;
@@ -220,6 +221,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
         type: 'open',
         sessionId: sessionIdRef.current ?? params.sessionId,
         cwd: params.cwd,
+        tileId: params.tileId,
         selection: params.selection,
         resume: params.resume,
         afterSeq: lastSeqRef.current > 0 ? lastSeqRef.current : undefined
