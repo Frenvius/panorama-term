@@ -333,7 +333,9 @@ fn discover(profile_id: &str) -> Result<Vec<String>, String> {
             Ok(models)
         }
         "antigravity" => {
-            let output = run_cmd(cli_command("agy", &["models"]))?;
+            let mut cmd = cli_command("agy", &["models"]);
+            cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+            let output = run_cmd(cmd)?;
             let models = parse_agy_models(&output);
             if models.is_empty() {
                 return Err("empty output from agy models".into());
