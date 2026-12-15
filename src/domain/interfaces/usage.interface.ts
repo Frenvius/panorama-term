@@ -18,6 +18,7 @@ export interface AccountUsage {
 
 export interface ProviderUsage {
   error: string | null;
+  seenAt: number | null;
   others: AccountUsage[];
   windows: UsageWindow[];
   provider: UsageProvider;

@@ -11,10 +11,15 @@ import { listAccounts } from '~/adapter/accounts/accounts.client';
 import { codexUsageConverter, claudeUsageConverter, antigravityUsageConverter } from '~/usecase/converter/usage.converter';
 
 const POLL_MS = 300000;
+const BACKOFF_MS = 600000;
 const SYSTEM_ACCOUNT = 'system';
 const AGY_PREF_PREFIX = 'usage:antigravity:';
 
 type ClaudeCodexProvider = 'claude' | 'codex';
+type FetchedUsage = Pick<AccountUsage, 'error' | 'seenAt' | 'windows'>;
+
+const lastGood = new Map<string, { windows: UsageWindow[]; at: number }>();
+const backoffUntil = new Map<string, number>();
 
 const CONVERTERS: Record<UsageProvider, (data: any) => UsageWindow[]> = {
   claude: claudeUsageConverter,
@@ -63,6 +68,28 @@ const fetchWindows = async (provider: UsageProvider, id: string): Promise<UsageW
   return CONVERTERS[provider](data);
 };
 
+const fallbackUsage = (key: string, error: string): FetchedUsage => {
+  const cached = lastGood.get(key);
+  if (!cached || error === 'signed-out') return { error, windows: [], seenAt: null };
+  return { error: null, windows: expireWindows(cached.windows), seenAt: cached.at };
+};
+
+const fetchWithFallback = async (provider: ClaudeCodexProvider, id: string): Promise<FetchedUsage> => {
+  const key = `${provider}:${id}`;
+  if ((backoffUntil.get(key) ?? 0) > Date.now()) return fallbackUsage(key, 'rate-limited');
+  try {
+    const windows = await fetchWindows(provider, id);
+    lastGood.set(key, { windows, at: Date.now() });
+    backoffUntil.delete(key);
+    return { error: null, windows, seenAt: null };
+  } catch (e) {
+    const message = String(e);
+    const rateLimited = message.includes('429');
+    if (rateLimited) backoffUntil.set(key, Date.now() + BACKOFF_MS);
+    return fallbackUsage(key, rateLimited ? 'rate-limited' : message);
+  }
+};
+
 const pushSnapshot = async (provider: UsageProvider, primaryAccId: string, windows: UsageWindow[]): Promise<void> => {
   await reportUsage({
     agent: provider,
@@ -90,26 +117,20 @@ const loadClaudeCodex = async (provider: ClaudeCodexProvider, reply: AccountList
   }
 
   const results = await Promise.all(
-    accounts.map(async (a): Promise<AccountUsage> => {
-      try {
-        const windows = await fetchWindows(provider, a.id);
-        return { id: a.id, label: a.label, error: null, windows, seenAt: null };
-      } catch (e) {
-        return { id: a.id, label: a.label, error: String(e), windows: [], seenAt: null };
-      }
-    })
+    accounts.map(async (a): Promise<AccountUsage> => ({ id: a.id, label: a.label, ...(await fetchWithFallback(provider, a.id)) }))
   );
 
   const primary = results.find((r) => r.id === pid) ?? results[0];
   const others = results.filter((r) => r.id !== pid);
 
-  if (primary) {
+  if (primary && primary.seenAt === null) {
     void pushSnapshot(provider, pid, primary.windows).catch(() => {});
   }
 
   return {
     provider,
     error: primary?.error ?? null,
+    seenAt: primary?.seenAt ?? null,
     windows: primary?.windows ?? [],
     others,
     accountLabel: others.length > 0 ? primLabel : null
@@ -142,6 +163,7 @@ const loadAntigravity = async (reply: AccountListReply | null): Promise<Provider
 
   return {
     provider: 'antigravity',
+    seenAt: null,
     error: primaryError,
     windows: primaryWindows,
     others,

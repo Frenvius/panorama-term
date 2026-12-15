@@ -5,7 +5,8 @@ export const PROVIDER_NAMES = { codex: 'Codex', claude: 'Claude', antigravity: '
 export const ERROR_TEXT: Record<string, string> = {
   'no-data': 'No data yet',
   'signed-out': 'Sign in to see usage',
-  unsupported: 'Update the CLI to see usage'
+  unsupported: 'Update the CLI to see usage',
+  'rate-limited': 'Rate limited, retrying in a few minutes'
 };
 
 export const WINDOW_TITLES: Record<string, string> = { weekly: 'Weekly', session: 'Session', fable: 'Fable weekly' };
