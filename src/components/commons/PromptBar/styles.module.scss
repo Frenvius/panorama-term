@@ -478,6 +478,25 @@ $accent: #d97757;
   transition: width 0.2s ease;
 }
 
+.meterButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  transition: background 0.1s ease;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: var(--hover-1);
+  }
+}
+
 .progressLabel {
   line-height: 1;
   font-variant-numeric: tabular-nums;

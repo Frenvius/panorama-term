@@ -1,4 +1,3 @@
-import type { ContextLevel } from '~/usecase/util/contextLevel';
 import type { PromptBarSource } from '~/domain/interfaces/promptBar.interface';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
@@ -15,11 +14,13 @@ import { usePromptEditor } from '~/usecase/hooks/usePromptEditor';
 import { KimiLogo, PiLogo, CodexLogo, OpenCodeLogo, AntigravityLogo, GenericAgentLogo } from '~/components/commons/AgentIcons';
 import { contextLevel } from '~/usecase/util/contextLevel';
 import { placeCaretAtEnd } from './editor';
+import { LEVEL_COLOR } from './constants';
 
 import ModelMenu from './ModelMenu';
 import ModelPicker from './ModelPicker';
 import Suggest from './Suggest';
 import Magnifier from './Magnifier';
+import ContextPanel from './ContextPanel';
 
 import styles from './styles.module.scss';
 
@@ -41,13 +42,6 @@ const MODE_CLASS: Record<string, string> = {
   default: ''
 };
 
-const LEVEL_COLOR: Record<ContextLevel, string> = {
-  fresh: '#22c55e',
-  warm: '#eab308',
-  heavy: '#f97316',
-  critical: '#ef4444'
-};
-
 const formatCost = (v: number): string => {
   if (v > 0 && v < 0.01) return '<$0.01';
   if (v >= 1000) return `$${(v / 1000).toFixed(1)}k`;
@@ -65,6 +59,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
   const [permissionMenu, setPermissionMenu] = React.useState(false);
   const [accountMenu, setAccountMenu] = React.useState(false);
   const [shellsOpen, setShellsOpen] = React.useState(false);
+  const [contextOpen, setContextOpen] = React.useState(false);
   const [coverSize, setCoverSize] = React.useState({ tile: 0, natural: 0 });
 
   const barRef = React.useRef<HTMLDivElement>(null);
@@ -73,6 +68,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
   const effortRef = React.useRef<HTMLDivElement>(null);
   const permissionRef = React.useRef<HTMLDivElement>(null);
   const accountRef = React.useRef<HTMLDivElement>(null);
+  const contextRef = React.useRef<HTMLDivElement>(null);
 
   const shells = state.shells ?? [];
   const subagents = state.subagents ?? [];
@@ -96,6 +92,10 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
       || (state.accounts?.length ?? 0) > 1
       || (footerExtra != null && state.extrasVisible === true)
   );
+
+  const meterFill = state.progress != null
+    ? { width: `${Math.min(100, Math.max(0, state.progress))}%`, background: LEVEL_COLOR[contextLevel(state.progress, state.contextTokens)] }
+    : undefined;
 
   const sending = state.sendingCount ?? 0;
   const hintLine =
@@ -126,16 +126,17 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
   shiftPxRef.current = actions.onShiftPx;
 
   React.useEffect(() => {
-    if (!modelMenu && !effortMenu && !permissionMenu && !accountMenu) return;
+    if (!modelMenu && !effortMenu && !permissionMenu && !accountMenu && !contextOpen) return;
     const onDown = (e: MouseEvent) => {
       if (!modelRef.current?.contains(e.target as Node)) setModelMenu(false);
       if (!effortRef.current?.contains(e.target as Node)) setEffortMenu(false);
       if (!permissionRef.current?.contains(e.target as Node)) setPermissionMenu(false);
       if (!accountRef.current?.contains(e.target as Node)) setAccountMenu(false);
+      if (!contextRef.current?.contains(e.target as Node)) setContextOpen(false);
     };
     window.addEventListener('mousedown', onDown, true);
     return () => window.removeEventListener('mousedown', onDown, true);
-  }, [modelMenu, effortMenu, permissionMenu, accountMenu]);
+  }, [modelMenu, effortMenu, permissionMenu, accountMenu, contextOpen]);
 
   React.useEffect(() => {
     if (!state.hideActive) return;
@@ -206,6 +207,11 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
   const togglePermissionMenu = () => setPermissionMenu((o) => !o);
   const toggleAccountMenu = () => setAccountMenu((o) => !o);
   const toggleShells = () => setShellsOpen((o) => !o);
+  const toggleContext = () => setContextOpen((o) => !o);
+  const compactContext = () => {
+    setContextOpen(false);
+    actions.compact?.();
+  };
   const restore = () => actions.restore?.();
 
   const pickModel = (id: string) => {
@@ -445,16 +451,37 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
                         <span className={styles.chipLabel}>{formatCost(state.costUsd)}</span>
                       </span>
                     )}
-                    {state.progress != null && (
+                    {state.progress != null && !state.contextDetail && (
                       <>
                         <span className={styles.track}>
-                          <span
-                            className={styles.fill}
-                            style={{ width: `${Math.min(100, Math.max(0, state.progress))}%`, background: LEVEL_COLOR[contextLevel(state.progress, state.contextTokens)] }}
-                          />
+                          <span className={styles.fill} style={meterFill} />
                         </span>
                         <span className={styles.progressLabel}>{state.progress}%</span>
                       </>
+                    )}
+                    {state.progress != null && state.contextDetail && (
+                      <div className={styles.chipWrap} ref={contextRef}>
+                        <button
+                          type="button"
+                          aria-expanded={contextOpen}
+                          aria-label="Context details"
+                          className={styles.meterButton}
+                          onClick={toggleContext}
+                        >
+                          <span className={styles.track}>
+                            <span className={styles.fill} style={meterFill} />
+                          </span>
+                          <span className={styles.progressLabel}>{state.progress}%</span>
+                        </button>
+                        {contextOpen && (
+                          <ContextPanel
+                            progress={state.progress}
+                            costUsd={state.costUsd ?? null}
+                            detail={state.contextDetail}
+                            onCompact={actions.compact ? compactContext : undefined}
+                          />
+                        )}
+                      </div>
                     )}
                   </span>
                 )}

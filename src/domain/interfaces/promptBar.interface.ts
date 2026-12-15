@@ -64,6 +64,22 @@ export interface PromptBarOverlay {
   inputTop: number | null;
 }
 
+export interface PromptBarTurnUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface PromptBarContextDetail {
+  turns: number;
+  usedTokens: number;
+  compactions: number;
+  compacting: boolean;
+  windowTokens: number | null;
+  lastTurn: PromptBarTurnUsage | null;
+}
+
 export interface PromptBarState {
   placeholder?: string;
   hint?: string;
@@ -99,6 +115,7 @@ export interface PromptBarState {
   progress?: number;
   contextTokens?: number;
   costUsd?: number | null;
+  contextDetail?: PromptBarContextDetail;
   accounts?: PromptBarAccountOption[];
   currentAccount?: string | null;
   extrasVisible?: boolean;
@@ -106,6 +123,7 @@ export interface PromptBarState {
 
 export interface PromptBarActions {
   submit?: (text: string, images: string[]) => Promise<void> | void;
+  compact?: () => void;
   escape?: () => boolean;
   rewind?: () => boolean;
   sigint?: () => void;

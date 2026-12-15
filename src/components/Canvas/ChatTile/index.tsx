@@ -456,6 +456,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     chatState,
     pendingPermissionId,
     lastCost,
+    compacting,
     cwd: tile.cwd ?? '',
     send: sendMessage,
     compact: compactChat,

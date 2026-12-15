@@ -50,6 +50,7 @@ interface UseChatPromptSourceParams {
   chatState: ChatStateFold;
   pendingPermissionId: string | null;
   lastCost: number | null;
+  compacting: boolean;
   cwd: string;
   send: (text: string, images: string[]) => boolean;
   compact: () => boolean;
@@ -84,6 +85,7 @@ export const useChatPromptSource = ({
   chatState,
   pendingPermissionId,
   lastCost,
+  compacting,
   cwd,
   send,
   compact,
@@ -184,10 +186,32 @@ export const useChatPromptSource = ({
     : PROVIDER_ORDER.map((p) => ({ provider: p, label: PROVIDER_LABEL[p], models: [] }));
 
   const context = chatState.context;
-  const progress = context?.window_tokens ? Math.min(100, Math.round((context.used_tokens / context.window_tokens) * 100)) : undefined;
   const windowTokens = context?.window_tokens ?? model?.contextWindow ?? null;
+  const progress = context && windowTokens ? Math.min(100, Math.round((context.used_tokens / windowTokens) * 100)) : undefined;
   const windowLabel = windowTokens ? contextWindowLabel(windowTokens) : undefined;
   const modelName = model?.label ?? modelId ?? 'Model';
+  const lastUsage = chatState.lastUsage;
+  const contextDetail = context
+    ? {
+        compacting,
+        turns: chatState.turnCount,
+        windowTokens,
+        usedTokens: context.used_tokens,
+        compactions: chatState.compactions,
+        lastTurn: lastUsage
+          ? {
+              input: lastUsage.input_tokens,
+              output: lastUsage.output_tokens,
+              cacheRead: lastUsage.cache_read_tokens,
+              cacheWrite: lastUsage.cache_write_tokens
+            }
+          : null
+      }
+    : undefined;
+
+  const compactNow = () => {
+    compact();
+  };
 
   const pickModel = (providerId: string, modelId: string | null) => {
     changeSelection({ provider: providerId as ChatProvider, model: modelId });
@@ -246,12 +270,14 @@ export const useChatPromptSource = ({
       progress,
       contextTokens: context?.used_tokens,
       costUsd: lastCost,
+      contextDetail,
       accounts: accounts.map((a) => ({ id: a.id, label: a.label, isDefault: a.isDefault })),
       currentAccount
     },
     actions: {
       submit,
       escape,
+      compact: provider?.compact ? compactNow : undefined,
       setEffort: (id: string) => changeSelection({ effort: id as ChatEffort }),
       setPermissionMode: (mode: string) => changeSelection({ permissionMode: mode as ChatPermissionMode }),
       cyclePermission: () => changeSelection({ permissionMode: cycleModes[(cycleModes.indexOf(selection.permissionMode) + 1) % cycleModes.length] }),

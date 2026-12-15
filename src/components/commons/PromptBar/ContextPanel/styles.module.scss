@@ -1,0 +1,195 @@
+.panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 240px;
+  padding: 12px;
+  color: var(--text-1);
+  font-size: 11px;
+  cursor: default;
+  user-select: text;
+  background: var(--surface-2);
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  box-shadow: var(--shadow-pop);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.level {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.levelDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.figure {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.percent {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.tokens {
+  font-family: 'Hack', ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.of {
+  color: var(--text-dim);
+}
+
+.gauge {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  background: var(--border-2);
+  border-radius: 3px;
+}
+
+.gaugeFill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+
+.mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--surface-2);
+}
+
+.caption {
+  margin-top: -4px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-2);
+}
+
+.sectionHead {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 2px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sectionValue {
+  font-family: 'Hack', ui-monospace, monospace;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.stack {
+  display: flex;
+  height: 4px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  background: var(--border-2);
+  border-radius: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rowLabel {
+  flex: 1;
+  color: var(--text-muted);
+}
+
+.rowValue {
+  font-family: 'Hack', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.swCache {
+  background: #5b7fb8;
+}
+
+.swWrite {
+  background: #8b6fc9;
+}
+
+.swInput {
+  background: #3fb6a8;
+}
+
+.swOutput {
+  background: #d9a24a;
+}
+
+.compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  color: var(--text-1);
+  font-size: 11px;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  transition: background 0.1s ease;
+
+  &:hover:not(:disabled) {
+    background: var(--hover-1);
+  }
+
+  &:disabled {
+    color: var(--text-dim);
+    cursor: default;
+  }
+}

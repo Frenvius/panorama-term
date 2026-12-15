@@ -374,6 +374,9 @@ export interface ChatStateFold {
   subagents: ChatSubagent[];
   shells: ChatShell[];
   suggestion: string | null;
+  lastUsage: ChatUsage | null;
+  turnCount: number;
+  compactions: number;
 }
 
 export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
@@ -382,8 +385,18 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
   let subagents: ChatSubagent[] = [];
   let shells: ChatShell[] = [];
   let suggestion: string | null = null;
+  let lastUsage: ChatUsage | null = null;
+  let turnCount = 0;
+  let compactions = 0;
   for (const event of events) {
     switch (event.type) {
+      case 'turn_completed':
+        turnCount += 1;
+        if (event.usage) lastUsage = event.usage;
+        break;
+      case 'compacted':
+        compactions += 1;
+        break;
       case 'commands_available':
         commands = event.commands;
         break;
@@ -406,7 +419,7 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
         break;
     }
   }
-  return { commands, context, subagents, shells, suggestion };
+  return { commands, context, subagents, shells, suggestion, lastUsage, turnCount, compactions };
 };
 
 export const subagentEvents = (events: ChatSessionEvent[], parentId: string): ChatSessionEvent[] =>
