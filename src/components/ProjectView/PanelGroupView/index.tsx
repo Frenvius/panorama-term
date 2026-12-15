@@ -52,6 +52,7 @@ import ErrorBoundary from '~/components/commons/ErrorBoundary';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
 import { fitCells, TERM_ROW_PX } from '~/usecase/util/termGrid';
 import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
+import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { PiLogo, KimiLogo, CodexLogo, OpenCodeLogo, GenericAgentLogo, AntigravityLogo } from '~/components/commons/AgentIcons';
 
@@ -168,6 +169,14 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     }
     return groupTiles[0] ?? null;
   }, [group.activeTileId, group.tileIds, tileMap, groupTiles]);
+
+  const isFocusedRef = React.useRef(isFocused);
+  isFocusedRef.current = isFocused;
+  const activeChatId = activeTile?.type === 'chat' ? activeTile.id : null;
+
+  React.useEffect(() => {
+    if (activeChatId && isFocusedRef.current) requestTileFocus(activeChatId);
+  }, [activeChatId]);
 
   const termTiles = React.useMemo(() => groupTiles.filter((t) => t.type === 'term' && !t.dormant), [groupTiles]);
 
