@@ -119,7 +119,10 @@ pub enum Frame {
         session_id: String,
     },
     #[serde(rename = "new_chat")]
-    NewChat,
+    NewChat {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -807,13 +810,48 @@ impl ChatSessions {
         Ok(new_id)
     }
 
-    pub fn request_new_chat(&self, session_id: SessionId) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.sessions.contains_key(&session_id) {
-            return Err(format!("session not found: {session_id}"));
-        }
-        self.broadcast_locked(&inner, session_id, Frame::NewChat);
-        Ok(())
+    pub fn start_fresh(self: &Arc<Self>, old: SessionId, tile_id: Option<String>) -> Result<SessionId, String> {
+        let new_id = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let old_session = inner
+                .sessions
+                .get(&old)
+                .cloned()
+                .ok_or_else(|| format!("session not found: {old}"))?;
+            let new_id = SessionId::new();
+            let session = Session {
+                id: new_id,
+                provider: old_session.provider,
+                cwd: old_session.cwd.clone(),
+                title: String::new(),
+                provider_session_id: None,
+                model: old_session.model.clone(),
+                account: old_session.account.clone(),
+                effort: old_session.effort,
+                permission_mode: old_session.permission_mode,
+                parked_threads: Vec::new(),
+                fast: old_session.fast,
+                commands: Vec::new(),
+                context: None,
+                subagents: Vec::new(),
+                shells: Vec::new(),
+                created_at: unix_timestamp(),
+                status: SessionStatus::Idle,
+            };
+            inner.sessions.insert(new_id, session.clone());
+            self.send_store(StoreCommand::CreateSession(session));
+            if let Some(tid) = tile_id {
+                inner.tile_ids.insert(new_id, tid);
+            }
+            inner
+                .channels
+                .entry(new_id)
+                .or_insert_with(|| broadcast::channel(CHANNEL_CAPACITY).0);
+            self.broadcast_locked(&inner, old, Frame::NewChat { session_id: new_id.to_string() });
+            new_id
+        };
+        let _ = self.stop(old);
+        Ok(new_id)
     }
 
     pub fn delete_session(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
@@ -3388,5 +3426,41 @@ mod tests {
         )
         .unwrap();
         assert!(!mgr.busy());
+    }
+
+    #[test]
+    fn start_fresh_copies_selection_and_returns_new_id() {
+        let dir = temp_data_dir("start-fresh");
+        let mgr = ChatSessions::open_with_starter(
+            dir.clone(),
+            Arc::new(|_, _, _| Err(DriverError::Unavailable("unused".into()))),
+        )
+        .unwrap();
+        let outcome = mgr
+            .open(OpenRequest {
+                session_id: None,
+                cwd: dir.join("cwd"),
+                tile_id: None,
+                selection: Some(AgentSelection {
+                    provider: Provider::Claude,
+                    account: None,
+                    model: Some("claude-test".to_string()),
+                    effort: None,
+                    permission_mode: PermissionMode::Ask,
+                    fast: false,
+                }),
+                resume: None,
+                after_seq: None,
+            })
+            .unwrap();
+        let old_id = outcome.session.id;
+        let new_id = mgr.start_fresh(old_id, None).unwrap();
+        assert_ne!(old_id, new_id);
+        let sessions = mgr.list();
+        assert!(sessions.iter().any(|s| s.id == new_id));
+        let new_session = sessions.iter().find(|s| s.id == new_id).unwrap();
+        assert_eq!(new_session.provider, Provider::Claude);
+        assert_eq!(new_session.model, Some("claude-test".to_string()));
+        assert_eq!(new_session.cwd, dir.join("cwd"));
     }
 }

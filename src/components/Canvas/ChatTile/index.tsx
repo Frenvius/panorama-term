@@ -68,8 +68,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [tile.cwd, tile.id]
   );
 
-  const newChatRef = React.useRef<() => void>(() => undefined);
-  const onNewChat = React.useCallback(() => newChatRef.current(), []);
+  const newChatRef = React.useRef<(sessionId: string) => void>(() => undefined);
+  const onNewChat = React.useCallback((sessionId: string) => newChatRef.current(sessionId), []);
 
   const onChatEvents = React.useCallback(
     (events: ChatSessionEvent[]) => {
@@ -394,7 +394,15 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     onPatchTile({ chatSessionId: undefined, autoTitle: undefined, ...CLEAR_RESUME });
     restart({ cwd: tile.cwd ?? '', selection });
   }, [onPatchTile, restart, tile.cwd, selection]);
-  newChatRef.current = newChat;
+
+  const adoptSession = React.useCallback(
+    (sessionId: string) => {
+      onPatchTile({ chatSessionId: sessionId, autoTitle: undefined, ...CLEAR_RESUME });
+      restart({ cwd: tile.cwd ?? '', selection, sessionId });
+    },
+    [onPatchTile, restart, tile.cwd, selection]
+  );
+  newChatRef.current = adoptSession;
 
   const changeCwd = React.useCallback(
     (cwd: string) => {

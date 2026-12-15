@@ -936,6 +936,9 @@ mod tests {
 
     #[test]
     fn new_chat_server_frame_matches_the_ts_wire_shape() {
-        assert_eq!(serde_json::to_value(Frame::NewChat).unwrap(), json!({"type": "new_chat"}));
+        assert_eq!(
+            serde_json::to_value(Frame::NewChat { session_id: "abc".into() }).unwrap(),
+            json!({"type": "new_chat", "sessionId": "abc"})
+        );
     }
 }

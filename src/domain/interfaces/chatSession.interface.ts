@@ -292,6 +292,7 @@ export interface ChatForkedFrame {
 
 export interface ChatNewChatFrame {
   type: 'new_chat';
+  sessionId: string;
 }
 
 export type ChatServerFrame =

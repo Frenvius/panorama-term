@@ -1776,13 +1776,59 @@ async fn accounts_call(cmd: &str, body: Value) -> Result<Value, String> {
     Err(v["error"]["message"].as_str().unwrap_or("accounts error").to_string())
 }
 
+async fn set_tile_chat_session(tile_id: &str, session_id: &str) -> Result<(), String> {
+    let index = crate::service_bridge::call("store_read", json!({"name": "spaces.json"}))
+        .await
+        .map_err(|_| "open this chat on the desktop first".to_string())?;
+    let order: Vec<String> = index["order"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    if order.is_empty() {
+        return Err("open this chat on the desktop first".to_string());
+    }
+    for space_id in &order {
+        let name = format!("spaces/{space_id}.json");
+        let mut space_data = match crate::service_bridge::call("store_read", json!({"name": &name})).await {
+            Ok(v) if v.is_object() => v,
+            _ => continue,
+        };
+        let has_tile = space_data["state"]["tiles"]
+            .as_array()
+            .is_some_and(|tiles| tiles.iter().any(|t| t["id"].as_str() == Some(tile_id)));
+        if !has_tile {
+            continue;
+        }
+        if let Some(tiles) = space_data["state"]["tiles"].as_array_mut() {
+            for tile in tiles.iter_mut() {
+                if tile["id"].as_str() != Some(tile_id) {
+                    continue;
+                }
+                tile["chatSessionId"] = json!(session_id);
+                if let Some(obj) = tile.as_object_mut() {
+                    obj.remove("autoTitle");
+                    obj.remove("chatResumeProvider");
+                    obj.remove("chatResumeId");
+                }
+                break;
+            }
+        }
+        crate::service_bridge::call(
+            "store_write",
+            json!({"name": name, "value": space_data, "origin": serde_json::Value::Null}),
+        )
+        .await?;
+        return Ok(());
+    }
+    Err("open this chat on the desktop first".to_string())
+}
+
 fn run_slash_command(
     mgr: &Arc<crate::chat_sessions::ChatSessions>,
     session_id: chat_session::SessionId,
     text: &str,
 ) -> Result<bool, String> {
     match text.trim() {
-        "/new" | "/clear" => mgr.request_new_chat(session_id).map(|_| true),
         "/compact" => mgr.compact(session_id).map(|_| true),
         _ => Ok(false),
     }
@@ -1975,6 +2021,14 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             if let Some(session_id) = native_chat_target(tile_id, subs).await? {
                 let mgr = crate::chat_sessions::manager()
                     .ok_or_else(|| "chat sessions unavailable".to_string())?;
+                if matches!(text.trim(), "/new" | "/clear") {
+                    let old_cwd = mgr.list().iter().find(|s| s.id == session_id).map(|s| s.cwd.to_string_lossy().into_owned());
+                    let new_id = mgr.start_fresh(session_id, Some(tile_id.to_string()))?;
+                    let new_id_str = new_id.to_string();
+                    set_tile_chat_session(tile_id, &new_id_str).await?;
+                    follow_native_session(subs, tile_id, &new_id_str, old_cwd.as_deref());
+                    return Ok(json!({}));
+                }
                 if run_slash_command(&mgr, session_id, &text)? {
                     return Ok(json!({}));
                 }
