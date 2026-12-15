@@ -2,6 +2,7 @@ import React from 'react';
 import type { EditorView } from '@codemirror/view';
 import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import { Group, Power, LayoutGrid, StickyNote, SquareDashed, SquareTerminal, LayoutDashboard } from 'lucide-react';
 
 import { getPref, setPref } from '~/usecase/util/prefs';
@@ -191,7 +192,7 @@ const Canvas = () => {
     });
     const unsubOpenTerm = onOpenTerminalRequest(({ tileId, cwd, command }) => {
       requestTileRestartOnMount(tileId, command);
-      openRemoteTile(tileId, cwd ?? '');
+      openRemoteTile({ t: 'tile.open', tileId, cwd: cwd ?? '' });
     });
     const unsubAgent = onShowAgentRequest((req) => handleShowAgentRef.current(req));
     return () => { unsubBoard(); unsubWorker(); unsubNewBoard(); unsubOpenTerm(); unsubAgent(); };
@@ -293,9 +294,9 @@ const Canvas = () => {
   const fsTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const activated = React.useRef<Set<string>>(new Set());
 
-  const openPhoneTile = (id: string, cwd: string, group?: { id: string; title: string }, orchWorker?: boolean) => {
-    activated.current.add(id);
-    openRemoteTile(id, cwd, group, orchWorker);
+  const openPhoneTile = (request: TileOpenRequest) => {
+    activated.current.add(request.tileId);
+    openRemoteTile(request);
   };
   useRemoteTiles(openPhoneTile);
   useRemoteWake(wakeTile);
@@ -913,7 +914,7 @@ const Canvas = () => {
       return;
     }
     pendingFocusTileId = tileId;
-    openRemoteTile(tileId, cwd, group, true);
+    openRemoteTile({ t: 'tile.open', tileId, cwd, group, orchWorker: true });
   };
   handleShowWorkerRef.current = handleShowWorker;
 

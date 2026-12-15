@@ -138,7 +138,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
         tile.chatResumeProvider && tile.chatResumeId
           ? { provider: tile.chatResumeProvider, providerSessionId: tile.chatResumeId }
           : undefined,
-      selection: DEFAULT_SELECTION
+      selection: tile.chatProvider ? { ...DEFAULT_SELECTION, provider: tile.chatProvider } : DEFAULT_SELECTION
     });
     markTerminalLive(tile.id, true);
     return () => {

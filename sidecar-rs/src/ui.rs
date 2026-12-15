@@ -1,7 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use chat_session::{AgentSelection, PermissionMode, Provider};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
@@ -10,6 +11,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
 use super::{seed_agent_binding, sessions, write_input};
+use crate::chat_sessions::{OpenRequest, forget_tile_session, manager, note_tile_session};
 
 const AGENT_COMMANDS: &[(&str, &str, &str)] =
     &[("claude", "claude", "claude --resume"), ("codex", "codex", "codex resume")];
@@ -225,6 +227,55 @@ pub fn open_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> Result
     Ok(json!({ "tileId": tile_id }))
 }
 
+pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> Result<Value, String> {
+    if !Path::new(cwd).is_dir() {
+        return Err("folder not found".into());
+    }
+    let provider = match agent.unwrap_or("claude") {
+        "claude" => Provider::Claude,
+        "codex" => Provider::Codex,
+        _ => return Err("unknown agent".into()),
+    };
+    let resume_id = match resume {
+        None => None,
+        Some(id) if crate::orch::worker::valid_session_id(id) => Some(id.to_string()),
+        Some(_) => return Err("invalid session id".into()),
+    };
+    if channel().receiver_count() == 0 {
+        return Err("Panorama window is not open".into());
+    }
+    let mgr = manager().ok_or("chat sessions unavailable")?;
+    let tile_id = new_tile_id();
+    let outcome = mgr.open(OpenRequest {
+        session_id: None,
+        cwd: PathBuf::from(cwd),
+        tile_id: Some(tile_id.clone()),
+        selection: Some(AgentSelection {
+            provider,
+            account: None,
+            model: None,
+            effort: None,
+            permission_mode: PermissionMode::Auto,
+            fast: false,
+        }),
+        resume: resume_id.map(|id| (provider, id)),
+        after_seq: None,
+    })?;
+    let session_id = outcome.session.id;
+    note_tile_session(&tile_id, session_id);
+    let provider_name = match provider {
+        Provider::Claude => "claude",
+        Provider::Codex => "codex",
+        Provider::Antigravity => "antigravity",
+    };
+    let event = json!({
+        "t": "tile.open", "tileId": tile_id, "cwd": cwd,
+        "type": "chat", "chatSessionId": session_id.to_string(), "chatProvider": provider_name,
+    });
+    channel().send(event.to_string()).map_err(|_| "Panorama window is not open".to_string())?;
+    Ok(json!({ "tileId": tile_id, "sessionId": session_id.to_string() }))
+}
+
 pub fn rename_tile(tile_id: &str, title: &str) -> Result<Value, String> {
     let title: String = title.trim().chars().take(120).collect();
     let event = json!({ "t": "tile.rename", "tileId": tile_id, "title": title });
@@ -233,6 +284,7 @@ pub fn rename_tile(tile_id: &str, title: &str) -> Result<Value, String> {
 }
 
 pub fn close_tile(tile_id: &str) -> Result<Value, String> {
+    forget_tile_session(tile_id);
     let event = json!({ "t": "tile.close", "tileId": tile_id });
     channel().send(event.to_string()).map_err(|_| "Panorama window is not open".to_string())?;
     Ok(json!({}))
@@ -260,6 +312,14 @@ mod tests {
             json!({ "t": "tile.rename", "tileId": tile_id, "title": "é".repeat(120) }),
             json!({ "t": "tile.close", "tileId": tile_id }),
         ]);
+    }
+
+    #[test]
+    fn chat_open_validates_params() {
+        assert!(super::open_chat_tile("not/a/real/dir", Some("claude"), None).is_err());
+        assert!(super::open_chat_tile(".", Some("bash"), None).is_err());
+        assert!(super::open_chat_tile(".", Some("claude"), Some("bad id")).is_err());
+        assert!(super::open_chat_tile(".", Some("codex"), Some("a;rm -rf")).is_err());
     }
 
     #[test]

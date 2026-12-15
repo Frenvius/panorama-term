@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 
 import type { Tile, View, Frame, FrameMember, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { ChatProvider } from '~/domain/interfaces/chatSession.interface';
+import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import type { DropPlace } from '~/usecase/util/projectOrder';
 import type { ReorderPlan, FrameArrangement } from '~/usecase/util/reorderLayout';
 import type { Layout } from '~/usecase/util/layoutHistory';
@@ -440,12 +441,46 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
     []
   );
 
-  const openRemoteTile = React.useCallback(
-    (id: string, cwd: string, group?: { id: string; title: string }, orchWorker?: boolean) => {
-      if (!group) { placeTerm({ id, cwd, orchWorker }); return; }
-      placeGroupedTerm(id, cwd, group, orchWorker);
+  const placeChat = React.useCallback(
+    (seed: Pick<Tile, 'id' | 'cwd' | 'chatSessionId' | 'chatProvider' | 'chatResumeProvider' | 'chatResumeId'>, at?: { x: number; y: number }) => {
+      setView((v) => {
+        const cx = at ? at.x : (window.innerWidth / 2 - v.x) / v.k;
+        const cy = at ? at.y : ((window.innerHeight - TOOLBAR_HEIGHT) / 2 - v.y) / v.k;
+        setTiles((prev) => {
+          if (prev.some((tile) => tile.id === seed.id)) return prev;
+          const width = CHAT_WIDTH;
+          const height = CHAT_HEIGHT;
+          const tile: Tile = {
+            ...seed,
+            type: 'chat',
+            x: cx - width / 2,
+            y: cy - height / 2,
+            width,
+            height,
+            zIndex: prev.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1
+          };
+          const framePath = framesRef.current.find((f) => f.path && tileInFrame(f, tile))?.path;
+          const sibling = seed.cwd ? prev.find((t) => t.cwd === seed.cwd && t.workspacePath)?.workspacePath : undefined;
+          const project = framePath ?? sibling ?? (seed.cwd ? projectRootPath(seed.cwd) : undefined);
+          return [...prev, project ? { ...tile, folderPath: project, workspacePath: project } : tile];
+        });
+        return v;
+      });
     },
-    [placeTerm, placeGroupedTerm]
+    []
+  );
+
+  const openRemoteTile = React.useCallback(
+    (request: TileOpenRequest) => {
+      const { tileId, cwd, group, orchWorker, type, chatSessionId, chatProvider } = request;
+      if (type === 'chat') {
+        placeChat({ id: tileId, cwd, ...(chatSessionId ? { chatSessionId } : {}), ...(chatProvider ? { chatProvider } : {}) });
+        return;
+      }
+      if (!group) { placeTerm({ id: tileId, cwd, orchWorker }); return; }
+      placeGroupedTerm(tileId, cwd, group, orchWorker);
+    },
+    [placeTerm, placeGroupedTerm, placeChat]
   );
 
   const openAgentTile = React.useCallback(
@@ -509,34 +544,17 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
   }, []);
 
   const addChatTile = React.useCallback(
-    (at?: { x: number; y: number }, cwd?: string, resume?: { provider: ChatProvider; providerSessionId: string }, sessionId?: string) => {
-      setView((v) => {
-        const cx = at ? at.x : (window.innerWidth / 2 - v.x) / v.k;
-        const cy = at ? at.y : ((window.innerHeight - TOOLBAR_HEIGHT) / 2 - v.y) / v.k;
-        setTiles((prev) => {
-          const width = CHAT_WIDTH;
-          const height = CHAT_HEIGHT;
-          const tile: Tile = {
-            id: createId(),
-            type: 'chat',
-            x: cx - width / 2,
-            y: cy - height / 2,
-            width,
-            height,
-            ...(cwd ? { cwd } : {}),
-            ...(resume ? { chatResumeProvider: resume.provider, chatResumeId: resume.providerSessionId } : {}),
-            ...(sessionId ? { chatSessionId: sessionId } : {}),
-            zIndex: prev.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1
-          };
-          const framePath = framesRef.current.find((f) => f.path && tileInFrame(f, tile))?.path;
-          const sibling = cwd ? prev.find((t) => t.cwd === cwd && t.workspacePath)?.workspacePath : undefined;
-          const project = framePath ?? sibling ?? (cwd ? projectRootPath(cwd) : undefined);
-          return [...prev, project ? { ...tile, folderPath: project, workspacePath: project } : tile];
-        });
-        return v;
-      });
-    },
-    []
+    (at?: { x: number; y: number }, cwd?: string, resume?: { provider: ChatProvider; providerSessionId: string }, sessionId?: string) =>
+      placeChat(
+        {
+          id: createId(),
+          ...(cwd ? { cwd } : {}),
+          ...(resume ? { chatResumeProvider: resume.provider, chatResumeId: resume.providerSessionId } : {}),
+          ...(sessionId ? { chatSessionId: sessionId } : {})
+        },
+        at
+      ),
+    [placeChat]
   );
 
   const addFile = React.useCallback((cwd: string, filePath: string, type: 'code' | 'editor') => {

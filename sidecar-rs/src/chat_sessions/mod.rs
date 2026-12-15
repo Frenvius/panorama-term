@@ -3,7 +3,7 @@ mod idle_compact;
 mod manager;
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use std::collections::HashMap;
 
@@ -50,6 +50,31 @@ pub fn idle_compact_enabled(session_id: &SessionId) -> bool {
     prefs_path()
         .map(|path| load_prefs(&path).idle_compact.get(&session_id.to_string()).copied().unwrap_or(false))
         .unwrap_or(false)
+}
+
+static TILE_SESSIONS: OnceLock<Mutex<HashMap<String, SessionId>>> = OnceLock::new();
+
+fn tile_session_map() -> std::sync::MutexGuard<'static, HashMap<String, SessionId>> {
+    TILE_SESSIONS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn note_tile_session(tile_id: &str, session_id: SessionId) {
+    tile_session_map().insert(tile_id.to_string(), session_id);
+}
+
+pub fn forget_tile_session(tile_id: &str) {
+    tile_session_map().remove(tile_id);
+}
+
+pub fn tile_session(tile_id: &str) -> Option<SessionId> {
+    tile_session_map().get(tile_id).copied()
+}
+
+pub fn tile_sessions() -> Vec<(String, SessionId)> {
+    tile_session_map().iter().map(|(id, session)| (id.clone(), *session)).collect()
 }
 
 pub fn manager() -> Option<Arc<ChatSessions>> {
