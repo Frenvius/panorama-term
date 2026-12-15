@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -89,67 +90,99 @@ pub struct CommitMessageEntry {
     date: String,
 }
 
-fn git_output(command: &mut std::process::Command) -> Result<String, String> {
-    let out = command.output().map_err(|e| format!("git: {}", e))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if !stderr.is_empty() {
-            return Err(stderr);
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(90);
+// A process git leaves behind can inherit the output pipes and keep them open after git
+// exits; reading to EOF would then block forever, so the read stops shortly after exit.
+const PIPE_GRACE: Duration = Duration::from_secs(2);
+
+enum RunError {
+    Failed(String),
+    TimedOut,
+}
+
+struct PipeDrain {
+    buf: Arc<Mutex<Vec<u8>>>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> PipeDrain {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&buf);
+    let reader = std::thread::spawn(move || {
+        let Some(mut pipe) = pipe else { return };
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = pipe.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            sink.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]);
         }
-        return Err(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    });
+    PipeDrain { buf, reader }
+}
+
+fn collect_pipe(drain: PipeDrain, until: Instant) -> String {
+    while !drain.reader.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let bytes = std::mem::take(&mut *drain.buf.lock().unwrap_or_else(|e| e.into_inner()));
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn run_command(command: &mut std::process::Command, timeout: Duration) -> Result<String, RunError> {
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| RunError::Failed(format!("git: {}", e)))?;
+    let stdout = drain_pipe(child.stdout.take());
+    let stderr = drain_pipe(child.stderr.take());
+    let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_millis(2);
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| RunError::Failed(format!("git: {}", e)))? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            crate::kill_process_tree(child.id());
+            let _ = child.wait();
+            return Err(RunError::TimedOut);
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(100));
+    };
+    let until = Instant::now() + PIPE_GRACE;
+    let stdout = collect_pipe(stdout, until);
+    let stderr = collect_pipe(stderr, until).trim().to_string();
+    if status.success() {
+        return Ok(stdout);
+    }
+    Err(RunError::Failed(if stderr.is_empty() { stdout.trim().to_string() } else { stderr }))
+}
+
+fn git_output(command: &mut std::process::Command) -> Result<String, String> {
+    run_command(command, LOCAL_TIMEOUT).map_err(|e| match e {
+        RunError::Failed(message) => message,
+        RunError::TimedOut => format!("git timed out after {}s", LOCAL_TIMEOUT.as_secs()),
+    })
 }
 
 fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
     git_output(crate::hidden_command("git").arg("-C").arg(repo).args(args))
 }
 
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(90);
-
-fn drain_pipe<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    })
-}
-
 fn run_git_network(repo: &str, args: &[&str]) -> Result<String, String> {
-    let mut child = crate::hidden_command("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("git: {}", e))?;
-    let stdout = drain_pipe(child.stdout.take());
-    let stderr = drain_pipe(child.stderr.take());
-    let deadline = Instant::now() + NETWORK_TIMEOUT;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| format!("git: {}", e))? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            crate::kill_process_tree(child.id());
-            let _ = child.wait();
-            return Err(format!(
-                "git {} timed out after {}s. Check the remote and your SSH agent.",
-                args.first().copied().unwrap_or_default(),
-                NETWORK_TIMEOUT.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let stdout = String::from_utf8_lossy(&stdout.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr.join().unwrap_or_default()).trim().to_string();
-    if status.success() {
-        return Ok(stdout);
-    }
-    Err(if stderr.is_empty() { stdout.trim().to_string() } else { stderr })
+    let mut command = crate::hidden_command("git");
+    command.arg("-C").arg(repo).args(args);
+    run_command(&mut command, NETWORK_TIMEOUT).map_err(|e| match e {
+        RunError::Failed(message) => message,
+        RunError::TimedOut => format!(
+            "git {} timed out after {}s. Check the remote and your SSH agent.",
+            args.first().copied().unwrap_or_default(),
+            NETWORK_TIMEOUT.as_secs()
+        ),
+    })
 }
 
 fn run_git_without_editor(repo: &str, args: &[&str]) -> Result<String, String> {
@@ -637,26 +670,21 @@ pub async fn git_commit(
     if message.trim().is_empty() && !amend {
         return Err("Commit message is empty".into());
     }
-    let path = repo_root(&path)?;
-
-    if !files.is_empty() {
-        let mut cmd = crate::hidden_command("git");
-        cmd.arg("-C").arg(&path).arg("add").arg("--");
-        for f in &files {
-            cmd.arg(f);
+    crate::blocking(move || {
+        let path = repo_root(&path)?;
+        if !files.is_empty() {
+            let mut cmd = crate::hidden_command("git");
+            cmd.arg("-C").arg(&path).arg("add").arg("--").args(&files);
+            git_output(&mut cmd)?;
         }
-        let out = cmd.output().map_err(|e| format!("git: {}", e))?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        let mut args = vec!["commit", "-m", &message];
+        if amend {
+            args.push("--amend");
         }
-    }
-
-    let mut args = vec!["commit", "-m", &message];
-    if amend {
-        args.push("--amend");
-    }
-    run_git(&path, &args)?;
-    Ok(())
+        run_git(&path, &args)?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -665,17 +693,20 @@ pub async fn git_log_messages(
     limit: Option<u32>,
 ) -> Result<Vec<CommitMessageEntry>, String> {
     let n = limit.unwrap_or(20).to_string();
-    let out = run_git(
-        &path,
-        &[
-            "log",
-            "--format=%x1e%h%x1f%ad%x1f%B",
-            "--date=short",
-            "-n",
-            &n,
-        ],
-    )?;
-    Ok(parse_commit_entries(&out))
+    crate::blocking(move || {
+        let out = run_git(
+            &path,
+            &[
+                "log",
+                "--format=%x1e%h%x1f%ad%x1f%B",
+                "--date=short",
+                "-n",
+                &n,
+            ],
+        )?;
+        Ok(parse_commit_entries(&out))
+    })
+    .await
 }
 
 fn parse_log_rows(raw: &str) -> Vec<LogRow> {
@@ -705,38 +736,47 @@ fn parse_log_rows(raw: &str) -> Vec<LogRow> {
 #[tauri::command]
 pub async fn git_log_graph(path: String, limit: Option<u32>) -> Result<Vec<LogRow>, String> {
     let n = limit.unwrap_or(200).to_string();
-    let out = run_git(
-        &path,
-        &[
-            "log",
-            "--format=%x1e%h%x1f%p%x1f%an%x1f%cn%x1f%ad%x1f%D%x1f%B",
-            "--date=format:%Y-%m-%d %H:%M",
-            "-n",
-            &n,
-        ],
-    )?;
-    Ok(parse_log_rows(&out))
+    crate::blocking(move || {
+        let out = run_git(
+            &path,
+            &[
+                "log",
+                "--format=%x1e%h%x1f%p%x1f%an%x1f%cn%x1f%ad%x1f%D%x1f%B",
+                "--date=format:%Y-%m-%d %H:%M",
+                "-n",
+                &n,
+            ],
+        )?;
+        Ok(parse_log_rows(&out))
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn git_remote_url(path: String) -> Result<String, String> {
-    let names = remote_names(&path);
-    let name = if names.iter().any(|n| n == "origin") {
-        "origin".to_string()
-    } else {
-        names.into_iter().next().ok_or("no remote")?
-    };
-    Ok(run_git(&path, &["remote", "get-url", &name])?
-        .trim()
-        .to_string())
+    crate::blocking(move || {
+        let names = remote_names(&path);
+        let name = if names.iter().any(|n| n == "origin") {
+            "origin".to_string()
+        } else {
+            names.into_iter().next().ok_or("no remote")?
+        };
+        Ok(run_git(&path, &["remote", "get-url", &name])?
+            .trim()
+            .to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn git_unpushed_commits(path: String) -> Result<Vec<CommitMessageEntry>, String> {
-    let fmt = "--format=%x1e%h%x1f%ad%x1f%B";
-    let out = run_git(&path, &["log", "@{u}..HEAD", fmt, "--date=short"])
-        .or_else(|_| run_git(&path, &["log", "-n", "10", fmt, "--date=short"]))?;
-    Ok(parse_commit_entries(&out))
+    crate::blocking(move || {
+        let fmt = "--format=%x1e%h%x1f%ad%x1f%B";
+        let out = run_git(&path, &["log", "@{u}..HEAD", fmt, "--date=short"])
+            .or_else(|_| run_git(&path, &["log", "-n", "10", fmt, "--date=short"]))?;
+        Ok(parse_commit_entries(&out))
+    })
+    .await
 }
 
 fn track_counts(path: &str) -> (u32, u32) {
@@ -1215,7 +1255,7 @@ fn change_entries(repo: &str, rows: Vec<(String, String, String)>) -> Vec<FileCh
 
 #[tauri::command]
 pub async fn git_commit_files(path: String, commit: String) -> Result<Vec<FileChange>, String> {
-    Ok(change_entries(&path, commit_changes(&path, &commit)?))
+    crate::blocking(move || Ok(change_entries(&path, commit_changes(&path, &commit)?))).await
 }
 
 #[tauri::command]
@@ -1280,7 +1320,6 @@ fn working_file_diff(path: &str, file: &str, base: Option<String>) -> FileDiff {
     if old.len() > MAX_DIFF_BYTES || size > MAX_DIFF_BYTES {
         let head = fs::File::open(&full)
             .and_then(|f| {
-                use std::io::Read;
                 let mut buf = Vec::new();
                 f.take(8000).read_to_end(&mut buf).map(|_| buf)
             })
@@ -1577,12 +1616,16 @@ pub async fn git_unwatch_repo(root: String) {
 
 #[tauri::command]
 pub async fn git_rollback_file(path: String, file: String) -> Result<(), String> {
-    if run_git(&path, &["cat-file", "-e", &format!("HEAD:{}", file)]).is_ok() {
-        run_git(&path, &["checkout", "HEAD", "--", &file])?;
+    crate::blocking(move || rollback_file(&path, &file)).await
+}
+
+fn rollback_file(path: &str, file: &str) -> Result<(), String> {
+    if run_git(path, &["cat-file", "-e", &format!("HEAD:{}", file)]).is_ok() {
+        run_git(path, &["checkout", "HEAD", "--", file])?;
         return Ok(());
     }
-    let _ = run_git(&path, &["rm", "--cached", "--force", "--", &file]);
-    let full = PathBuf::from(&path).join(&file);
+    let _ = run_git(path, &["rm", "--cached", "--force", "--", file]);
+    let full = PathBuf::from(path).join(file);
     if full.is_dir() {
         fs::remove_dir_all(&full).map_err(|e| e.to_string())
     } else {
@@ -1592,17 +1635,21 @@ pub async fn git_rollback_file(path: String, file: String) -> Result<(), String>
 
 #[tauri::command]
 pub async fn git_add_ignore(path: String, pattern: String, local: bool) -> Result<(), String> {
+    crate::blocking(move || add_ignore(&path, &pattern, local)).await
+}
+
+fn add_ignore(path: &str, pattern: &str, local: bool) -> Result<(), String> {
     let file = if local {
-        let dir = run_git(&path, &["rev-parse", "--git-common-dir"])?;
+        let dir = run_git(path, &["rev-parse", "--git-common-dir"])?;
         let mut base = PathBuf::from(dir.trim());
         if base.is_relative() {
-            base = PathBuf::from(&path).join(base);
+            base = PathBuf::from(path).join(base);
         }
         let info = base.join("info");
         fs::create_dir_all(&info).map_err(|e| e.to_string())?;
         info.join("exclude")
     } else {
-        PathBuf::from(&path).join(".gitignore")
+        PathBuf::from(path).join(".gitignore")
     };
     let existing = fs::read_to_string(&file).unwrap_or_default();
     let line = format!("/{}", pattern.trim_start_matches('/'));
@@ -1639,6 +1686,17 @@ mod tests {
     use super::*;
 
     const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G'];
+
+    #[cfg(windows)]
+    #[test]
+    fn run_command_returns_when_a_leftover_child_holds_the_pipe() {
+        let mut command = crate::hidden_command("cmd");
+        command.args(["/C", "echo ready & start /B ping -n 15 127.0.0.1"]);
+        let started = Instant::now();
+        let out = run_command(&mut command, LOCAL_TIMEOUT).ok().unwrap_or_default();
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert!(out.contains("ready"));
+    }
 
     #[test]
     fn show_bytes_keeps_binary_content_intact() {
