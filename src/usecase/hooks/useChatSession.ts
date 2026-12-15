@@ -114,6 +114,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
   const stampsRef = React.useRef<TurnStamp[]>([]);
   const turnStartTimeRef = React.useRef<number | null>(null);
   const lastSeqRef = React.useRef(0);
+  const seenSeqsRef = React.useRef(new Set<number>());
   const pendingRef = React.useRef<ChatSessionEvent[]>([]);
   const rafRef = React.useRef<number | null>(null);
   const focusSeqRef = React.useRef<number | null>(null);
@@ -173,7 +174,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
             stampsRef.current = deriveStamps(frame.events);
             setStamps(stampsRef.current);
           } else {
-            const fresh = frame.events.filter((wire) => wire.seq == null || wire.seq > lastSeqRef.current);
+            const fresh = frame.events.filter((wire) => wire.seq == null || !seenSeqsRef.current.has(wire.seq));
             setEvents((prev) => fresh.map((wire) => wire.event).reduce(appendChatEvent, prev));
             const derived = deriveStamps(fresh);
             if (derived.length > 0) {
@@ -182,6 +183,8 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
             }
           }
           const seqFloor = frame.full ? 0 : lastSeqRef.current;
+          if (frame.full) seenSeqsRef.current = new Set();
+          frame.events.forEach((wire) => wire.seq != null && seenSeqsRef.current.add(wire.seq));
           lastSeqRef.current = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), seqFloor);
           setQueued(frame.queued);
           setQueue(frame.queue);
@@ -201,8 +204,9 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
           const fresh: ChatSessionEvent[] = [];
           for (const wire of frame.events) {
             if (wire.seq != null) {
-              if (wire.seq <= lastSeqRef.current) continue;
-              lastSeqRef.current = wire.seq;
+              if (seenSeqsRef.current.has(wire.seq)) continue;
+              seenSeqsRef.current.add(wire.seq);
+              lastSeqRef.current = Math.max(lastSeqRef.current, wire.seq);
             }
             fresh.push(wire.event);
           }
@@ -271,6 +275,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
       cancelPending();
       sessionIdRef.current = null;
       lastSeqRef.current = 0;
+      seenSeqsRef.current = new Set();
       stampsRef.current = [];
       setStamps([]);
       setEvents([]);
