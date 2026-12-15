@@ -5,6 +5,7 @@ export interface PtyReadyMessage {
   rows: number;
   resumeId: string | null;
   resumeAgent: string | null;
+  lastActivity?: number;
 }
 
 export interface TerminalRestart {

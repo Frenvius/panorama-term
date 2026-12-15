@@ -631,7 +631,7 @@ fn tile_snippet(session: &Session, agent: Option<&str>) -> Option<Value> {
     shell_snippet(session)
 }
 
-fn transcript_mtime_ms(binding: &Value) -> Option<u64> {
+pub(crate) fn transcript_mtime_ms(binding: &Value) -> Option<u64> {
     let session_id = binding["agentSessionId"].as_str()?;
     let agent = binding["agent"].as_str().unwrap_or("claude");
     let path = find_agent_transcript(agent, session_id, binding["cwd"].as_str())?;

@@ -1,5 +1,6 @@
 import type { AgentEvent } from '~/domain/interfaces/pty.interface';
 import type { ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
+import { getPref, setPref } from '~/usecase/util/prefs';
 import { shellSummary } from '~/usecase/util/shellSummary';
 
 export interface TileSnippet {
@@ -14,15 +15,54 @@ export interface TileActivity {
   busySince?: number;
   sessionId?: string;
   snippet?: TileSnippet;
+  model?: string;
 }
+
+const AT_KEY = 'panorama:tileActivityAt';
+const PERSIST_DEBOUNCE_MS = 1000;
+const PRUNE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+
+const loadPersistedAt = (): Map<string, number> => {
+  try {
+    const raw = getPref(AT_KEY);
+    if (!raw) return new Map();
+    const obj = JSON.parse(raw) as Record<string, number>;
+    return new Map(Object.entries(obj));
+  } catch {
+    return new Map();
+  }
+};
+
+const flushAt = (map: Map<string, TileActivity>): void => {
+  persistTimer = undefined;
+  const now = Date.now();
+  const out: Record<string, number> = {};
+  for (const [id, act] of map.entries()) {
+    if (act.at && now - act.at < PRUNE_AGE_MS) out[id] = act.at;
+  }
+  setPref(AT_KEY, JSON.stringify(out));
+};
+
+const scheduleFlushAt = (map: Map<string, TileActivity>): void => {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => flushAt(map), PERSIST_DEBOUNCE_MS);
+};
 
 const SNIPPET_MAX = 280;
 
 const listeners = new Set<() => void>();
-let activity = new Map<string, TileActivity>();
+const persistedAt = loadPersistedAt();
+let activity: Map<string, TileActivity> = (() => {
+  const m = new Map<string, TileActivity>();
+  for (const [id, at] of persistedAt.entries()) m.set(id, { at });
+  return m;
+})();
 
 const commit = (id: string, next: TileActivity): void => {
   activity = new Map(activity).set(id, next);
+  if (next.at !== undefined) scheduleFlushAt(activity);
   listeners.forEach((fn) => fn());
 };
 
@@ -33,6 +73,19 @@ export const getTileActivity = (): Map<string, TileActivity> => activity;
 export const subscribeTileActivity = (fn: () => void): (() => void) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
+};
+
+export const seedActivityAt = (id: string, at: number): void => {
+  const prev = activity.get(id);
+  if (prev?.at !== undefined && prev.at >= at) return;
+  commit(id, { ...prev, at });
+};
+
+export const reportModel = (id: string, model: string): void => {
+  const prev = activity.get(id);
+  if (prev?.model === model) return;
+  activity = new Map(activity).set(id, { ...prev, model });
+  listeners.forEach((fn) => fn());
 };
 
 export const reportAgent = (id: string, agent: string | null, busy: boolean): void => {

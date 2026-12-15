@@ -16,7 +16,7 @@ import { useChatSession } from '~/usecase/hooks/useChatSession';
 import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
 import { chatNotification } from '~/usecase/util/chatNotify';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
-import { reportChatEvent } from '~/usecase/util/tileActivity';
+import { reportChatEvent, reportModel } from '~/usecase/util/tileActivity';
 import { chatDiffStat, lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
 import { getBinding, matchCombo } from '~/usecase/util/keybindings';
 import { isTileWatching } from '~/usecase/util/tileWatch';
@@ -177,6 +177,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (restoredPrompt === null) return;
     controllerRef.current?.setPromptText(restoredPrompt.text);
   }, [restoredPrompt]);
+
+  React.useEffect(() => {
+    if (selection.model) reportModel(tile.id, selection.model);
+  }, [tile.id, selection.model]);
 
   const changeSelection = React.useCallback((patch: Partial<ChatAgentSelection>) => {
     setSelection((prev) => {

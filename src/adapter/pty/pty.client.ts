@@ -10,6 +10,7 @@ export interface PtyReadyInfo {
   rows: number;
   resumeId: string | null;
   resumeAgent: string | null;
+  lastActivity?: number;
 }
 
 export interface PtyConnectionParams {
@@ -96,7 +97,8 @@ export const openPtyConnection = (params: PtyConnectionParams, handlers: PtyHand
           cols: msg.cols,
           rows: msg.rows,
           resumeId: msg.resumeId,
-          resumeAgent: msg.resumeAgent
+          resumeAgent: msg.resumeAgent,
+          lastActivity: msg.lastActivity
         });
       else if (msg.t === 'exit') handlers.onExit();
       else if (msg.t === 'error') handlers.onNotify('Terminal', msg.msg);

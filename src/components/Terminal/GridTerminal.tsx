@@ -20,7 +20,7 @@ import { mergeClaudeState } from '~/usecase/util/claudeState';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
 import { resumeCommand } from '~/usecase/util/agentHistory';
 import { emitPromptRestore } from '~/usecase/util/promptRestore';
-import { reportAgentEvent, reportShellLines } from '~/usecase/util/tileActivity';
+import { reportAgentEvent, reportModel, reportShellLines, seedActivityAt } from '~/usecase/util/tileActivity';
 import { notifyClaude, clearNotify } from '~/components/commons/Notifications/bridge';
 import { openUrl } from '~/adapter/shell/shell.client';
 import { cellAtPoint, urlSpanAt, orderSel, selectText, lineSelection, wordSelection } from '~/usecase/util/terminalSelection';
@@ -465,6 +465,7 @@ const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows
             exited = true;
           },
           onClaude: (state) => {
+            if (state.model) reportModel(tileId, state.model);
             if (state.reset) statusRef.current = undefined;
             claudeRef.current = mergeClaudeState(claudeRef.current ?? {}, state);
             onClaudeDiffRef.current?.(claudeRef.current.linesAdded ?? 0, claudeRef.current.linesRemoved ?? 0);
@@ -488,6 +489,7 @@ const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows
           },
           onPromptRestore: (text) => emitPromptRestore(tileId, text),
           onReady: (info) => {
+            if (info.lastActivity) seedActivityAt(tileId, info.lastActivity);
             markTerminalLive(tileId, true);
             const w = wsRef.current;
             if (w) {

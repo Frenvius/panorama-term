@@ -18,11 +18,11 @@ import {
   Search,
   Trash2,
   Wand2,
-  FileCode,
+  Circle,
   GitBranch,
   FolderOpen,
   FolderPlus,
-  GitCompare,
+  CircleDot,
   StickyNote,
   ChevronDown,
   ChevronRight,
@@ -37,9 +37,10 @@ import {
 import styles from './styles.module.scss';
 import { useListReorder } from './useListReorder';
 import { useChildReorder } from './useChildReorder';
+import { renderTileIcon } from './tileIcon';
+import RecentRow from './RecentRow';
 import ContextMenu from '~/components/commons/ContextMenu';
 import PillTabs from '~/components/commons/PillTabs';
-import AgentLogo from '~/components/commons/AgentLogo';
 import { tileLabel } from '~/usecase/util/title';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { revealPath } from '~/adapter/shell/shell.client';
@@ -52,6 +53,8 @@ import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { projectName } from '~/usecase/util/projectLayout';
 import { tileStatus } from '~/usecase/util/tileStatus';
 import { getTileActivity, subscribeTileActivity } from '~/usecase/util/tileActivity';
+import { getSeenMap, subscribeSeenMap, markSeen, markUnread, isUnread } from '~/usecase/util/tileSeen';
+import { matchesTileQuery } from '~/usecase/util/recentTile';
 import AgentsGroup from '~/components/commons/ProjectsPanel/AgentsGroup';
 
 const SORT_KEY = 'panorama:projectsSort';
@@ -74,22 +77,17 @@ const savedCollapsed = (): Set<string> => {
   }
 };
 
-const renderChatIcon = (tile: Tile) => {
-  const provider = tile.chatProvider ?? tile.chatResumeProvider;
-  if (provider) return <AgentLogo agent={provider} size={12} />;
-  return <MessageSquare size={13} strokeWidth={1.75} />;
-};
-
-const renderTileIcon = (tile: Tile) => {
-  if (tile.type === 'note') return <StickyNote size={13} strokeWidth={1.75} />;
-  if (tile.type === 'code') return <GitCompare size={13} strokeWidth={1.75} />;
-  if (tile.type === 'editor') return <FileCode size={13} strokeWidth={1.75} />;
-  if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
-  if (tile.type === 'chat') return renderChatIcon(tile);
-  return <SquareTerminal size={13} strokeWidth={1.75} />;
-};
-
 const stopPropagation = (e: React.MouseEvent) => e.stopPropagation();
+
+type DotKind = 'alert' | 'busy' | 'idle' | 'detached' | null;
+
+const tileDotKind = (signals: ProjectsPanelSignals, tileId: string): DotKind => {
+  if (signals.dormant?.has(tileId)) return null;
+  if (signals.alerts.has(tileId)) return 'alert';
+  const agent = signals.agents.get(tileId);
+  if (agent === 'busy' || agent === 'idle') return agent;
+  return signals.detached?.has(tileId) ? 'detached' : null;
+};
 
 interface TileRowProps {
   tile: Tile;
@@ -127,19 +125,9 @@ const TileRow = ({
     if (isRenaming) setDraft(initialTitleRef.current);
   }, [isRenaming]);
 
-  const tileAlert = signals.alerts.has(tile.id);
-  const tileAgent = signals.agents.get(tile.id);
   const isDormant = Boolean(signals.dormant?.has(tile.id));
   const isDetached = Boolean(signals.detached?.has(tile.id));
-  const dotKind: 'alert' | 'busy' | 'idle' | 'detached' | null = isDormant ? null : tileAlert
-    ? 'alert'
-    : tileAgent === 'busy'
-      ? 'busy'
-      : tileAgent === 'idle'
-        ? 'idle'
-        : isDetached
-          ? 'detached'
-          : null;
+  const dotKind = tileDotKind(signals, tile.id);
 
   const cwdBase = tile.cwd ? tile.cwd.split(/[\\/]/).pop() ?? '' : '';
 
@@ -476,11 +464,18 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   const [now, setNow] = React.useState(Date.now);
 
   const activity = React.useSyncExternalStore(subscribeTileActivity, getTileActivity);
+  React.useSyncExternalStore(subscribeSeenMap, getSeenMap);
 
   React.useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(id);
   }, []);
+
+  const activeAt = activeTileId ? activity.get(activeTileId)?.at : undefined;
+
+  React.useEffect(() => {
+    if (activeTileId) markSeen(activeTileId);
+  }, [activeTileId, activeAt]);
 
   const needle = query.trim().toLowerCase();
 
@@ -526,23 +521,34 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
 
   const sortedFlatTiles = React.useMemo(() => {
     const filtered = needle
-      ? allTiles.filter((t) => tileLabel(t).toLowerCase().includes(needle) || (tileGroupMap.get(t.id)?.title.toLowerCase().includes(needle) ?? false))
+      ? allTiles.filter((t) => {
+          const act = activity.get(t.id);
+          return matchesTileQuery(t, needle, {
+            groupTitle: tileGroupMap.get(t.id)?.title,
+            agent: act?.agent,
+            model: act?.model
+          });
+        })
       : allTiles;
 
     if (sort === 'recent') {
       return [...filtered].sort((a, b) => {
-        const at = activity.get(a.id)?.at ?? 0;
-        const bt = activity.get(b.id)?.at ?? 0;
+        const at = activity.get(a.id)?.at;
+        const bt = activity.get(b.id)?.at;
+        if (!at && !bt) return 0;
+        if (!at) return 1;
+        if (!bt) return -1;
         return bt - at;
       });
     }
 
-    return [...filtered].sort((a, b) => {
+    const attentionFiltered = filtered.filter((t) => tileStatus(signals.alerts.get(t.id), signals.agents.get(t.id)) !== null);
+    return [...attentionFiltered].sort((a, b) => {
       const sa = tileStatus(signals.alerts.get(a.id), signals.agents.get(a.id));
       const sb = tileStatus(signals.alerts.get(b.id), signals.agents.get(b.id));
-      const ra = sa ? STATUS_RANK[sa] : -1;
-      const rb = sb ? STATUS_RANK[sb] : -1;
-      if (ra !== rb) return rb - ra;
+      const ra = sa ? STATUS_RANK[sa] : 3;
+      const rb = sb ? STATUS_RANK[sb] : 3;
+      if (ra !== rb) return ra - rb;
       const at = activity.get(a.id)?.at ?? 0;
       const bt = activity.get(b.id)?.at ?? 0;
       return bt - at;
@@ -709,6 +715,8 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   };
 
   const buildTileMenuItems = (tile: Tile): ContextMenuEntry[] => {
+    const tileAt = activity.get(tile.id)?.at;
+    const tileIsUnread = isUnread(tile.id, tileAt);
     const items: ContextMenuEntry[] = [
       {
         label: 'Rename',
@@ -726,6 +734,11 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
         icon: <ClipboardCopy size={15} strokeWidth={1.75} />,
         disabled: !tile.cwd,
         onSelect: () => { if (tile.cwd) void writeClipboard(tile.cwd); }
+      },
+      {
+        label: tileIsUnread ? 'Mark as read' : 'Mark as unread',
+        icon: tileIsUnread ? <Circle size={15} strokeWidth={1.75} /> : <CircleDot size={15} strokeWidth={1.75} />,
+        onSelect: () => { if (tileIsUnread) markSeen(tile.id); else markUnread(tile.id); }
       },
       'separator'
     ];
@@ -950,24 +963,52 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
             </div>
           ))
         ) : sortedFlatTiles.length === 0 ? (
-          <div className={styles.empty}>No tiles</div>
+          <div className={styles.empty}>{sort === 'attention' ? 'Nothing needs you' : 'No tiles'}</div>
         ) : (
           sortedFlatTiles.map((tile) => {
             const group = tileGroupMap.get(tile.id);
+            const tileAct = activity.get(tile.id);
+            const tileAlert = signals.alerts.get(tile.id);
+            const tileAgent = signals.agents.get(tile.id);
+            const isDormant = Boolean(signals.dormant?.has(tile.id));
+            const dotKind = tileDotKind(signals, tile.id);
+            if (renamingTileId === tile.id) {
+              return (
+                <TileRow
+                  key={tile.id}
+                  tile={tile}
+                  isActive={activeTileId === tile.id}
+                  isDrifted={group ? group.drifted.includes(tile.id) : false}
+                  isOutside={group ? group.outside.some((t) => t.id === tile.id) : false}
+                  isRenaming
+                  frameId={group?.frameId ?? null}
+                  groupKey={group?.key ?? ''}
+                  signals={signals}
+                  actions={actions}
+                  flatGroupTitle={group?.title}
+                  onRenameChange={setRenamingTileId}
+                  onContextMenu={openTileContextMenu}
+                />
+              );
+            }
+            const view = {
+              dotKind,
+              dormant: isDormant,
+              status: tileStatus(tileAlert, tileAgent),
+              at: tileAct?.at,
+              unread: isUnread(tile.id, tileAct?.at),
+              model: tileAct?.model,
+              agent: tileAct?.agent,
+              now
+            };
             return (
-              <TileRow
+              <RecentRow
                 key={tile.id}
                 tile={tile}
+                group={group}
                 isActive={activeTileId === tile.id}
-                isDrifted={group ? group.drifted.includes(tile.id) : false}
-                isOutside={group ? group.outside.some((t) => t.id === tile.id) : false}
-                isRenaming={renamingTileId === tile.id}
-                frameId={group?.frameId ?? null}
-                groupKey={group?.key ?? ''}
-                signals={signals}
+                view={view}
                 actions={actions}
-                flatGroupTitle={group?.title}
-                onRenameChange={setRenamingTileId}
                 onContextMenu={openTileContextMenu}
               />
             );

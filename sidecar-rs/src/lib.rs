@@ -5919,6 +5919,10 @@ async fn handle_ws(ws: WebSocketStream<TcpStream>, params: Params) {
             .and_then(|s| s.as_str())
             .map(|s| s.to_string())
     };
+    let last_activity: Option<u64> = binding.as_ref().and_then(|b| {
+        b.get("lastActivity").and_then(|t| t.as_u64())
+            .or_else(|| mobile::transcript_mtime_ms(b))
+    });
     let ready = serde_json::json!({
         "t": "ready",
         "cols": session.cols.load(Ordering::Relaxed),
@@ -5926,6 +5930,7 @@ async fn handle_ws(ws: WebSocketStream<TcpStream>, params: Params) {
         "reused": reused,
         "resumeId": binding_field("agentSessionId"),
         "resumeAgent": binding_field("agent"),
+        "lastActivity": last_activity,
     })
     .to_string();
     if tx.send(Message::Text(ready)).await.is_err() {
