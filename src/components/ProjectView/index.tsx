@@ -35,7 +35,7 @@ import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import UnsavedDialog from '~/components/commons/UnsavedDialog';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { useProjectView } from '~/usecase/hooks/useProjectView';
-import { useRemoteTiles } from '~/usecase/hooks/useRemoteTiles';
+import { useRemoteTiles, useRemoteTileChanges } from '~/usecase/hooks/useRemoteTiles';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
 import { visiblePanels } from '~/usecase/util/dockLayout';
@@ -398,6 +398,7 @@ const ProjectView = () => {
     },
     [tileMap, patchTile]
   );
+  useRemoteTileChanges(handleRenameTile, (id) => { if (tileMap.has(id)) requestCloseTile(id); });
 
   const handleDuplicateTile = React.useCallback(
     (tileId: string) => {

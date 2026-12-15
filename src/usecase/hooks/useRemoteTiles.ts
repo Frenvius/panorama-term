@@ -2,6 +2,8 @@ import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 
 import React from 'react';
 
+import { killPtySession } from '~/adapter/pty/sidecar.client';
+import { spacesService } from '~/usecase/service/spaces.service';
 import { watchTileChanges, watchTileRequests, watchWakeRequests } from '~/adapter/ui/ui.client';
 
 export const useRemoteTiles = (openTile: (request: TileOpenRequest) => void) => {
@@ -25,5 +27,17 @@ export const useRemoteTileChanges = (renameTile: (id: string, title: string) => 
   React.useEffect(() => watchTileChanges((request) => {
     if (request.t === 'tile.rename') handlers.current.renameTile(request.tileId, request.title);
     else handlers.current.closeTile(request.tileId);
+  }), []);
+};
+
+export const useRemoteCloseElsewhere = (activeSpaceId: string | null) => {
+  const activeRef = React.useRef(activeSpaceId);
+  activeRef.current = activeSpaceId;
+
+  React.useEffect(() => watchTileChanges((request) => {
+    if (request.t !== 'tile.close') return;
+    void spacesService.removeTileElsewhere(request.tileId, activeRef.current).then((removed) => {
+      if (removed) void killPtySession(request.tileId);
+    });
   }), []);
 };

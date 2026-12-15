@@ -3,6 +3,7 @@ import type { SpacesIndex, SpaceMeta, SpaceMode, SpaceState } from '~/domain/int
 
 import { getPref, prefEntries, setPref } from '~/usecase/util/prefs';
 import { migrateProjectFrames } from '~/usecase/util/projects';
+import { stripTileFromProjectView } from '~/usecase/util/spaceMove';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { storeList, storeRead, storeWrite, storeDelete, storeWriteMany } from '~/adapter/store/store.client';
 
@@ -391,6 +392,22 @@ class Service {
       });
     }
     return state;
+  }
+
+  async removeTileElsewhere(tileId: string, activeSpaceId: string | null): Promise<boolean> {
+    let removed = false;
+    for (const space of await this.allSpaces()) {
+      if (space.id === activeSpaceId || !space.state.tiles.some((tile) => tile.id === tileId)) continue;
+      const state = await this.loadSpaceState(space.id);
+      if (!state) continue;
+      await this.saveSpaceState(space.id, {
+        ...state,
+        tiles: state.tiles.filter((tile) => tile.id !== tileId),
+        projectView: stripTileFromProjectView(state.projectView, tileId)
+      });
+      removed = true;
+    }
+    return removed;
   }
 
   saveSpaceState(spaceId: string, state: CanvasState): Promise<void> {
