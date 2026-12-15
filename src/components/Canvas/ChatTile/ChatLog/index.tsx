@@ -250,6 +250,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const rollback = session ? chat.catalog?.providers.find((p) => p.provider === session.provider)?.conversationRollback : undefined;
   const conversationSupported = rollback !== 'unsupported';
+  const canRewind = session !== null && session.status !== 'running';
 
   const toggleGroup = React.useCallback((groupId: string) => {
     setExpandedGroupIds((prev) => {
@@ -275,6 +276,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         onSelect={onSelectRow}
         onToggleExpand={onToggleExpand}
         onCopy={chat.copyRow}
+        onRewind={canRewind ? chat.openRevert : undefined}
         onResolve={resolvePermission}
         onAnswer={chat.sendAnswer}
       />

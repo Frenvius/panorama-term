@@ -573,6 +573,34 @@
   }
 }
 
+.rewindBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  vertical-align: middle;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-dim);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.1s;
+
+  .row:hover &,
+  .selected & {
+    opacity: 0.8;
+  }
+
+  .row &:hover {
+    opacity: 1;
+    background: var(--hover-2);
+    color: var(--text-1);
+  }
+}
+
 .findHit {
   background: color-mix(in srgb, var(--accent) 32%, transparent);
   border-radius: 2px;

@@ -84,6 +84,7 @@ export interface ChatTileContext {
   sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
   revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
   startRevert: () => void;
+  openRevert: (rowId: string) => void;
   cancelRevert: () => void;
   changeSelection: (patch: Partial<ChatAgentSelection>) => void;
   toggleFavorite: (key: string) => void;

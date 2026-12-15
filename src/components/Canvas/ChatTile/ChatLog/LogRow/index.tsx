@@ -3,7 +3,7 @@ import type { ChatPermissionWireDecision } from '../../types';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import React from 'react';
-import { Copy, ChevronRight } from 'lucide-react';
+import { Copy, Undo2, ChevronRight } from 'lucide-react';
 
 import UserImage from '../UserImage';
 import InlineDiff from '../InlineDiff';
@@ -38,6 +38,7 @@ interface LogRowProps {
   onSelect: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onCopy: (row: ChatLogRow) => void;
+  onRewind?: (id: string) => void;
   onResolve: (decision: ChatPermissionWireDecision, mode?: ChatPermissionMode, message?: string) => void;
   onAnswer: (requestId: string, answers: Record<string, string[]>) => void;
 }
@@ -85,7 +86,7 @@ const MarkdownText = ({ text, query, active }: MarkdownTextProps) => {
   );
 };
 
-const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onResolve, onAnswer }: LogRowProps) => {
+const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onRewind, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
@@ -94,6 +95,11 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
   const copyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     onCopy(row);
+  };
+
+  const rewindClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onRewind?.(row.id);
   };
 
   const selectClick = () => onSelect(row.id);
@@ -165,7 +171,14 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
       <div className={styles.userBody}>
         <span className={styles.userPrompt}>❯</span>
         <div className={styles.userContent}>
-          <div className={styles.userText}>{highlightText(row.text, findQuery, findActive)}</div>
+          <div className={styles.userText}>
+            {highlightText(row.text, findQuery, findActive)}
+            {onRewind && (
+              <button type="button" className={styles.rewindBtn} onClick={rewindClick} aria-label="Rewind to this message" title="Rewind to this message">
+                <Undo2 size={12} strokeWidth={2} />
+              </button>
+            )}
+          </div>
           {row.images.length > 0 && (
             <div className={styles.userImages}>
               {row.images.map((path) => (

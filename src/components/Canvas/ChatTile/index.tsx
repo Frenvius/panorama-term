@@ -347,6 +347,15 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   const cancelRevert = React.useCallback(() => setRevertRowId(null), []);
 
+  const openRevert = React.useCallback(
+    (rowId: string) => {
+      if (session?.status === 'running') return;
+      setSelectedRowId(rowId);
+      setRevertRowId((current) => (current === rowId ? null : rowId));
+    },
+    [session]
+  );
+
   const confirmRevert = React.useCallback(
     (turn: number, restore: 'files' | 'conversation' | 'both') => {
       revert(turn, restore);
@@ -584,6 +593,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     sendAnswer,
     revert: confirmRevert,
     startRevert,
+    openRevert,
     cancelRevert,
     changeSelection,
     toggleFavorite,
