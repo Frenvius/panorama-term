@@ -1689,6 +1689,11 @@ impl ChatSessions {
         activity.get(&session_id).copied()
     }
 
+    pub fn session_cwd(&self, session_id: SessionId) -> Option<PathBuf> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.sessions.get(&session_id).map(|session| session.cwd.clone())
+    }
+
     pub fn is_asking(&self, session_id: SessionId) -> bool {
         self.asking.lock().unwrap_or_else(|e| e.into_inner()).contains(&session_id)
     }

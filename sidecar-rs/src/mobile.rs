@@ -1681,8 +1681,26 @@ async fn agent_history(p: &Value) -> Result<Value, String> {
 }
 
 fn tile_cwd(tile_id: &str) -> Result<String, String> {
-    let session = live_session(tile_id)?;
-    session.effective_cwd().ok_or_else(|| "tile has no folder yet".to_string())
+    match live_session(tile_id) {
+        Ok(session) => session.effective_cwd().ok_or_else(|| "tile has no folder yet".to_string()),
+        Err(e) => chat_tile_cwd(tile_id).ok_or(e),
+    }
+}
+
+async fn work_cwd(tile_id: &str) -> Result<String, String> {
+    let err = match tile_cwd(tile_id) {
+        Ok(cwd) => return Ok(cwd),
+        Err(e) => e,
+    };
+    let canvas = canvas_all_tiles().await;
+    let tile = canvas.iter().find(|c| c.id == tile_id).ok_or(err)?;
+    tile.cwd.clone().ok_or_else(|| "tile has no folder yet".to_string())
+}
+
+fn chat_tile_cwd(tile_id: &str) -> Option<String> {
+    let session_id = crate::chat_sessions::tile_session(tile_id)?;
+    let cwd = crate::chat_sessions::manager()?.session_cwd(session_id)?;
+    cwd.to_str().map(String::from)
 }
 
 async fn file_scope(tile_id: &str, path: &str) -> Result<(String, String), String> {
@@ -1724,7 +1742,7 @@ where
 }
 
 async fn run_overview(tile_id: &str) -> Result<Value, String> {
-    let cwd = tile_cwd(tile_id)?;
+    let cwd = work_cwd(tile_id).await?;
     let detect_cwd = cwd.clone();
     let commands = blocking(move || Ok(run_commands::detect_json(&detect_cwd))).await?;
     let status = |kind: &str| parse_body(run_status_json(run_lookup_tile(kind, tile_id)));
@@ -1799,7 +1817,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         "run.list" => run_overview(str_param(p, "tileId")?).await,
         "run.start" => {
             let tile_id = str_param(p, "tileId")?;
-            let cwd = tile_cwd(tile_id)?;
+            let cwd = work_cwd(tile_id).await?;
             parse_body(run_start_json(run_kind(p), tile_id, &cwd, str_param(p, "cmd")?).await)
         }
         "run.stop" => {
@@ -1807,16 +1825,16 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             Ok(json!({}))
         }
         "git.status" => {
-            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let cwd = work_cwd(str_param(p, "tileId")?).await?;
             blocking(move || git_glance::status_json(&cwd)).await
         }
         "git.diff" => {
-            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let cwd = work_cwd(str_param(p, "tileId")?).await?;
             let path = str_param(p, "path")?.to_string();
             blocking(move || git_glance::diff_json(&cwd, &path)).await
         }
         "git.stage" | "git.unstage" => {
-            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let cwd = work_cwd(str_param(p, "tileId")?).await?;
             let paths = match p.get("paths") {
                 None => None,
                 Some(value) => Some(value.as_array().ok_or("invalid paths")?.iter()
@@ -1831,12 +1849,12 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             blocking(move || git_glance::stage_json(&cwd, paths, all, unstage)).await
         }
         "git.commit" => {
-            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let cwd = work_cwd(str_param(p, "tileId")?).await?;
             let message = str_param(p, "message")?.to_string();
             blocking(move || git_glance::commit_json(&cwd, &message)).await
         }
         "git.push" => {
-            let cwd = tile_cwd(str_param(p, "tileId")?)?;
+            let cwd = work_cwd(str_param(p, "tileId")?).await?;
             blocking(move || git_glance::push_json(&cwd)).await
         }
         "fs.list" => {
