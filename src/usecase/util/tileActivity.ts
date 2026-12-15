@@ -1,4 +1,5 @@
 import type { AgentEvent } from '~/domain/interfaces/pty.interface';
+import type { ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
 import { shellSummary } from '~/usecase/util/shellSummary';
 
 export interface TileSnippet {
@@ -58,6 +59,18 @@ export const reportAgentEvent = (id: string, evt: AgentEvent): void => {
   const snippet = eventSnippet(evt);
   if (!snippet && sessionId === prev?.sessionId) return;
   commit(id, { ...prev, sessionId, ...(snippet ? { snippet, at: Date.now() } : {}) });
+};
+
+const chatSnippet = (event: ChatSessionEvent, lastAssistant: () => string): TileSnippet | null => {
+  if (event.type === 'user_message' && event.text) return { role: 'user', text: clean(event.text) };
+  if (event.type !== 'turn_completed') return null;
+  const text = clean(lastAssistant());
+  return text ? { role: 'agent', text } : null;
+};
+
+export const reportChatEvent = (id: string, event: ChatSessionEvent, lastAssistant: () => string): void => {
+  const snippet = chatSnippet(event, lastAssistant);
+  if (snippet) commit(id, { ...activity.get(id), snippet, at: Date.now() });
 };
 
 export const reportShellLines = (id: string, lines: string[]): void => {

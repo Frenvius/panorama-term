@@ -16,6 +16,7 @@ import { useChatSession } from '~/usecase/hooks/useChatSession';
 import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
 import { chatNotification } from '~/usecase/util/chatNotify';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
+import { reportChatEvent } from '~/usecase/util/tileActivity';
 import { chatDiffStat, lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
 import { getBinding, matchCombo } from '~/usecase/util/keybindings';
 import { isTileWatching } from '~/usecase/util/tileWatch';
@@ -71,6 +72,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     (events: ChatSessionEvent[]) => {
       const latest = lastAssistantText(events);
       if (latest) lastAssistantRef.current = latest;
+      for (const event of events) reportChatEvent(tile.id, event, () => lastAssistantRef.current);
       for (const event of events) {
         if (isWatching()) return;
         const notification = chatNotification(event, () => lastAssistantRef.current);

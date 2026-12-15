@@ -2,6 +2,7 @@ import React from 'react';
 
 import { lastAssistantText } from '~/usecase/util/chatFormat';
 import { chatNotification } from '~/usecase/util/chatNotify';
+import { reportChatEvent } from '~/usecase/util/tileActivity';
 import { backgroundChatTargets } from '~/usecase/util/backgroundTargets';
 import { notifyBackground } from '~/components/commons/Notifications/bridge';
 import { spacesService, getSpacesVersion, subscribeSpaces } from '~/usecase/service/spaces.service';
@@ -30,6 +31,7 @@ const openChatWatch = (target: ChatWatchTarget): WebSocket => {
       }
       if (wire.event.type === 'turn_started') turnEvents = [];
       turnEvents.push(wire.event);
+      reportChatEvent(target.tileId, wire.event, () => lastAssistantText(turnEvents));
       const notification = chatNotification(wire.event, () => lastAssistantText(turnEvents));
       if (!notification) continue;
       notifyBackground({ tileId: target.tileId, spaceId: target.spaceId }, notification.kind, notification.text, target.title);
