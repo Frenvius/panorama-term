@@ -1,4 +1,4 @@
-import { muteWorkerNotifications } from '~/usecase/util/agentNotify';
+import { notificationsMuted } from '~/usecase/util/agentNotify';
 
 import type { SpaceState } from '~/domain/interfaces/space.interface';
 
@@ -11,7 +11,7 @@ export interface WatchTarget {
 
 export const backgroundTargets = (spaces: SpaceState[], isLive: (id: string) => boolean): WatchTarget[] =>
   spaces.flatMap((space) => space.state.tiles
-    .filter((tile) => tile.type === 'term' && !tile.runCwd && !tile.dormant && !muteWorkerNotifications(tile) && !isLive(tile.id))
+    .filter((tile) => tile.type === 'term' && !tile.runCwd && !tile.dormant && !notificationsMuted(tile) && !isLive(tile.id))
     .map((tile) => ({
       tileId: tile.id,
       spaceId: space.id,
@@ -29,7 +29,7 @@ export interface ChatWatchTarget {
 
 export const backgroundChatTargets = (spaces: SpaceState[]): ChatWatchTarget[] =>
   spaces.flatMap((space) => space.state.tiles.flatMap((tile) => {
-    if (tile.type !== 'chat' || !tile.chatSessionId) return [];
+    if (tile.type !== 'chat' || !tile.chatSessionId || notificationsMuted(tile)) return [];
     return [{
       tileId: tile.id,
       spaceId: space.id,

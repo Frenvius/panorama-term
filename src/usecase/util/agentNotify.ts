@@ -7,6 +7,9 @@ import { isHeadlessTile } from '~/usecase/util/agents';
 export const muteWorkerNotifications = (tile: Tile | undefined): boolean =>
   tile?.type === 'term' && (isHeadlessTile(tile) || Boolean(tile.runId));
 
+export const notificationsMuted = (tile: Tile | undefined): boolean =>
+  Boolean(tile?.notifyMuted) || muteWorkerNotifications(tile);
+
 const AGENT_EVENT_GRACE_MS = 5000;
 const NOTIFY_IDLE_GRACE_MS = 10000;
 const recent = new Map<string, { source: symbol; kind: NotifyKind; at: number }>();

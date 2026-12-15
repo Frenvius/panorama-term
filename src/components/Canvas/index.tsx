@@ -698,6 +698,7 @@ const Canvas = () => {
     (id) => { if (tilesR.current.some((tile) => tile.id === id)) closeTile(id); }
   );
   const togglePin = (id: string) => patchTile(id, { pinned: !tiles.find((t) => t.id === id)?.pinned });
+  const toggleNotifyMute = (id: string) => patchTile(id, { notifyMuted: !tiles.find((t) => t.id === id)?.notifyMuted });
   const toggleNoteRaw = (id: string) => {
     const next = !tiles.find((t) => t.id === id)?.renderOnly;
     noteRenderDefault.current = next;
@@ -1283,6 +1284,7 @@ const Canvas = () => {
       onFocusTile: focusTile,
       onTogglePin: togglePin,
       onToggleRaw: toggleNoteRaw,
+      onToggleNotifyMute: toggleNotifyMute,
       onMoveToSpace: moveTileToSpaceWrapper,
       onPatchOrchTile: patchOrchTile,
       onPatchChatTile: patchChatTile,
@@ -1300,7 +1302,7 @@ const Canvas = () => {
     [
       snapTile, requestCloseTile, sleepTile, wakeTile, revealTilePath, linkNoteTo, setTileCwd, moveTile,
       setTileTitle, resizeTile, activateAndClear, copyNote, copyTilePath, pasteNote,
-      setNoteTitle, setTileOscTitle, duplicateTile, focusTile, togglePin, toggleNoteRaw,
+      setNoteTitle, setTileOscTitle, duplicateTile, focusTile, togglePin, toggleNoteRaw, toggleNotifyMute,
       moveTileToSpaceWrapper, patchOrchTile, patchChatTile, setNoteContent, registerEditor, setAgentState,
       startLinkDrag, addRunView, toggleSelect, toggleFs, copyNoteSelection,
       unlinkTermFrom, unlinkNoteFrom

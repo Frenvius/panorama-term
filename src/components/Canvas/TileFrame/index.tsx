@@ -1,6 +1,6 @@
 import { isRemote } from '~/adapter/transport';
 import React from 'react';
-import { X, Pin, Play, Code2, Power, History, Minus, Square, Link2, PinOff, Copy, Focus, Pencil, Hammer, Trash2, ArrowUp, Loader2, Maximize, Minimize, RotateCw, CopyPlus, ArrowDown, Link2Off, GitBranch, ShieldCheck, SquareTerminal, SquareKanban, ChevronDown, FolderOpen, ClipboardCopy, ClipboardPaste, ArrowLeftRight } from 'lucide-react';
+import { X, Pin, Bell, Play, Code2, BellOff, Power, History, Minus, Square, Link2, PinOff, Copy, Focus, Pencil, Hammer, Trash2, ArrowUp, Loader2, Maximize, Minimize, RotateCw, CopyPlus, ArrowDown, Link2Off, GitBranch, ShieldCheck, SquareTerminal, SquareKanban, ChevronDown, FolderOpen, ClipboardCopy, ClipboardPaste, ArrowLeftRight } from 'lucide-react';
 
 import type { Tile, View } from '~/domain/interfaces/canvas.interface';
 import type { RunPhase } from '~/domain/interfaces/run.interface';
@@ -89,7 +89,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     onSnap, onClose, onReveal, onLink, onCwd, onMove, onRename, onResize, onActivate,
     onSleep, onWake, onCopyNote, onCopyPath, onPasteNote, onNoteTitle, onOscTitle, onDuplicate, onFocusTile,
     onTogglePin, onToggleRaw, onMoveToSpace, onPatchOrchTile, onPatchChatTile, onNoteChange, onNoteEditor,
-    onAgentState, onLinkDragStart, onOpenRunOutput, onToggleSelect, onToggleFullscreen,
+    onAgentState, onLinkDragStart, onOpenRunOutput, onToggleSelect, onToggleFullscreen, onToggleNotifyMute,
     onCopyNoteSelection
   } = actions;
   const k = view.k;
@@ -503,6 +503,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   }, [renaming]);
 
   const togglePin = () => onTogglePin(tile.id);
+  const toggleNotifyMute = () => onToggleNotifyMute(tile.id);
   const duplicate = () => onDuplicate(tile.id);
   const copyPath = () => onCopyPath(tile.id);
   const copyTitle = () => writeClipboard(noteLabel ?? stripSpinner(label));
@@ -540,6 +541,11 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     label: tile.pinned ? 'Unpin' : 'Pin',
     icon: tile.pinned ? <PinOff size={15} strokeWidth={1.75} /> : <Pin size={15} strokeWidth={1.75} />,
     onSelect: togglePin
+  };
+  const notifyMuteItem: ContextMenuEntry = {
+    label: tile.notifyMuted ? 'Unmute notifications' : 'Mute notifications',
+    icon: tile.notifyMuted ? <Bell size={15} strokeWidth={1.75} /> : <BellOff size={15} strokeWidth={1.75} />,
+    onSelect: toggleNotifyMute
   };
   const closeItem: ContextMenuEntry = {
     label: 'Close',
@@ -664,6 +670,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
         { label: 'Rename', icon: <Pencil size={15} strokeWidth={1.75} />, onSelect: startRename },
         { label: 'Duplicate', icon: <CopyPlus size={15} strokeWidth={1.75} />, onSelect: duplicate },
         pinItem,
+        notifyMuteItem,
         'separator',
         { label: 'Copy title', icon: <ClipboardCopy size={15} strokeWidth={1.75} />, onSelect: copyTitle },
         { label: 'Reveal in explorer', icon: <FolderOpen size={15} strokeWidth={1.75} />, onSelect: reveal, disabled: !tile.cwd || isRemote() },
@@ -794,6 +801,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                   <ChevronDown size={10} strokeWidth={2} />
                 </button>
               )}
+              {tile.notifyMuted && <BellOff className={styles.muted} size={11} strokeWidth={2} aria-label="Notifications muted" />}
               {alert && <span className={alert === 'finished' ? `${styles.alertDot} ${styles.alertDone}` : styles.alertDot} />}
             </span>
           )}

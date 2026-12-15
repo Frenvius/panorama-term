@@ -183,6 +183,11 @@
   background: #4cc38a;
 }
 
+.muted {
+  flex-shrink: 0;
+  opacity: 0.5;
+}
+
 @keyframes alert-pulse {
   0%,
   100% {

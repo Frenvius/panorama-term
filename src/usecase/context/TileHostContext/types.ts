@@ -46,6 +46,7 @@ export interface TileActions {
   onTogglePin: (id: string) => void;
   onDuplicate: (id: string) => void;
   onToggleSelect: (id: string) => void;
+  onToggleNotifyMute: (id: string) => void;
   onToggleFullscreen: (id: string) => void;
   onCopyNoteSelection: (id: string) => void;
   onRename: (id: string, title: string) => void;

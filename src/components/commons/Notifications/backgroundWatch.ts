@@ -2,7 +2,7 @@ import React from 'react';
 
 import { openPtyConnection } from '~/adapter/pty/pty.client';
 import { setAgentStatus, toAgentStatus } from '~/usecase/util/agentStatus';
-import { createAgentNotifier, muteWorkerNotifications } from '~/usecase/util/agentNotify';
+import { createAgentNotifier, notificationsMuted } from '~/usecase/util/agentNotify';
 import { clearAlert } from '~/usecase/util/alerts';
 import { spacesService, getSpacesVersion, subscribeSpaces } from '~/usecase/service/spaces.service';
 import { backgroundTargets } from '~/usecase/util/backgroundTargets';
@@ -16,7 +16,7 @@ const SETTLE_MS = 1000;
 const collectTargets = async (): Promise<WatchTarget[]> => {
   const all = await spacesService.allSpaces();
   for (const space of all) for (const tile of space.state.tiles) {
-    if (muteWorkerNotifications(tile)) clearAlert(tile.id);
+    if (notificationsMuted(tile)) clearAlert(tile.id);
   }
   return backgroundTargets(all, () => false);
 };

@@ -32,6 +32,7 @@ export interface Tile {
   content?: string;
   pinned?: boolean;
   preview?: boolean;
+  notifyMuted?: boolean;
   runId?: string;
   dormant?: boolean;
   runCwd?: string;

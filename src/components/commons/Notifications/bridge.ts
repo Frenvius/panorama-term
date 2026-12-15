@@ -3,7 +3,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 
 import { stripSpinner } from '~/usecase/util/title';
 import { getNotifToasts } from '~/usecase/util/notifPlacement';
-import { muteWorkerNotifications } from '~/usecase/util/agentNotify';
+import { notificationsMuted } from '~/usecase/util/agentNotify';
 
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { NotifyKind, NotifyPayload, NotifyTarget } from '~/domain/interfaces/notify.interface';
@@ -72,7 +72,7 @@ export const useNotifyBridge = ({ tiles, spaceId, activeTile, onOpen, onAlert, o
     const onNotify = (e: Event) => {
       const detail = (e as CustomEvent<NotifyDetail>).detail;
       const tile = tilesRef.current.find((t) => t.id === detail.tileId);
-      if (muteWorkerNotifications(tile)) return;
+      if (notificationsMuted(tile)) return;
       const target = detail.target ?? { ...scopeRef.current, tileId: detail.tileId };
       const payload: NotifyPayload = {
         id: ++seq,
@@ -102,7 +102,7 @@ export const useNotifyBridge = ({ tiles, spaceId, activeTile, onOpen, onAlert, o
   }, []);
 
   React.useEffect(() => {
-    for (const tile of tiles) if (muteWorkerNotifications(tile)) onClearRef.current(tile.id);
+    for (const tile of tiles) if (notificationsMuted(tile)) onClearRef.current(tile.id);
   }, [tiles]);
 
   React.useEffect(() => {
