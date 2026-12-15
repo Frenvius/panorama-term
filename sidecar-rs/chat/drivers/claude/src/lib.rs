@@ -320,6 +320,9 @@ struct ClaudeCoordinator<W: Write> {
     request_number: u64,
     interrupt_request_id: Option<String>,
     pending_control: Option<PendingControl>,
+    context_request_id: Option<String>,
+    compact_window: Option<u64>,
+    last_context_tokens: Option<u64>,
     interrupted_turn: bool,
     stdout_closed: bool,
     shutting_down: bool,
@@ -347,6 +350,9 @@ impl<W: Write> ClaudeCoordinator<W> {
             request_number: 0,
             interrupt_request_id: None,
             pending_control: None,
+            context_request_id: None,
+            compact_window: None,
+            last_context_tokens: None,
             interrupted_turn: false,
             stdout_closed: false,
             shutting_down: false,
@@ -577,6 +583,37 @@ impl<W: Write> ClaudeCoordinator<W> {
             content.push(json!({"type":"image", "source":{"type":"base64", "media_type":mime, "data":base64::engine::general_purpose::STANDARD.encode(bytes)}}));
         }
         Ok(json!({"type":"user","message":{"role":"user","content":content}}))
+    }
+
+    // modelUsage reports the model window; only get_context_usage knows the resolved compaction window.
+    fn request_context_usage(&mut self) {
+        if self.context_request_id.is_some() {
+            return;
+        }
+        self.request_number += 1;
+        let request_id = format!("req_{}", self.request_number);
+        let request = json!({"type":"control_request","request_id":request_id,"request":{"subtype":"get_context_usage","detail":"summary"}});
+        if self.write_stdin(&request).is_ok() {
+            self.context_request_id = Some(request_id);
+        }
+    }
+
+    fn apply_compact_window(&mut self, response: &Value) -> bool {
+        let usage = &response["response"];
+        let window = usage["rawMaxTokens"]
+            .as_u64()
+            .filter(|w| *w > 0 && usage["isAutoCompactEnabled"].as_bool() == Some(true));
+        if window == self.compact_window {
+            return true;
+        }
+        self.compact_window = window;
+        let (Some(used_tokens), Some(window_tokens)) = (self.last_context_tokens, window) else {
+            return true;
+        };
+        self.emit(SessionEvent::ContextUsage {
+            used_tokens,
+            window_tokens: Some(window_tokens),
+        })
     }
 
     fn handle_control_ack(&mut self, value: &Value) -> bool {
@@ -816,6 +853,10 @@ impl<W: Write> ClaudeCoordinator<W> {
         if value["type"] == "control_response"
             && let Some(resp_id) = value["response"]["request_id"].as_str()
         {
+            if self.context_request_id.as_deref() == Some(resp_id) {
+                self.context_request_id = None;
+                return self.apply_compact_window(&value["response"]);
+            }
             if self.interrupt_request_id.as_deref() == Some(resp_id) {
                 self.interrupt_request_id = None;
                 if self.busy {
@@ -874,6 +915,14 @@ impl<W: Write> ClaudeCoordinator<W> {
                         return false;
                     }
                     if !self.cancel_pending_questions() {
+                        return false;
+                    }
+                    self.request_context_usage();
+                }
+                SessionEvent::ContextUsage { used_tokens, window_tokens } => {
+                    self.last_context_tokens = Some(used_tokens);
+                    let window_tokens = self.compact_window.or(window_tokens);
+                    if !self.emit(SessionEvent::ContextUsage { used_tokens, window_tokens }) {
                         return false;
                     }
                 }
@@ -1005,6 +1054,13 @@ mod tests {
 
     impl SharedWriter {
         fn lines(&self) -> Vec<Value> {
+            self.all_lines()
+                .into_iter()
+                .filter(|line| line["request"]["subtype"] != "get_context_usage")
+                .collect()
+        }
+
+        fn all_lines(&self) -> Vec<Value> {
             let bytes = self.0.lock().unwrap().clone();
             String::from_utf8_lossy(&bytes)
                 .lines()
@@ -1546,6 +1602,35 @@ mod tests {
         let args = claude_args(&request);
         let index = args.iter().position(|arg| arg == "--fast-mode").expect("fast flag");
         assert_eq!(args[index + 1], "on");
+    }
+
+    #[test]
+    fn compaction_window_replaces_the_model_window_after_a_turn() {
+        let writer = SharedWriter::default();
+        let (events_tx, events_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let result = r#"{"type":"result","subtype":"success","usage":{"input_tokens":4,"output_tokens":10,"cache_read_input_tokens":100000,"cache_creation_input_tokens":0},"modelUsage":{"m":{"contextWindow":1000000}},"total_cost_usd":0.1}"#;
+        tx.send(Message::Line(r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"model":"m","usage":{"input_tokens":4,"cache_read_input_tokens":100000,"cache_creation_input_tokens":0}}}}"#.into())).unwrap();
+        tx.send(Message::Line(result.into())).unwrap();
+        tx.send(Message::Line(r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1","response":{"rawMaxTokens":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true}}}"#.into())).unwrap();
+        tx.send(Message::StdoutClosed).unwrap();
+        drop(tx);
+        let stderr_handle = thread::spawn(VecDeque::new);
+        ClaudeCoordinator::new(ChildProcess::Fake(FakeProcess::new(0)), writer.clone(), Some(stderr_handle), events_tx).run(rx);
+        let events: Vec<SessionEvent> = events_rx.into_iter().collect();
+
+        let requests: Vec<Value> = writer.all_lines().into_iter().filter(|l| l["request"]["subtype"] == "get_context_usage").collect();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["request_id"], "req_1");
+        let windows: Vec<Option<u64>> = events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::ContextUsage { window_tokens, .. } => Some(*window_tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(windows.first().copied().flatten(), Some(1_000_000));
+        assert_eq!(windows.last().copied().flatten(), Some(400_000));
     }
 
     #[test]
