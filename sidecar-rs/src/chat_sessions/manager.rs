@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -240,6 +240,7 @@ pub struct ChatSessions {
     store_tx: Sender<StoreCommand>,
     starter: DriverStarter,
     activity: Mutex<HashMap<SessionId, i64>>,
+    asking: Mutex<HashSet<SessionId>>,
 }
 
 impl ChatSessions {
@@ -276,6 +277,7 @@ impl ChatSessions {
             store_tx,
             starter,
             activity: Mutex::new(activity),
+            asking: Mutex::new(HashSet::new()),
         }))
     }
 
@@ -1668,11 +1670,34 @@ impl ChatSessions {
         activity.get(&session_id).copied()
     }
 
+    pub fn is_asking(&self, session_id: SessionId) -> bool {
+        self.asking.lock().unwrap_or_else(|e| e.into_inner()).contains(&session_id)
+    }
+
+    fn track_question(&self, session_id: SessionId, event: &SessionEvent) {
+        let mut asking = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        match event {
+            SessionEvent::QuestionRequested { .. } => {
+                asking.insert(session_id);
+            }
+            SessionEvent::QuestionResolved { .. }
+            | SessionEvent::TurnCompleted { .. }
+            | SessionEvent::TurnInterrupted
+            | SessionEvent::Exited { .. } => {
+                asking.remove(&session_id);
+            }
+            _ => {}
+        }
+    }
+
     fn broadcast_locked(&self, inner: &State, session_id: SessionId, frame: Frame) {
         if let Frame::Events { events } = &frame {
             if let Some(at) = events.iter().map(|event| event.at).max() {
                 let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
                 activity.insert(session_id, at);
+            }
+            for event in events {
+                self.track_question(session_id, &event.event);
             }
         }
         if let Some(sender) = inner.channels.get(&session_id) {

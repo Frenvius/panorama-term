@@ -968,7 +968,14 @@ fn merge_tiles(
                 .or_else(|| c.chat_provider.clone())
                 .unwrap_or_else(|| "chat".to_string());
             let model = session.and_then(|s| s.model.as_deref()).map(|m| json!(m)).unwrap_or(Value::Null);
-            let status = session.map(|s| native_chat::status_value(&s.status)).unwrap_or(json!("idle"));
+            let asking = session.is_some_and(|s| {
+                crate::chat_sessions::manager().is_some_and(|m| m.is_asking(s.id))
+            });
+            let status = match session {
+                Some(_) if asking => json!("waiting"),
+                Some(s) => native_chat::status_value(&s.status),
+                None => json!("idle"),
+            };
             let title = c.user_title.clone()
                 .or_else(|| session.map(|s| s.title.clone()).filter(|t| !t.is_empty()))
                 .or_else(|| c.title.clone());

@@ -58,6 +58,10 @@ pub(super) fn status_value(status: &SessionStatus) -> Value {
     }
 }
 
+fn shown_status(status: &Value, prompt: &Value) -> Value {
+    if prompt.is_null() { status.clone() } else { json!("waiting") }
+}
+
 fn tool_kind_name(kind: &ToolKind, title: &str) -> String {
     match kind {
         ToolKind::Command => "Bash".to_string(),
@@ -313,7 +317,7 @@ pub(super) fn subscribe(
         "reset": full || after_seq.is_none(),
         "offset": last_seq,
         "items": items,
-        "status": status,
+        "status": shown_status(&status, &prompt),
         "compacting": compacting,
         "prompt": prompt,
         "model": model,
@@ -573,7 +577,7 @@ pub(super) fn take_push_body(sub: &mut NativeChatSub) -> Value {
         "offset": sub.last_seq,
         "items": items,
         "queue": sub.queue,
-        "status": sub.status,
+        "status": shown_status(&sub.status, &sub.prompt),
         "compacting": sub.compacting,
         "prompt": sub.prompt,
         "model": sub.model,
