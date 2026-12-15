@@ -285,28 +285,32 @@ impl ChatSessions {
 
     pub fn open(self: &Arc<Self>, request: OpenRequest) -> Result<OpenOutcome, String> {
         let after_seq = request.after_seq;
-        let (session_id, sender) = {
+        let (session_id, sender, reconcile_info) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let session_id = match request.session_id {
+            let (session_id, reconcile_info) = match request.session_id {
                 Some(id) => {
                     let session = inner
                         .sessions
                         .get(&id)
                         .cloned()
                         .ok_or_else(|| format!("session not found: {id}"))?;
-                    if matches!(
+                    let stale = matches!(
                         session.status,
                         SessionStatus::Running | SessionStatus::AwaitingPermission
                     ) && !inner.drivers.contains_key(&id)
-                        && !inner.in_flight.contains_key(&id)
-                    {
+                        && !inner.in_flight.contains_key(&id);
+                    let reconcile_info: Option<(Provider, Option<String>, PathBuf)> = if stale {
+                        let info = Some((session.provider, session.provider_session_id.clone(), session.cwd.clone()));
                         let mut session = session;
                         session.status = SessionStatus::Idle;
                         self.send_store(StoreCommand::UpdateSession(session.clone()));
                         inner.sessions.insert(id, session.clone());
                         self.broadcast_session_locked(&inner, id);
-                    }
-                    id
+                        info
+                    } else {
+                        None
+                    };
+                    (id, reconcile_info)
                 }
                 None => {
                     let selection = request.selection;
@@ -338,7 +342,7 @@ impl ChatSessions {
                     let id = session.id;
                     inner.sessions.insert(id, session.clone());
                     self.send_store(StoreCommand::CreateSession(session));
-                    id
+                    (id, None)
                 }
             };
             if let Some(tid) = request.tile_id {
@@ -349,8 +353,12 @@ impl ChatSessions {
                 .entry(session_id)
                 .or_insert_with(|| broadcast::channel(CHANNEL_CAPACITY).0)
                 .clone();
-            (session_id, sender)
+            (session_id, sender, reconcile_info)
         };
+
+        if let Some((provider, provider_session_id, cwd)) = reconcile_info {
+            self.reconcile_stale_session(session_id, provider, provider_session_id.as_deref(), &cwd);
+        }
 
         let events = self.load_snapshot_events(session_id)?;
         let (events, full) = select_replay_events(events, after_seq);
@@ -1892,6 +1900,72 @@ impl ChatSessions {
             .map(|row| row.event)
             .collect())
     }
+
+    fn reconcile_stale_session(
+        &self,
+        session_id: SessionId,
+        provider: Provider,
+        provider_session_id: Option<&str>,
+        cwd: &Path,
+    ) {
+        let stored = match self.load_stored_rows_blocking(session_id) {
+            Ok(rows) => rows,
+            Err(_) => return,
+        };
+        let transcript = provider_session_id
+            .map(|id| load_provider_transcript(provider, id, cwd))
+            .unwrap_or_default();
+        let backfill = backfill_from_transcript(&stored, transcript);
+
+        let all_events: Vec<SessionEvent> = stored
+            .iter()
+            .map(|r| r.event.clone())
+            .chain(backfill.iter().cloned())
+            .collect();
+
+        let tool_errors = close_open_tools(&all_events);
+        let added_errors = !tool_errors.is_empty();
+
+        let mut to_append: Vec<SessionEvent> = backfill;
+        to_append.extend(tool_errors);
+        if let Some(closer) = close_turn_event(&all_events, added_errors) {
+            to_append.push(closer);
+        }
+
+        if to_append.is_empty() {
+            return;
+        }
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::AppendEvents {
+            session_id,
+            events: to_append,
+            reply: Some(reply_tx),
+        });
+        let stored_new = match reply_rx.recv() {
+            Ok(Ok(rows)) => rows,
+            _ => return,
+        };
+        let wire_events: Vec<WireEvent> = stored_new
+            .into_iter()
+            .flatten()
+            .map(|row| WireEvent { seq: Some(row.seq), at: row.at, event: row.event })
+            .collect();
+        if !wire_events.is_empty() {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            self.broadcast_locked(&inner, session_id, Frame::Events { events: wire_events });
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        !inner.in_flight.is_empty()
+            || inner.drivers.keys().any(|id| {
+                inner.sessions.get(id).is_some_and(|s| {
+                    matches!(s.status, SessionStatus::Running | SessionStatus::AwaitingPermission)
+                })
+            })
+    }
 }
 
 impl Drop for ChatSessions {
@@ -1962,6 +2036,86 @@ fn is_persisted_event(event: &SessionEvent) -> bool {
         event,
         SessionEvent::AssistantTextDelta { .. } | SessionEvent::ToolOutputDelta { .. }
     )
+}
+
+fn backfill_from_transcript(stored: &[StoredEvent], transcript: Vec<SessionEvent>) -> Vec<SessionEvent> {
+    let anchor = stored.iter().enumerate().rev().find_map(|(index, row)| match &row.event {
+        SessionEvent::ToolCall { call_id, .. } | SessionEvent::ToolResult { call_id, .. } => {
+            Some((index, call_id.clone()))
+        }
+        _ => None,
+    });
+    let Some((anchor_index, anchor_id)) = anchor else {
+        return Vec::new();
+    };
+    let known: Vec<&SessionEvent> = stored[anchor_index + 1..].iter().map(|row| &row.event).collect();
+    let anchor_is_result = matches!(stored[anchor_index].event, SessionEvent::ToolResult { .. });
+    let anchor_pos = transcript.iter().position(|event| match event {
+        SessionEvent::ToolCall { call_id, .. } => !anchor_is_result && *call_id == anchor_id,
+        SessionEvent::ToolResult { call_id, .. } => anchor_is_result && *call_id == anchor_id,
+        _ => false,
+    });
+    let start = match anchor_pos {
+        Some(pos) => pos + 1,
+        None => return Vec::new(),
+    };
+    transcript[start..]
+        .iter()
+        .filter(|event| is_persisted_event(event))
+        .take_while(|event| !matches!(event, SessionEvent::UserMessage { .. }))
+        .filter(|event| !known.contains(event))
+        .cloned()
+        .collect()
+}
+
+fn close_open_tools(events: &[SessionEvent]) -> Vec<SessionEvent> {
+    let mut open: Vec<String> = Vec::new();
+    for event in events {
+        match event {
+            SessionEvent::ToolCall { call_id, .. } => {
+                if !open.contains(call_id) {
+                    open.push(call_id.clone());
+                }
+            }
+            SessionEvent::ToolResult { call_id, .. } => {
+                open.retain(|id| id != call_id);
+            }
+            _ => {}
+        }
+    }
+    open.into_iter()
+        .map(|call_id| SessionEvent::ToolResult {
+            call_id,
+            output: "Interrupted".to_string(),
+            is_error: true,
+        })
+        .collect()
+}
+
+fn close_turn_event(events: &[SessionEvent], added_errors: bool) -> Option<SessionEvent> {
+    let turn_start_pos = events.iter().rposition(|e| matches!(e, SessionEvent::TurnStarted))?;
+    let tail = &events[turn_start_pos..];
+    let already_closed = tail.iter().any(|e| {
+        matches!(e, SessionEvent::TurnCompleted { .. } | SessionEvent::TurnInterrupted)
+    });
+    if already_closed {
+        return None;
+    }
+    let ends_with_assistant = tail
+        .iter()
+        .rev()
+        .find(|e| {
+            matches!(
+                e,
+                SessionEvent::AssistantMessage { .. } | SessionEvent::ToolCall { .. } | SessionEvent::ToolResult { .. }
+            )
+        })
+        .is_some_and(|e| matches!(e, SessionEvent::AssistantMessage { .. }));
+    if !added_errors && ends_with_assistant {
+        Some(SessionEvent::TurnCompleted { usage: None, cost_usd: None })
+    } else {
+        Some(SessionEvent::TurnInterrupted)
+    }
 }
 
 fn strip_user_handoff(event: &mut SessionEvent) {
@@ -3088,5 +3242,146 @@ mod tests {
         assert_eq!(native_turn_index(&rows, 10, Some("thread-1")), Some(1));
         assert_eq!(native_turn_index(&rows, 2, Some("thread-1")), None);
         assert_eq!(native_turn_index(&rows, 10, None), None);
+    }
+
+    fn tool_call(call_id: &str) -> SessionEvent {
+        SessionEvent::ToolCall {
+            call_id: call_id.to_string(),
+            kind: chat_session::ToolKind::FileRead,
+            title: "t".to_string(),
+            input: serde_json::json!({}),
+        }
+    }
+
+    fn tool_result(call_id: &str, is_error: bool) -> SessionEvent {
+        SessionEvent::ToolResult {
+            call_id: call_id.to_string(),
+            output: "out".to_string(),
+            is_error,
+        }
+    }
+
+    fn assistant_msg(message_id: &str) -> SessionEvent {
+        SessionEvent::AssistantMessage {
+            message_id: message_id.to_string(),
+            text: "hello".to_string(),
+        }
+    }
+
+    #[test]
+    fn backfill_skips_events_already_stored_after_the_anchor() {
+        let stored_rows = vec![
+            stored(1, tool_call("c1")),
+            stored(2, tool_result("c1", false)),
+            stored(3, assistant_msg("m1")),
+        ];
+        let transcript = vec![tool_call("c1"), tool_result("c1", false), assistant_msg("m1"), assistant_msg("m2")];
+        assert_eq!(backfill_from_transcript(&stored_rows, transcript), vec![assistant_msg("m2")]);
+    }
+
+    #[test]
+    fn turn_closes_as_interrupted_when_a_tool_follows_the_last_answer() {
+        let events = vec![SessionEvent::TurnStarted, assistant_msg("m1"), tool_call("c1"), tool_result("c1", false)];
+        assert_eq!(close_turn_event(&events, false), Some(SessionEvent::TurnInterrupted));
+        let finished = vec![SessionEvent::TurnStarted, tool_call("c1"), tool_result("c1", false), assistant_msg("m1")];
+        assert!(matches!(close_turn_event(&finished, false), Some(SessionEvent::TurnCompleted { .. })));
+    }
+
+    #[test]
+    fn backfill_returns_empty_when_no_anchor_in_stored() {
+        let stored_rows = vec![stored(1, SessionEvent::TurnStarted)];
+        let transcript = vec![tool_call("c1"), tool_result("c1", false)];
+        let result = backfill_from_transcript(&stored_rows, transcript);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn backfill_returns_tail_after_anchor_excluding_user_messages() {
+        let stored_rows = vec![
+            stored(1, SessionEvent::TurnStarted),
+            stored(2, tool_call("c1")),
+        ];
+        let transcript = vec![
+            tool_call("c1"),
+            tool_result("c1", false),
+            assistant_msg("m1"),
+            SessionEvent::UserMessage { text: "new".into(), images: vec![] },
+            tool_call("c2"),
+        ];
+        let result = backfill_from_transcript(&stored_rows, transcript);
+        assert_eq!(result.len(), 2);
+        assert!(matches!(&result[0], SessionEvent::ToolResult { call_id, .. } if call_id == "c1"));
+        assert!(matches!(&result[1], SessionEvent::AssistantMessage { .. }));
+    }
+
+    #[test]
+    fn backfill_returns_empty_when_anchor_not_found_in_transcript() {
+        let stored_rows = vec![
+            stored(1, SessionEvent::TurnStarted),
+            stored(2, tool_call("c99")),
+        ];
+        let transcript = vec![tool_call("c1"), tool_result("c1", false)];
+        let result = backfill_from_transcript(&stored_rows, transcript);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn stale_session_with_open_tool_call_and_no_transcript_gets_error_and_interrupted() {
+        let dir = temp_data_dir("stale-reconcile");
+        let mgr = ChatSessions::open_with_starter(
+            dir.clone(),
+            Arc::new(|_, _, _| Err(DriverError::Unavailable("unused".into()))),
+        )
+        .unwrap();
+        let id = SessionId::new();
+        let mut session = session_stub(id, SessionStatus::Running);
+        session.provider_session_id = Some("psid-1".to_string());
+        session.cwd = dir.clone();
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            inner.sessions.insert(id, session.clone());
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        mgr.send_store(StoreCommand::CreateSession(session));
+        let events_in = vec![
+            SessionEvent::TurnStarted,
+            tool_call("c1"),
+        ];
+        mgr.send_store(StoreCommand::AppendEvents {
+            session_id: id,
+            events: events_in,
+            reply: Some(reply_tx),
+        });
+        reply_rx.recv().unwrap().unwrap();
+
+        mgr.open(OpenRequest {
+            session_id: Some(id),
+            cwd: dir.clone(),
+            tile_id: None,
+            selection: None,
+            resume: None,
+            after_seq: None,
+        })
+        .unwrap();
+
+        let rows = mgr.load_stored_rows_blocking(id).unwrap();
+        let events: Vec<&SessionEvent> = rows.iter().map(|r| &r.event).collect();
+        let has_error_result = events.iter().any(|e| {
+            matches!(e, SessionEvent::ToolResult { call_id, is_error, .. } if call_id == "c1" && *is_error)
+        });
+        let has_interrupted = events.iter().any(|e| matches!(e, SessionEvent::TurnInterrupted));
+        assert!(has_error_result, "expected interrupted ToolResult for c1");
+        assert!(has_interrupted, "expected TurnInterrupted");
+    }
+
+    #[test]
+    fn busy_returns_false_with_no_drivers_or_in_flight() {
+        let dir = temp_data_dir("busy-false");
+        let mgr = ChatSessions::open_with_starter(
+            dir,
+            Arc::new(|_, _, _| Err(DriverError::Unavailable("unused".into()))),
+        )
+        .unwrap();
+        assert!(!mgr.busy());
     }
 }

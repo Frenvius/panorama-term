@@ -531,6 +531,10 @@ pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, 
         "prefs" => (200, prefs(method, body)),
         "history" => (200, history(query).await),
         "search" => (200, search(query).await),
+        "busy" => {
+            let busy = manager().map_or(false, |m| m.busy());
+            (200, json!({ "busy": busy }).to_string())
+        }
         "list" => (200, list()),
         "turn-diff" => match turn_diff(query).await {
             Ok(body) => (200, body),

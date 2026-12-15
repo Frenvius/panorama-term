@@ -234,6 +234,40 @@ fn same_host(dir: &Path, flavor: panorama_runtime::Flavor) -> bool {
         .unwrap_or(false)
 }
 
+fn brain_chat_busy(port: u16) -> bool {
+    let addr = format!("127.0.0.1:{port}");
+    let Ok(addr) = addr.parse::<std::net::SocketAddr>() else { return false };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(1000))
+    else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+    let req = "GET /chat-sessions/busy HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut response = String::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => response.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(_) => break,
+        }
+    }
+    if let Some(body_start) = response.find("\r\n\r\n") {
+        let body = &response[body_start + 4..];
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+            return value.get("busy").and_then(|v| v.as_bool()).unwrap_or(false);
+        }
+    }
+    false
+}
+
+fn defer_swap(busy: bool, pending_since: std::time::Instant) -> bool {
+    busy && pending_since.elapsed() < Duration::from_secs(600)
+}
+
 fn watch_brain(
     child: &mut Child,
     running_dir: Option<PathBuf>,
@@ -246,6 +280,9 @@ fn watch_brain(
     let mut source_stamp = init_source;
     let mut source_seen = init_source;
     let mut last_rejected: Option<PathBuf> = None;
+    let mut pending_swap_dir: Option<PathBuf> = None;
+    let mut pending_swap_since: Option<std::time::Instant> = None;
+    let mut swap_deferred_logged = false;
 
     while matches!(child.try_wait(), Ok(None)) {
         std::thread::sleep(Duration::from_millis(1000));
@@ -275,11 +312,32 @@ fn watch_brain(
                 if !is_rejected {
                     // a binary with different host code keeps the old brain until the app replaces this host
                     if same_host(&c.dir, flavor) {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return;
+                        let needs_reset = pending_swap_dir.as_deref() != Some(c.dir.as_path());
+                        if needs_reset {
+                            pending_swap_dir = Some(c.dir.clone());
+                            pending_swap_since = Some(std::time::Instant::now());
+                            swap_deferred_logged = false;
+                        }
+                        let first_seen = pending_swap_since.unwrap();
+                        let busy = brain_chat_busy(crate::port());
+                        if defer_swap(busy, first_seen) {
+                            if !swap_deferred_logged {
+                                swap_deferred_logged = true;
+                                eprintln!("[host] deferring brain swap: chat turn in progress");
+                            }
+                        } else {
+                            if swap_deferred_logged {
+                                eprintln!("[host] brain swap proceeding after deferral");
+                            }
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return;
+                        }
                     } else {
                         last_rejected = Some(c.dir);
+                        pending_swap_dir = None;
+                        pending_swap_since = None;
+                        swap_deferred_logged = false;
                     }
                 }
             }
@@ -1277,6 +1335,24 @@ mod tests {
         }
         assert!(killed, "no killed event for pid {pid}");
         eprintln!("killed confirmed after {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn defer_swap_defers_while_busy_within_cap() {
+        let recent = std::time::Instant::now();
+        assert!(defer_swap(true, recent));
+    }
+
+    #[test]
+    fn defer_swap_does_not_defer_when_not_busy() {
+        let recent = std::time::Instant::now();
+        assert!(!defer_swap(false, recent));
+    }
+
+    #[test]
+    fn defer_swap_swaps_when_cap_elapsed() {
+        let old = std::time::Instant::now() - Duration::from_secs(601);
+        assert!(!defer_swap(true, old));
     }
 
 }
