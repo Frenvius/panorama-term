@@ -1075,12 +1075,42 @@ fn merge_tiles(
 async fn tiles_json() -> Value {
     let session_list: Vec<Arc<Session>> = sessions().lock().unwrap().values().cloned().collect();
     let views: Vec<SessionView> = session_list.iter().map(session_to_view).collect();
-    let canvas = canvas_all_tiles().await;
+    let canvas = pending_chat_canvas(canvas_all_tiles().await);
     let workers = crate::orch::worker_tiles();
     let chat_sessions = crate::chat_sessions::manager()
         .map(|m| m.list())
         .unwrap_or_default();
     Value::Array(merge_tiles(&views, &canvas, &workers, &chat_sessions))
+}
+
+fn pending_chat_canvas(canvas: Vec<CanvasTileInfo>) -> Vec<CanvasTileInfo> {
+    let known: HashSet<String> = canvas.iter().map(|c| c.id.clone()).collect();
+    let mut canvas = canvas;
+    let sessions = crate::chat_sessions::manager()
+        .map(|m| m.list())
+        .unwrap_or_default();
+    for (tile_id, session_id) in crate::chat_sessions::tile_sessions() {
+        if known.contains(&tile_id) {
+            continue;
+        }
+        let session = sessions.iter().find(|s| s.id == session_id);
+        canvas.push(CanvasTileInfo {
+            id: tile_id,
+            tile_type: "chat".to_string(),
+            cwd: session.map(|s| s.cwd.to_string_lossy().into_owned()),
+            file_path: None,
+            title: session.map(|s| s.title.clone()).filter(|t| !t.is_empty()),
+            user_title: None,
+            branch: None,
+            space_id: String::new(),
+            space_name: String::new(),
+            group_info: None,
+            space_order: usize::MAX,
+            chat_session_id: Some(session_id.to_string()),
+            chat_provider: session.map(|s| native_chat::provider_label(s.provider).to_string()),
+        });
+    }
+    canvas
 }
 
 fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -1564,15 +1594,22 @@ async fn native_chat_target(tile_id: &str, subs: &mut Subs) -> Result<Option<cha
     }
     let canvas = canvas_tiles_settled().await;
     let Some(ct) = canvas.iter().find(|c| c.id == tile_id && c.tile_type == "chat") else {
+        if let Some(session_id) = crate::chat_sessions::tile_session(tile_id) {
+            let session_str = session_id.to_string();
+            follow_native_session(subs, tile_id, &session_str, None);
+            return Ok(Some(session_id));
+        }
         return Ok(subs.native_chats.get(tile_id).map(|sub| sub.session_id));
     };
     let session_id = ct
         .chat_session_id
         .as_deref()
         .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| crate::chat_sessions::tile_session(tile_id).map(|id| id.to_string()))
         .ok_or_else(|| "open this chat on the desktop first".to_string())?;
-    follow_native_session(subs, tile_id, session_id, ct.cwd.as_deref());
-    chat_session::SessionId::from_str(session_id).map(Some).map_err(|_| "invalid session id".to_string())
+    follow_native_session(subs, tile_id, &session_id, ct.cwd.as_deref());
+    chat_session::SessionId::from_str(&session_id).map(Some).map_err(|_| "invalid session id".to_string())
 }
 
 async fn canvas_tiles_settled() -> Vec<CanvasTileInfo> {
@@ -1590,11 +1627,22 @@ async fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
     let tile_id = str_param(p, "tileId")?;
     let canvas = if live_session(tile_id).is_ok() { Vec::new() } else { canvas_tiles_settled().await };
     if let Some(ct) = canvas.iter().find(|c| c.id == tile_id && c.tile_type == "chat") {
-        let Some(session_id) = ct.chat_session_id.as_deref().filter(|s| !s.is_empty()) else {
+        let session_id = ct
+            .chat_session_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| crate::chat_sessions::tile_session(tile_id).map(|id| id.to_string()));
+        let Some(session_id) = session_id else {
             subs.native_chats.remove(tile_id);
             return Ok(native_chat::empty_body());
         };
-        let (sub, body) = native_chat::subscribe(session_id, ct.cwd.as_deref(), p["offset"].as_u64(), p["sessionId"].as_str())?;
+        let (sub, body) = native_chat::subscribe(&session_id, ct.cwd.as_deref(), p["offset"].as_u64(), p["sessionId"].as_str())?;
+        subs.native_chats.insert(tile_id.to_string(), sub);
+        return Ok(body);
+    }
+    if let Some(session_id) = crate::chat_sessions::tile_session(tile_id) {
+        let (sub, body) = native_chat::subscribe(&session_id.to_string(), None, p["offset"].as_u64(), p["sessionId"].as_str())?;
         subs.native_chats.insert(tile_id.to_string(), sub);
         return Ok(body);
     }
@@ -1693,7 +1741,7 @@ fn stop_run(tile_id: &str, kind: &str) {
 }
 
 const METHODS: &[&str] = &[
-    "caps", "ping", "host.call", "tiles.list", "tile.open", "tile.rename", "tile.close",
+    "caps", "ping", "host.call", "tiles.list", "tile.open", "chat.open", "tile.rename", "tile.close",
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
@@ -1727,6 +1775,12 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
 
         "tiles.list" => Ok(tiles_json().await),
         "tile.open" => ui::open_tile(str_param(p, "cwd")?, p["agent"].as_str(), p["resume"].as_str()),
+        "chat.open" => {
+            let cwd = str_param(p, "cwd")?.to_string();
+            let agent = p["agent"].as_str().map(str::to_string);
+            let resume = p["resume"].as_str().map(str::to_string);
+            blocking(move || ui::open_chat_tile(&cwd, agent.as_deref(), resume.as_deref())).await
+        }
         "agent.history" => agent_history(p).await,
         "tile.rename" => ui::rename_tile(str_param(p, "tileId")?, str_param(p, "title")?),
         "tile.close" => ui::close_tile(str_param(p, "tileId")?),
