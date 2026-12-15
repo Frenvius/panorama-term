@@ -810,6 +810,26 @@ impl ChatSessions {
         Ok(new_id)
     }
 
+    pub fn set_account(self: &Arc<Self>, session_id: SessionId, account: Option<String>) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let busy = inner.in_flight.contains_key(&session_id);
+        let Some(session) = inner.sessions.get_mut(&session_id) else {
+            return Err(format!("session not found: {session_id}"));
+        };
+        if session.account == account {
+            return Ok(());
+        }
+        if busy || matches!(session.status, SessionStatus::Running | SessionStatus::AwaitingPermission) {
+            return Err("wait for the current reply to finish".to_string());
+        }
+        session.account = account;
+        let snapshot = session.clone();
+        self.send_store(StoreCommand::UpdateSession(snapshot));
+        Self::stop_driver(&mut inner, session_id);
+        self.broadcast_session_locked(&inner, session_id);
+        Ok(())
+    }
+
     pub fn start_fresh(self: &Arc<Self>, old: SessionId, tile_id: Option<String>) -> Result<SessionId, String> {
         let new_id = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());

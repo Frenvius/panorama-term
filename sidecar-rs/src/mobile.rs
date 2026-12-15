@@ -968,6 +968,7 @@ fn merge_tiles(
                 .or_else(|| c.chat_provider.clone())
                 .unwrap_or_else(|| "chat".to_string());
             let model = session.and_then(|s| s.model.as_deref()).map(|m| json!(m)).unwrap_or(Value::Null);
+            let account = crate::accounts::session_account_json(&agent, session.and_then(|s| s.account.as_deref()));
             let asking = session.is_some_and(|s| {
                 crate::chat_sessions::manager().is_some_and(|m| m.is_asking(s.id))
             });
@@ -1003,6 +1004,7 @@ fn merge_tiles(
                 "order": order,
                 "space": space,
                 "worker": Value::Null,
+                "account": account,
             }));
         } else {
             result.push(json!({
@@ -2110,6 +2112,16 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let tile_id = str_param(p, "tileId")?.to_string();
             let agent = str_param(p, "agent")?.to_string();
             let id = str_param(p, "id")?.to_string();
+            let chat_session = if agent == "claude" || agent == "codex" {
+                native_chat_target(&tile_id, subs).await.ok().flatten()
+            } else {
+                None
+            };
+            if let Some(session_id) = chat_session {
+                let manager = crate::chat_sessions::manager().ok_or("chat sessions unavailable")?;
+                manager.set_account(session_id, Some(id.clone()))?;
+                return Ok(json!({ "restarted": true }));
+            }
             let event = if agent == "claude" || agent == "codex" {
                 accounts_call("tile-set", json!({ "tileId": tile_id, "agent": agent, "id": id })).await?;
                 json!({ "t": "accounts.switch", "agent": agent, "id": id, "tileId": tile_id })

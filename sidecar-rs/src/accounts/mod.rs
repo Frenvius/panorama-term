@@ -304,21 +304,7 @@ impl Service {
                 } else {
                     sel.and_then(|s| s.codex.as_ref())
                 };
-                let id = chosen
-                    .filter(|id| Self::selectable(&store, agent, id))
-                    .unwrap_or(default)
-                    .clone();
-                let label = if id == SYSTEM {
-                    store.system_labels.get(agent).cloned()
-                        .or_else(|| system_email(agent))
-                        .unwrap_or_else(|| "System".to_string())
-                } else {
-                    store.accounts.iter()
-                        .find(|a| a.agent == agent && a.id == id)
-                        .map(|a| a.label.clone())
-                        .unwrap_or_else(|| id.clone())
-                };
-                json!({ "id": id, "label": label })
+                Self::account_info(&store, agent, chosen.map(String::as_str), default)
             }
             "antigravity" => match self.live_agy() {
                 None => Value::Null,
@@ -333,6 +319,33 @@ impl Service {
             },
             _ => Value::Null,
         }
+    }
+
+    pub fn session_account_info(&self, agent: &str, chosen: Option<&str>) -> Value {
+        if agent != "claude" && agent != "codex" {
+            return Value::Null;
+        }
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let default = if agent == "claude" { &store.defaults.claude } else { &store.defaults.codex };
+        Self::account_info(&store, agent, chosen, default)
+    }
+
+    fn account_info(store: &Store, agent: &str, chosen: Option<&str>, default: &str) -> Value {
+        let id = chosen
+            .filter(|id| Self::selectable(store, agent, id))
+            .unwrap_or(default)
+            .to_string();
+        let label = if id == SYSTEM {
+            store.system_labels.get(agent).cloned()
+                .or_else(|| system_email(agent))
+                .unwrap_or_else(|| "System".to_string())
+        } else {
+            store.accounts.iter()
+                .find(|a| a.agent == agent && a.id == id)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| id.clone())
+        };
+        json!({ "id": id, "label": label })
     }
 
     pub fn tile_set(&self, tile_id: &str, agent: &str, id: &str) -> Result<(), ApiError> {
@@ -441,6 +454,10 @@ pub fn tile_env(tile_id: &str) -> Vec<(String, String)> {
 
 pub fn tile_account_json(tile_id: &str, agent: &str) -> Value {
     service().ok().map(|s| s.tile_account_info(tile_id, agent)).unwrap_or(Value::Null)
+}
+
+pub fn session_account_json(agent: &str, account: Option<&str>) -> Value {
+    service().ok().map(|s| s.session_account_info(agent, account)).unwrap_or(Value::Null)
 }
 
 pub fn default_account_id(agent: &str) -> Option<String> {
