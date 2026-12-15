@@ -225,27 +225,29 @@ fn derive_compacting<'a>(events: impl Iterator<Item = &'a SessionEvent>) -> bool
 fn find_pending_prompt<'a>(
     events: impl Iterator<Item = &'a SessionEvent>,
 ) -> (Value, Option<String>, Option<String>) {
-    let mut resolved_perms: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut resolved_quests: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut perm: Option<(String, ToolKind, String)> = None;
     let mut quest: Option<(String, Vec<Question>)> = None;
     for event in events {
         match event {
-            SessionEvent::PermissionResolved { request_id, .. } => {
-                resolved_perms.insert(request_id.clone());
-            }
-            SessionEvent::PermissionRequested { request_id, kind, title, .. }
-                if !resolved_perms.contains(request_id) =>
-            {
+            SessionEvent::PermissionRequested { request_id, kind, title, .. } => {
                 perm = Some((request_id.clone(), kind.clone(), title.clone()));
             }
-            SessionEvent::QuestionResolved { request_id } => {
-                resolved_quests.insert(request_id.clone());
+            SessionEvent::PermissionResolved { request_id, .. } => {
+                if perm.as_ref().is_some_and(|(id, ..)| id == request_id) {
+                    perm = None;
+                }
             }
-            SessionEvent::QuestionRequested { request_id, questions }
-                if !resolved_quests.contains(request_id) =>
-            {
+            SessionEvent::QuestionRequested { request_id, questions } => {
                 quest = Some((request_id.clone(), questions.clone()));
+            }
+            SessionEvent::QuestionResolved { request_id } => {
+                if quest.as_ref().is_some_and(|(id, _)| id == request_id) {
+                    quest = None;
+                }
+            }
+            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnInterrupted | SessionEvent::Exited { .. } => {
+                perm = None;
+                quest = None;
             }
             _ => {}
         }
@@ -400,6 +402,12 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     sub.force_reset();
 }
 
+fn clear_prompt(sub: &mut NativeChatSub) {
+    sub.prompt = Value::Null;
+    sub.pending_permission_id = None;
+    sub.pending_question_id = None;
+}
+
 fn push_item(sub: &mut NativeChatSub, item: Value) {
     sub.items.push(item.clone());
     sub.pending.push(item);
@@ -451,10 +459,14 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                                 sub.last_seq = s;
                             }
                         }
+                        if matches!(we.event, SessionEvent::TurnCompleted { .. }) {
+                            clear_prompt(sub);
+                        }
                         sub.compacting = false;
                         sub.dirty = true;
                     }
                     SessionEvent::TurnInterrupted | SessionEvent::Exited { .. } => {
+                        clear_prompt(sub);
                         sub.compacting = false;
                         sub.dirty = true;
                         if let Some(s) = seq {
@@ -658,4 +670,37 @@ pub(super) fn answer_question(
         })
         .collect();
     mgr.answer_question(session_id, request_id, answers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn events(raw: Value) -> Vec<SessionEvent> {
+        serde_json::from_value(raw).unwrap()
+    }
+
+    fn asked() -> Value {
+        json!({ "type": "question_requested", "request_id": "q1", "questions": [{ "question": "Pick?" }] })
+    }
+
+    #[test]
+    fn pending_prompt_keeps_an_open_question() {
+        let list = events(json!([asked()]));
+        let (prompt, _, quest) = find_pending_prompt(list.iter());
+        assert_eq!(prompt["kind"], "question");
+        assert_eq!(quest.as_deref(), Some("q1"));
+    }
+
+    #[test]
+    fn pending_prompt_drops_an_answered_question() {
+        let list = events(json!([asked(), { "type": "question_resolved", "request_id": "q1" }]));
+        assert!(find_pending_prompt(list.iter()).0.is_null());
+    }
+
+    #[test]
+    fn pending_prompt_drops_a_question_when_the_turn_ends() {
+        let list = events(json!([asked(), { "type": "turn_interrupted" }]));
+        assert!(find_pending_prompt(list.iter()).0.is_null());
+    }
 }
