@@ -290,11 +290,16 @@ export interface ChatForkedFrame {
   sessionId: string;
 }
 
+export interface ChatNewChatFrame {
+  type: 'new_chat';
+}
+
 export type ChatServerFrame =
   | ChatSnapshotFrame
   | ChatEventsFrame
   | ChatSessionFrame
   | ChatErrorFrame
+  | ChatNewChatFrame
   | ChatRevertedFrame
   | ChatForkedFrame;
 

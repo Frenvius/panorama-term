@@ -118,6 +118,8 @@ pub enum Frame {
         #[serde(rename = "sessionId")]
         session_id: String,
     },
+    #[serde(rename = "new_chat")]
+    NewChat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -795,6 +797,15 @@ impl ChatSessions {
             },
         );
         Ok(new_id)
+    }
+
+    pub fn request_new_chat(&self, session_id: SessionId) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !inner.sessions.contains_key(&session_id) {
+            return Err(format!("session not found: {session_id}"));
+        }
+        self.broadcast_locked(&inner, session_id, Frame::NewChat);
+        Ok(())
     }
 
     pub fn delete_session(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {

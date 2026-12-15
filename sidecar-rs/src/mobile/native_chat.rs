@@ -550,7 +550,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
             push_item(sub, json!({ "id": id, "kind": "notice", "text": message }));
         }
         Frame::Reverted { .. } => reopen_sub(sub),
-        Frame::Forked { .. } => {}
+        Frame::Forked { .. } | Frame::NewChat => {}
     }
 }
 

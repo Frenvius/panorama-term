@@ -1891,6 +1891,17 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             if let Some(session_id) = native_chat_target(tile_id, subs).await? {
                 let mgr = crate::chat_sessions::manager()
                     .ok_or_else(|| "chat sessions unavailable".to_string())?;
+                match text.trim() {
+                    "/new" | "/clear" => {
+                        mgr.request_new_chat(session_id)?;
+                        return Ok(json!({}));
+                    }
+                    "/compact" => {
+                        mgr.compact(session_id)?;
+                        return Ok(json!({}));
+                    }
+                    _ => {}
+                }
                 let session_list = mgr.list();
                 let session = session_list
                     .iter()

@@ -904,4 +904,9 @@ mod tests {
             json!({"type": "forked", "sessionId": "abc"})
         );
     }
+
+    #[test]
+    fn new_chat_server_frame_matches_the_ts_wire_shape() {
+        assert_eq!(serde_json::to_value(Frame::NewChat).unwrap(), json!({"type": "new_chat"}));
+    }
 }

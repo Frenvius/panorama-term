@@ -68,6 +68,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [tile.cwd, tile.id]
   );
 
+  const newChatRef = React.useRef<() => void>(() => undefined);
+  const onNewChat = React.useCallback(() => newChatRef.current(), []);
+
   const onChatEvents = React.useCallback(
     (events: ChatSessionEvent[]) => {
       const latest = lastAssistantText(events);
@@ -83,7 +86,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   );
 
   const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
-    useChatSession({ onForked, onEvents: onChatEvents });
+    useChatSession({ onForked, onNewChat, onEvents: onChatEvents });
   sessionRef.current = session;
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
@@ -391,6 +394,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     onPatchTile({ chatSessionId: undefined, autoTitle: undefined, ...CLEAR_RESUME });
     restart({ cwd: tile.cwd ?? '', selection });
   }, [onPatchTile, restart, tile.cwd, selection]);
+  newChatRef.current = newChat;
 
   const changeCwd = React.useCallback(
     (cwd: string) => {

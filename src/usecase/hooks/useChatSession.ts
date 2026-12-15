@@ -24,6 +24,7 @@ export interface ChatOpenParams {
 }
 
 export interface ChatSessionCallbacks {
+  onNewChat?: () => void;
   onForked?: (sessionId: string) => void;
   onEvents?: (events: ChatSessionEvent[]) => void;
 }
@@ -221,6 +222,8 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
           setRestoredPrompt({ text: frame.prompt });
         } else if (frame.type === 'forked') {
           callbacksRef.current?.onForked?.(frame.sessionId);
+        } else if (frame.type === 'new_chat') {
+          callbacksRef.current?.onNewChat?.();
         }
       },
       onClose: () => {
