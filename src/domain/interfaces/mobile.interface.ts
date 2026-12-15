@@ -1,3 +1,5 @@
+import type { ChatProvider } from '~/domain/interfaces/chatSession.interface';
+
 export interface MobileDevice {
   id: string;
   name: string;
@@ -24,6 +26,9 @@ export interface TileOpenRequest {
   tileId: string;
   group?: { id: string; title: string };
   orchWorker?: boolean;
+  type?: 'chat';
+  chatSessionId?: string;
+  chatProvider?: ChatProvider;
 }
 
 export type TileChangeRequest =

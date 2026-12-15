@@ -1,15 +1,14 @@
+import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
+
 import React from 'react';
 
 import { watchTileChanges, watchTileRequests, watchWakeRequests } from '~/adapter/ui/ui.client';
 
-export const useRemoteTiles = (openTile: (id: string, cwd: string, group?: { id: string; title: string }, orchWorker?: boolean) => void) => {
+export const useRemoteTiles = (openTile: (request: TileOpenRequest) => void) => {
   const openRef = React.useRef(openTile);
   openRef.current = openTile;
 
-  React.useEffect(
-    () => watchTileRequests((request) => openRef.current(request.tileId, request.cwd, request.group, request.orchWorker)),
-    []
-  );
+  React.useEffect(() => watchTileRequests((request) => openRef.current(request)), []);
 };
 
 export const useRemoteWake = (wakeTile: (id: string) => void) => {

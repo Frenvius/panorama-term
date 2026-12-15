@@ -4,6 +4,7 @@ import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 import type { PanelId } from '~/domain/interfaces/dock.interface';
 import type { CommandId } from '~/usecase/util/keybindings';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
+import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import type { DropZone } from '~/domain/interfaces/projectView.interface';
 import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
@@ -199,15 +200,21 @@ const ProjectView = () => {
   }, [tiles, activeSpaceId, activateTile]);
 
   const openRemote = React.useCallback(
-    (id: string, cwd: string, group?: { id: string; title: string }, orchWorker?: boolean) => {
-      if (tiles.some((t) => t.id === id)) {
-        activateTile(id);
+    (request: TileOpenRequest) => {
+      const { tileId, cwd, group, orchWorker, type, chatSessionId, chatProvider } = request;
+      if (tiles.some((t) => t.id === tileId)) {
+        activateTile(tileId);
         return;
       }
-      addTerminal(cwd || undefined, undefined, undefined, id);
-      if (orchWorker) patchTile(id, { orchWorker, runId: group?.id });
+      if (type === 'chat') {
+        addChat(cwd, undefined, chatSessionId, tileId);
+        if (chatProvider) patchTile(tileId, { chatProvider });
+        return;
+      }
+      addTerminal(cwd || undefined, undefined, undefined, tileId);
+      if (orchWorker) patchTile(tileId, { orchWorker, runId: group?.id });
     },
-    [tiles, activateTile, addTerminal, patchTile]
+    [tiles, activateTile, addTerminal, addChat, patchTile]
   );
   useRemoteTiles(openRemote);
 
