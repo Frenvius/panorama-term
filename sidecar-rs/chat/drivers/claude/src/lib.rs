@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use chat_session::{
-    Driver, DriverCommand, DriverError, DriverSession, PermissionDecision, PermissionMode,
-    SessionEvent, StartRequest,
+    CompactionTrigger, Driver, DriverCommand, DriverError, DriverSession, PermissionDecision,
+    PermissionMode, SessionEvent, StartRequest,
 };
 use translate::Translator;
 
@@ -496,7 +496,8 @@ impl<W: Write> ClaudeCoordinator<W> {
         self.busy = true;
         self.interrupted_turn = false;
         self.interrupt_request_id = None;
-        self.emit(SessionEvent::TurnStarted)
+        if !self.emit(SessionEvent::TurnStarted) { return false; }
+        self.emit(SessionEvent::CompactionStarted { trigger: CompactionTrigger::Manual })
     }
 
     fn send_turn(&mut self, input: chat_session::UserInput) -> bool {
@@ -1822,6 +1823,7 @@ mod tests {
             events.as_slice(),
             [
                 SessionEvent::TurnStarted,
+                SessionEvent::CompactionStarted { trigger: CompactionTrigger::Manual },
                 SessionEvent::TurnCompleted { .. },
                 SessionEvent::Exited { code: Some(0) },
             ]
@@ -1855,6 +1857,7 @@ mod tests {
                 SessionEvent::TurnStarted,
                 SessionEvent::TurnCompleted { .. },
                 SessionEvent::TurnStarted,
+                SessionEvent::CompactionStarted { trigger: CompactionTrigger::Manual },
                 SessionEvent::TurnCompleted { .. },
                 SessionEvent::Exited { code: Some(0) },
             ] if first == "first"

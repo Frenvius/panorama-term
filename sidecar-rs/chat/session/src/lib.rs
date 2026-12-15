@@ -372,6 +372,9 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pre_tokens: Option<u64>,
     },
+    CompactionStarted {
+        trigger: CompactionTrigger,
+    },
     Notice {
         text: String,
     },

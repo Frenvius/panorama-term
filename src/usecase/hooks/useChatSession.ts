@@ -39,6 +39,7 @@ export interface UseChatSessionResult {
   connected: boolean;
   error: string | null;
   runningSince: number | null;
+  compacting: boolean;
   restoredPrompt: { text: string } | null;
   questionAnswers: ChatQuestionAnswers;
   open: (params: ChatOpenParams) => void;
@@ -76,6 +77,16 @@ const deriveStamps = (wires: ChatWireEvent[]): TurnStamp[] => {
   return stamps;
 };
 
+const deriveCompacting = (wires: ChatWireEvent[]): boolean => {
+  let compacting = false;
+  for (const wire of wires) {
+    const t = wire.event.type;
+    if (t === 'compaction_started') compacting = true;
+    if (t === 'compacted' || t === 'turn_completed' || t === 'turn_interrupted' || t === 'exited') compacting = false;
+  }
+  return compacting;
+};
+
 export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSessionResult => {
   const [session, setSession] = React.useState<ChatSession | null>(null);
   const [events, setEvents] = React.useState<ChatSessionEvent[]>([]);
@@ -85,6 +96,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
   const [connected, setConnected] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
+  const [compacting, setCompacting] = React.useState(false);
   const [restoredPrompt, setRestoredPrompt] = React.useState<{ text: string } | null>(null);
   const [questionAnswers, setQuestionAnswers] = React.useState<ChatQuestionAnswers>({});
   const [focusRowId, setFocusRowId] = React.useState<string | null>(null);
@@ -113,6 +125,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     setEvents((prev) => batch.reduce(appendChatEvent, prev));
     let nextStamps = stampsRef.current;
     let running: number | null | undefined;
+    let nextCompacting: boolean | undefined;
     for (const event of batch) {
       if (event.type === 'turn_started') {
         turnStartTimeRef.current = Date.now();
@@ -122,14 +135,18 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
         nextStamps = [...nextStamps, { startedAt: turnStartTimeRef.current, completedAt: Date.now() }];
         turnStartTimeRef.current = null;
         running = null;
+        nextCompacting = false;
       }
-      if (event.type === 'exited') running = null;
+      if (event.type === 'exited') { running = null; nextCompacting = false; }
+      if (event.type === 'compaction_started') nextCompacting = true;
+      if (event.type === 'compacted') nextCompacting = false;
     }
     if (nextStamps !== stampsRef.current) {
       stampsRef.current = nextStamps;
       setStamps(nextStamps);
     }
     if (running !== undefined) setRunningSince(running);
+    if (nextCompacting !== undefined) setCompacting(nextCompacting);
   }, []);
 
   const cancelPending = React.useCallback(() => {
@@ -168,6 +185,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
           setQueued(frame.queued);
           setQueue(frame.queue);
           setRunningSince(frame.session.status === 'running' ? Date.now() : null);
+          setCompacting(deriveCompacting(frame.events));
           setError(null);
           setConnected(true);
           attemptRef.current = 0;
@@ -379,6 +397,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     connected,
     error,
     runningSince,
+    compacting,
     restoredPrompt,
     questionAnswers,
     open,

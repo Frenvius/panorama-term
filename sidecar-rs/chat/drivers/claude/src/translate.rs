@@ -267,6 +267,13 @@ impl Translator {
                     .or_else(|| value["pre_tokens"].as_u64());
                 events.push(SessionEvent::Compacted { trigger, pre_tokens });
             }
+            "system"
+                if value["subtype"] == "status" && value["status"] == "compacting" =>
+            {
+                events.push(SessionEvent::CompactionStarted {
+                    trigger: CompactionTrigger::Auto,
+                });
+            }
             "system" if value["subtype"] == "permission_denied" => {
                 events.push(SessionEvent::ToolResult {
                     call_id: string(&value["tool_use_id"]),
@@ -843,6 +850,27 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn system_status_compacting_emits_compaction_started() {
+        let mut t = Translator::default();
+        let events = t.translate(
+            r#"{"type":"system","subtype":"status","status":"compacting"}"#,
+        );
+        assert!(matches!(
+            &events[..],
+            [SessionEvent::CompactionStarted { trigger: CompactionTrigger::Auto }]
+        ));
+    }
+
+    #[test]
+    fn system_status_other_values_ignored() {
+        let mut t = Translator::default();
+        let events = t.translate(
+            r#"{"type":"system","subtype":"status","status":"requesting"}"#,
+        );
+        assert!(events.is_empty());
     }
 
     #[test]

@@ -7,8 +7,8 @@ use std::thread::{self, JoinHandle};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use chat_session::{
-    Driver, DriverCommand, DriverError, DriverSession, ForkSpec, PermissionDecision, SessionEvent,
-    StartRequest, UserInput,
+    CompactionTrigger, Driver, DriverCommand, DriverError, DriverSession, ForkSpec,
+    PermissionDecision, SessionEvent, StartRequest, UserInput,
 };
 
 use crate::protocol::{
@@ -975,6 +975,7 @@ impl<W: Write> CodexCoordinator<W> {
                     self.compact_request_id = None;
                     return self.fail(err);
                 }
+                self.emit(SessionEvent::CompactionStarted { trigger: CompactionTrigger::Manual });
                 true
             }
         }

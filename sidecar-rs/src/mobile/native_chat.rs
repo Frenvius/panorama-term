@@ -27,6 +27,7 @@ pub(super) struct NativeChatSub {
     reset_pending: bool,
     queue: Value,
     status: Value,
+    compacting: bool,
     model: Value,
     effort: Value,
     context: Value,
@@ -202,6 +203,21 @@ fn question_prompt(request_id: &str, questions: &[Question]) -> Value {
     })
 }
 
+fn derive_compacting<'a>(events: impl Iterator<Item = &'a SessionEvent>) -> bool {
+    let mut compacting = false;
+    for event in events {
+        match event {
+            SessionEvent::CompactionStarted { .. } => compacting = true,
+            SessionEvent::Compacted { .. }
+            | SessionEvent::TurnCompleted { .. }
+            | SessionEvent::TurnInterrupted
+            | SessionEvent::Exited { .. } => compacting = false,
+            _ => {}
+        }
+    }
+    compacting
+}
+
 fn find_pending_prompt<'a>(
     events: impl Iterator<Item = &'a SessionEvent>,
 ) -> (Value, Option<String>, Option<String>) {
@@ -284,6 +300,7 @@ pub(super) fn subscribe(
     let mut images = ImagePaths::new();
     let items = items_from_stored(events, &mut images);
     let status = status_value(&session.status);
+    let compacting = derive_compacting(events.iter().map(|se| &se.event));
     let model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
     let effort = effort_value(session);
     let context = context_value(session);
@@ -297,7 +314,7 @@ pub(super) fn subscribe(
         "offset": last_seq,
         "items": items,
         "status": status,
-        "compacting": false,
+        "compacting": compacting,
         "prompt": prompt,
         "model": model,
         "effort": effort,
@@ -317,6 +334,7 @@ pub(super) fn subscribe(
         reset_pending: false,
         queue,
         status,
+        compacting,
         model,
         effort,
         context,
@@ -364,6 +382,7 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     sub.items = items_from_stored(&outcome.events, &mut sub.images);
     sub.queue = queue_value(&outcome.queue);
     sub.status = status_value(&outcome.session.status);
+    sub.compacting = derive_compacting(outcome.events.iter().map(|se| &se.event));
     sub.model = outcome.session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
     sub.effort = effort_value(&outcome.session);
     sub.context = context_value(&outcome.session);
@@ -390,6 +409,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
             sub.items = items_from_wire(&events, &mut sub.images);
             sub.queue = queue_value(&queue);
             sub.status = status_value(&session.status);
+            sub.compacting = derive_compacting(events.iter().map(|we| &we.event));
             sub.model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
             sub.effort = effort_value(&session);
             sub.context = context_value(&session);
@@ -427,6 +447,32 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                                 sub.last_seq = s;
                             }
                         }
+                        sub.compacting = false;
+                        sub.dirty = true;
+                    }
+                    SessionEvent::TurnInterrupted | SessionEvent::Exited { .. } => {
+                        sub.compacting = false;
+                        sub.dirty = true;
+                        if let Some(s) = seq {
+                            if let Some(item) = event_to_item(&s.to_string(), &we.event) {
+                                push_item(sub, item);
+                                sub.last_seq = s;
+                            }
+                        }
+                    }
+                    SessionEvent::Compacted { .. } => {
+                        sub.compacting = false;
+                        sub.dirty = true;
+                        if let Some(s) = seq {
+                            if let Some(item) = event_to_item(&s.to_string(), &we.event) {
+                                push_item(sub, item);
+                                sub.last_seq = s;
+                            }
+                        }
+                    }
+                    SessionEvent::CompactionStarted { .. } => {
+                        sub.compacting = true;
+                        sub.dirty = true;
                     }
                     SessionEvent::PermissionRequested { ref request_id, ref kind, ref title, .. } => {
                         sub.prompt = permission_prompt(request_id, kind, title);
@@ -528,7 +574,7 @@ pub(super) fn take_push_body(sub: &mut NativeChatSub) -> Value {
         "items": items,
         "queue": sub.queue,
         "status": sub.status,
-        "compacting": false,
+        "compacting": sub.compacting,
         "prompt": sub.prompt,
         "model": sub.model,
         "effort": sub.effort,

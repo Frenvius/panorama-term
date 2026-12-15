@@ -353,6 +353,7 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
         }
         break;
       }
+      case 'compaction_started':
       case 'session_started':
       case 'turn_started':
       case 'exited':

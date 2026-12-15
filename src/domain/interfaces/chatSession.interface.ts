@@ -132,6 +132,7 @@ export type ChatSessionEvent =
   | { type: 'subagent_event'; parent_id: string; event: ChatSessionEvent }
   | { type: 'todo_list'; items: ChatTodoItem[] }
   | { type: 'proposed_plan'; text: string }
+  | { type: 'compaction_started'; trigger: ChatCompactionTrigger }
   | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
   | { type: 'notice'; text: string }
   | { type: 'prompt_suggestion'; text: string }

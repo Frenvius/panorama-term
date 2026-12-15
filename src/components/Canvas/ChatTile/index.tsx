@@ -82,7 +82,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [isWatching, tile.id]
   );
 
-  const { rows, session, chatState, queued, queue, connected, error, runningSince, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
     useChatSession({ onForked, onEvents: onChatEvents });
   sessionRef.current = session;
 
@@ -618,7 +618,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
         scrollToBottomRef={scrollToBottomRef}
       />
       <ChatStatus chat={context} />
-      {session?.status === 'running' && <ChatSpinner runningSince={runningSince} />}
+      {session?.status === 'running' && <ChatSpinner runningSince={runningSince} compacting={compacting} />}
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
       <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
     </div>

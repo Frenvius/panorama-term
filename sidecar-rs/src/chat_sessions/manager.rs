@@ -2260,6 +2260,7 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::TodoList { .. }
         | SessionEvent::ProposedPlan { .. }
         | SessionEvent::Compacted { .. }
+        | SessionEvent::CompactionStarted { .. }
         | SessionEvent::Notice { .. }
         | SessionEvent::Checkpoint { .. }
         | SessionEvent::QuestionRequested { .. }

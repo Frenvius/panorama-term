@@ -6,9 +6,10 @@ import styles from './styles.module.scss';
 
 interface ChatSpinnerProps {
   runningSince: number | null;
+  compacting?: boolean;
 }
 
-const ChatSpinner = ({ runningSince }: ChatSpinnerProps) => {
+const ChatSpinner = ({ runningSince, compacting }: ChatSpinnerProps) => {
   const [tick, setTick] = React.useState(0);
 
   React.useEffect(() => {
@@ -22,7 +23,7 @@ const ChatSpinner = ({ runningSince }: ChatSpinnerProps) => {
     <div className={styles.spinner}>
       <span className={styles.glyph}>{spinnerGlyph(tick)}</span>
       <span>
-        {spinnerVerb(tick)}
+        {compacting ? 'Compacting' : spinnerVerb(tick)}
         {'…'} ({elapsedSecs}s)
       </span>
     </div>
