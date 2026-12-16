@@ -100,7 +100,7 @@ use remote::{
     local_sidecar_endpoint, remote_bootstrap, remote_connect, remote_disconnect, remote_forget,
     remote_invoke, remote_invoke_bytes, remote_pair, remote_status, sidecar_endpoint,
 };
-const NOTIF_WIDTH: f64 = 448.0;
+const NOTIF_WIDTH: f64 = 424.0;
 // The overlay swallows clicks even on transparent pixels, so it must not cover the main
 // window's 24px status bar.
 const NOTIF_BOTTOM_GAP: f64 = 24.0;

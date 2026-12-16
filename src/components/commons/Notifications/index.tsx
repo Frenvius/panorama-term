@@ -20,10 +20,10 @@ import finishedSound from './notif-finished.wav';
 import attentionSound from './notif-attention.wav';
 
 const GAP = 10;
-const PAD_TOP = 16;
+const PAD_TOP = 8;
 const MAX_PEEK = 3;
 const MAX_TOASTS = 6;
-const PAD_BOTTOM = 8;
+const PAD_BOTTOM = 16;
 const PEEK_SCALE = 0.05;
 const PEEK_OFFSET = 12;
 const FULLSCREEN_POLL_MS = 1000;
