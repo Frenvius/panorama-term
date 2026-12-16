@@ -362,6 +362,7 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
       case 'subagents_changed':
       case 'shells_changed':
       case 'subagent_event':
+      case 'title_generated':
         break;
     }
   }

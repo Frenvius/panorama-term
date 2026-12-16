@@ -135,6 +135,7 @@ export type ChatSessionEvent =
   | { type: 'compaction_started'; trigger: ChatCompactionTrigger }
   | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
   | { type: 'notice'; text: string }
+  | { type: 'title_generated'; title: string }
   | { type: 'prompt_suggestion'; text: string }
   | { type: 'question_requested'; request_id: string; questions: ChatQuestion[] }
   | { type: 'question_resolved'; request_id: string }

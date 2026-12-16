@@ -378,6 +378,9 @@ pub enum SessionEvent {
     Notice {
         text: String,
     },
+    TitleGenerated {
+        title: String,
+    },
     Checkpoint {
         turn: usize,
         files: usize,

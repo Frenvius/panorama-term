@@ -2480,6 +2480,14 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         SessionEvent::Error { message, .. } => {
             transition.error_message = Some(message.clone());
         }
+        SessionEvent::TitleGenerated { title } => {
+            let title = truncate_title(title);
+            if !title.is_empty() && session.title != title {
+                session.title = title;
+                transition.title_changed = true;
+                transition.metadata_changed = true;
+            }
+        }
         SessionEvent::CommandsAvailable { commands } => {
             session.commands.clone_from(commands);
             transition.metadata_changed = true;

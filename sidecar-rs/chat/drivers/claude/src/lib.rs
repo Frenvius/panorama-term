@@ -22,6 +22,7 @@ const STDOUT_LINE_LIMIT: usize = 8 * 1024 * 1024;
 const STDERR_LINE_LIMIT: usize = 64 * 1024;
 const STDERR_LINE_TAIL_BYTES: usize = 4096;
 const STDERR_TAIL_LIMIT: usize = 20;
+const TITLE_PROMPT_MAX_CHARS: usize = 2000;
 
 pub struct ClaudeDriver;
 
@@ -321,6 +322,9 @@ struct ClaudeCoordinator<W: Write> {
     interrupt_request_id: Option<String>,
     pending_control: Option<PendingControl>,
     context_request_id: Option<String>,
+    title_request_id: Option<String>,
+    title_prompt: Option<String>,
+    title_requested: bool,
     compact_window: Option<u64>,
     last_context_tokens: Option<u64>,
     interrupted_turn: bool,
@@ -351,6 +355,9 @@ impl<W: Write> ClaudeCoordinator<W> {
             interrupt_request_id: None,
             pending_control: None,
             context_request_id: None,
+            title_request_id: None,
+            title_prompt: None,
+            title_requested: false,
             compact_window: None,
             last_context_tokens: None,
             interrupted_turn: false,
@@ -558,6 +565,9 @@ impl<W: Write> ClaudeCoordinator<W> {
         self.busy = true;
         self.interrupted_turn = false;
         self.interrupt_request_id = None;
+        if !self.title_requested && self.title_prompt.is_none() && !input.text.trim().is_empty() {
+            self.title_prompt = Some(input.text.clone());
+        }
         let images = input
             .images
             .iter()
@@ -596,6 +606,30 @@ impl<W: Write> ClaudeCoordinator<W> {
         if self.write_stdin(&request).is_ok() {
             self.context_request_id = Some(request_id);
         }
+    }
+
+    fn request_session_title(&mut self) {
+        if self.title_requested {
+            return;
+        }
+        let Some(prompt) = self.title_prompt.take() else {
+            return;
+        };
+        self.title_requested = true;
+        self.request_number += 1;
+        let request_id = format!("req_{}", self.request_number);
+        let description: String = prompt.chars().take(TITLE_PROMPT_MAX_CHARS).collect();
+        let request = json!({"type":"control_request","request_id":request_id,"request":{"subtype":"generate_session_title","description":description,"persist":true}});
+        if self.write_stdin(&request).is_ok() {
+            self.title_request_id = Some(request_id);
+        }
+    }
+
+    fn apply_session_title(&mut self, response: &Value) -> bool {
+        let Some(title) = response["response"]["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+            return true;
+        };
+        self.emit(SessionEvent::TitleGenerated { title: title.to_owned() })
     }
 
     fn apply_compact_window(&mut self, response: &Value) -> bool {
@@ -857,6 +891,10 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.context_request_id = None;
                 return self.apply_compact_window(&value["response"]);
             }
+            if self.title_request_id.as_deref() == Some(resp_id) {
+                self.title_request_id = None;
+                return self.apply_session_title(&value["response"]);
+            }
             if self.interrupt_request_id.as_deref() == Some(resp_id) {
                 self.interrupt_request_id = None;
                 if self.busy {
@@ -918,6 +956,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                         return false;
                     }
                     self.request_context_usage();
+                    self.request_session_title();
                 }
                 SessionEvent::ContextUsage { used_tokens, window_tokens } => {
                     self.last_context_tokens = Some(used_tokens);
@@ -1056,7 +1095,10 @@ mod tests {
         fn lines(&self) -> Vec<Value> {
             self.all_lines()
                 .into_iter()
-                .filter(|line| line["request"]["subtype"] != "get_context_usage")
+                .filter(|line| {
+                    let subtype = &line["request"]["subtype"];
+                    subtype != "get_context_usage" && subtype != "generate_session_title"
+                })
                 .collect()
         }
 
@@ -1288,6 +1330,39 @@ mod tests {
                 SessionEvent::Exited { code: Some(0) },
             ] if text == "first"
         ));
+    }
+
+    #[test]
+    fn first_completed_turn_requests_a_session_title_once() {
+        let send = |text: &str| {
+            Message::Command(DriverCommand::Send(UserInput {
+                text: text.into(),
+                images: Vec::new(),
+                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
+            }))
+        };
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                send("refactor the yaml config parser"),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::Line(
+                    r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_2","response":{"title":"YAML config parser"}}}"#.into(),
+                ),
+                send("second"),
+                Message::Line(r#"{"type":"result","subtype":"success"}"#.into()),
+                Message::StdoutClosed,
+            ],
+        );
+        let titles: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::TitleGenerated { title } => Some(title.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles, ["YAML config parser"]);
     }
 
     #[test]
