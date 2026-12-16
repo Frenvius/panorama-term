@@ -1785,7 +1785,7 @@ fn stop_run(tile_id: &str, kind: &str) {
 const METHODS: &[&str] = &[
     "caps", "ping", "host.call", "tiles.list", "tile.open", "chat.open", "tile.rename", "tile.close",
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
-    "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "term.subscribe",
+    "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "fs.dirs", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
     "agent.attach", "agent.send", "agent.stop", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "accounts.list", "accounts.switch", "accounts.rename",
@@ -1941,6 +1941,10 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let query = str_param(p, "query")?.to_string();
             let limit = p["limit"].as_u64().unwrap_or(100).min(200) as usize;
             blocking(move || files::search_json(&cwd, &query, limit)).await
+        }
+        "fs.dirs" => {
+            let prefix = str_param(p, "prefix")?.to_string();
+            blocking(move || Ok(files::complete_dirs_json(&prefix))).await
         }
         "fs.image" => {
             let (cwd, path) = file_scope(str_param(p, "tileId")?, str_param(p, "path")?).await?;

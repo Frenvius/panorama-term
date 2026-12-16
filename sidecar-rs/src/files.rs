@@ -10,6 +10,7 @@ use super::git_glance::{git, is_inside};
 const MAX_FILE_BYTES: usize = 200 * 1024;
 const MAX_ENTRIES: usize = 500;
 const BINARY_PROBE: usize = 8 * 1024;
+const MAX_DIR_COMPLETIONS: usize = 30;
 
 // Canonicalizing both sides also stops a symlink inside the folder from reaching outside it.
 fn resolve(cwd: &str, path: &str) -> Result<PathBuf, String> {
@@ -43,6 +44,31 @@ pub fn list_json(cwd: &str, path: &str) -> Result<Value, String> {
         .map(|(dir, name, size)| json!({ "name": name, "dir": dir, "size": (!dir).then_some(size) }))
         .collect();
     Ok(json!({ "path": path, "entries": items, "total": total }))
+}
+
+// Not scoped to a tile: a paired phone can already open a tile in any folder of the host.
+pub fn complete_dirs_json(prefix: &str) -> Value {
+    let prefix = prefix.trim();
+    let split = prefix.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let (parent, partial) = prefix.split_at(split);
+    if parent.is_empty() {
+        return json!({ "dirs": [] });
+    }
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return json!({ "dirs": [] });
+    };
+    let needle = partial.to_lowercase();
+    let show_hidden = partial.starts_with('.');
+    let mut dirs: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| (show_hidden || !name.starts_with('.')) && name.to_lowercase().starts_with(&needle))
+        .map(|name| format!("{parent}{name}"))
+        .collect();
+    dirs.sort_by_key(|dir| dir.to_lowercase());
+    dirs.truncate(MAX_DIR_COMPLETIONS);
+    json!({ "dirs": dirs })
 }
 
 pub fn read_json(cwd: &str, path: &str) -> Result<Value, String> {
@@ -158,6 +184,19 @@ mod tests {
         std::fs::write(root.join("a.bin"), [1u8, 0, 2]).unwrap();
         std::fs::write(root.join("big.txt"), "x".repeat(MAX_FILE_BYTES + 10)).unwrap();
         root
+    }
+
+    #[test]
+    fn completes_directories_by_prefix() {
+        let root = fixture();
+        let base = root.to_str().unwrap();
+        let dirs = |prefix: String| complete_dirs_json(&prefix)["dirs"].as_array().unwrap().clone();
+        assert_eq!(dirs(format!("{base}/d")), vec![json!(format!("{base}/Docs"))]);
+        assert_eq!(dirs(format!("{base}/")).len(), 2);
+        assert!(dirs(format!("{base}/src/")).is_empty());
+        assert_eq!(dirs(format!("{base}/src/.")), vec![json!(format!("{base}/src/.git"))]);
+        assert!(dirs(format!("{base}/missing/x")).is_empty());
+        assert!(dirs("Docs".into()).is_empty());
     }
 
     #[test]
