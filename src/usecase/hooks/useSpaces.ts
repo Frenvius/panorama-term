@@ -19,6 +19,12 @@ export const useSpaces = () => {
   const [spaces, setSpaces] = React.useState<SpaceMeta[]>([]);
   const [activeSpaceId, setActiveSpaceId] = React.useState<string | null>(null);
   const [activeState, setActiveState] = React.useState<CanvasState | null>(null);
+  const latestRef = React.useRef<{ spaceId: string; state: CanvasState } | null>(null);
+
+  const applyActiveState = React.useCallback((spaceId: string | null, state: CanvasState | null) => {
+    latestRef.current = spaceId && state ? { spaceId, state } : null;
+    setActiveState(state);
+  }, []);
 
   const loadSpaces = React.useCallback(async (spaceId?: string) => {
     const res = await spacesService.load();
@@ -26,8 +32,8 @@ export const useSpaces = () => {
     const state = target ? await spacesService.loadSpaceState(target) : null;
     setSpaces(res.spaces);
     setActiveSpaceId(target);
-    setActiveState(state);
-  }, []);
+    applyActiveState(target, state);
+  }, [applyActiveState]);
 
   React.useEffect(() => {
     void loadSpaces();
@@ -51,7 +57,7 @@ export const useSpaces = () => {
           if (target && (target !== active || names.includes('*') || names.includes(`spaces/${target}.json`))) {
             const state = await spacesService.loadSpaceState(target);
             if (!alive) return;
-            setActiveState(state);
+            applyActiveState(target, state);
           }
         })
         .catch(console.error);
@@ -78,7 +84,7 @@ export const useSpaces = () => {
       void off.then((unlisten) => unlisten());
       void offResync.then((unlisten) => unlisten());
     };
-  }, []);
+  }, [applyActiveState]);
 
   const refreshMeta = React.useCallback(async () => {
     const res = await spacesService.load();
@@ -159,10 +165,17 @@ export const useSpaces = () => {
 
   const saveActiveState = React.useCallback(
     (state: CanvasState) => {
-      if (activeSpaceId) void spacesService.saveSpaceState(activeSpaceId, state);
+      if (!activeSpaceId) return;
+      latestRef.current = { spaceId: activeSpaceId, state };
+      void spacesService.saveSpaceState(activeSpaceId, state);
     },
     [activeSpaceId]
   );
+
+  const latestActiveState = React.useCallback((): CanvasState | null => {
+    const latest = latestRef.current;
+    return latest && latest.spaceId === current.current.activeSpaceId ? latest.state : null;
+  }, []);
 
   const spaceKey = activeSpaceId ?? 'none';
   const activeSpaceMode: SpaceMode = React.useMemo(
@@ -183,7 +196,8 @@ export const useSpaces = () => {
       renameSpace,
       setSpaceMode,
       moveTileToSpace,
-      saveActiveState
+      saveActiveState,
+      latestActiveState
     }),
     [
       spaces,
@@ -197,7 +211,8 @@ export const useSpaces = () => {
       renameSpace,
       setSpaceMode,
       moveTileToSpace,
-      saveActiveState
+      saveActiveState,
+      latestActiveState
     ]
   );
 };

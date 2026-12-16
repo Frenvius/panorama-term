@@ -152,19 +152,21 @@ const nextTileSlot = (existing: Tile[], width: number, height: number): { x: num
 
 export interface UseProjectViewArgs {
   seed: CanvasState | null;
+  latestSeed: () => CanvasState | null;
   onPersist: (state: CanvasState) => void;
 }
 
-export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
-  const initial = React.useRef(seed ? toRuntime(seed) : EMPTY);
+export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewArgs) => {
+  const [mountSeed] = React.useState(() => latestSeed() ?? seed);
+  const initial = React.useRef(mountSeed ? toRuntime(mountSeed) : EMPTY);
   const [frames, setFrames] = React.useState<Frame[]>(initial.current.frames);
   const [view] = React.useState<View>(initial.current.view);
   const [tiles, setTiles] = React.useState<Tile[]>(initial.current.tiles);
   const [projectView, setProjectView] = React.useState<ProjectViewState>(() =>
-    syncWithFrames(seed?.projectView, initial.current.tiles, initial.current.frames)
+    syncWithFrames(mountSeed?.projectView, initial.current.tiles, initial.current.frames)
   );
   const [recentProjects, setRecentProjects] = React.useState<string[]>(() =>
-    dedupeProjectPaths([...(seed?.projectView?.projects ?? []), ...loadRecentProjects()])
+    dedupeProjectPaths([...(mountSeed?.projectView?.projects ?? []), ...loadRecentProjects()])
   );
   const [fallbackActiveTileId, setFallbackActiveTileId] = React.useState<string | null>(null);
 
@@ -261,9 +263,9 @@ export const useProjectView = ({ seed, onPersist }: UseProjectViewArgs) => {
   const onPersistRef = React.useRef(onPersist);
   onPersistRef.current = onPersist;
   const pendingSaveRef = React.useRef(false);
-  const ownStatesRef = React.useRef(new WeakSet<CanvasState>(seed ? [seed] : []));
+  const ownStatesRef = React.useRef(new WeakSet<CanvasState>([seed, mountSeed].filter((s): s is CanvasState => s !== null)));
   const appliedRef = React.useRef({ tiles, frames, projectView });
-  const revRef = React.useRef(seed?.rev ?? 0);
+  const revRef = React.useRef(mountSeed?.rev ?? 0);
 
   const persistNow = () => {
     pendingSaveRef.current = false;

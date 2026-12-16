@@ -113,19 +113,22 @@ const EMPTY: RuntimeCanvas = { tiles: [], frames: [], view: { x: 0, y: 0, k: 1 }
 
 interface UseCanvasArgs {
   seed: CanvasState | null;
+  latestSeed: () => CanvasState | null;
   spaceId: string | null;
   onPersist: (state: CanvasState) => void;
 }
 
-export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
+export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArgs) => {
   const viewKey = `panorama:view:${spaceId}`;
-  const initial = React.useRef(seed ? toRuntime(seed) : EMPTY);
+  const [mountSeed] = React.useState(() => latestSeed() ?? seed);
+  const staleSeedRef = React.useRef(mountSeed === seed ? null : seed);
+  const initial = React.useRef(mountSeed ? toRuntime(mountSeed) : EMPTY);
   const savedView = React.useRef(false);
   if (isRemote() && !savedView.current) {
     savedView.current = true;
     try {
       const viewport = JSON.parse(getPref(viewKey) || 'null');
-      if (viewport && seed) initial.current = toRuntime({ ...seed, viewport });
+      if (viewport && mountSeed) initial.current = toRuntime({ ...mountSeed, viewport });
     } catch {}
   }
   const [frames, setFrames] = React.useState<Frame[]>(initial.current.frames);
@@ -194,7 +197,7 @@ export const useCanvas = ({ seed, spaceId, onPersist }: UseCanvasArgs) => {
 
   const applied = React.useRef({ tiles, frames });
   React.useEffect(() => {
-    if (!seed) return;
+    if (!seed || seed === staleSeedRef.current) return;
     const next = toRuntime(seed);
     history.rebase(next);
     applied.current = { tiles: next.tiles, frames: next.frames };

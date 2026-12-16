@@ -72,7 +72,8 @@ const NO_PROJECTS: string[] = [];
 const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change Chat Folder', submit: 'Use folder', pickRow: 'Use' };
 
 const ProjectView = () => {
-  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState } = useSpacesContext();
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState, latestActiveState } =
+    useSpacesContext();
 
   const {
     view,
@@ -126,7 +127,7 @@ const ProjectView = () => {
     toggleLeftSidebar,
     toggleRightSidebar,
     addOrchBoard
-  } = useProjectView({ seed: activeState, onPersist: saveActiveState });
+  } = useProjectView({ seed: activeState, latestSeed: latestActiveState, onPersist: saveActiveState });
 
   const { layout, reset } = useDockLayout('project');
 

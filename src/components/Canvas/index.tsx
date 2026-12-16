@@ -102,7 +102,8 @@ interface Menu {
 }
 
 const Canvas = () => {
-  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState } = useSpacesContext();
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState, latestActiveState } =
+    useSpacesContext();
   const {
     view,
     tiles,
@@ -174,7 +175,7 @@ const Canvas = () => {
     onBgPointerMove,
     onBgPointerDown,
     addOrchBoard
-  } = useCanvas({ seed: activeState, spaceId: activeSpaceId, onPersist: saveActiveState });
+  } = useCanvas({ seed: activeState, latestSeed: latestActiveState, spaceId: activeSpaceId, onPersist: saveActiveState });
 
   const handleShowWorkerRef = React.useRef<(req: ShowWorkerRequest) => void>(() => {});
   const handleShowAgentRef = React.useRef<(req: ShowAgentRequest) => void>(() => {});
