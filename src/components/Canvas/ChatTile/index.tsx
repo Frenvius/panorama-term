@@ -7,6 +7,8 @@ import React from 'react';
 
 import { getChatCatalog, getChatPrefs, postChatPrefs } from '~/adapter/chatSession/chatSession.client';
 import { watchAccountsEvents } from '~/adapter/ui/ui.client';
+import { getSetting } from '~/adapter/settings/settings.client';
+import { CHAT_COPY_ON_SELECT_KEY } from '~/usecase/util/constants';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import PromptBar from '~/components/commons/PromptBar';
 import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
@@ -251,6 +253,19 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       else next.add(rowId);
       return next;
     });
+  }, []);
+
+  const [copyNotice, setCopyNotice] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!copyNotice) return;
+    const timeout = window.setTimeout(() => setCopyNotice(0), 1500);
+    return () => window.clearTimeout(timeout);
+  }, [copyNotice]);
+
+  const copySelection = React.useCallback(async (text: string) => {
+    if (!getSetting(CHAT_COPY_ON_SELECT_KEY, true)) return;
+    if (await writeClipboard(text)) setCopyNotice((notice) => notice + 1);
   }, []);
 
   const copyRow = React.useCallback((row: ChatLogRow) => {
@@ -561,6 +576,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       return;
     }
     if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === 'c') {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) return;
       const row = rows.find((r) => r.id === selectedRowId);
       if (!row) return;
       e.preventDefault();
@@ -617,6 +634,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     selectRow,
     toggleExpandSelected,
     copyRow,
+    copySelection,
     focusComposer
   };
 
@@ -645,8 +663,13 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
         scrollToBottomRef={scrollToBottomRef}
       />
       <ChatStatus chat={context} />
-      {session?.status === 'running' && <ChatSpinner runningSince={runningSince} compacting={compacting} />}
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
+      {(session?.status === 'running' || copyNotice > 0) && (
+        <div className={styles.activityRow}>
+          {session?.status === 'running' && <ChatSpinner runningSince={runningSince} compacting={compacting} />}
+          {copyNotice > 0 && <span key={copyNotice} role="status" className={styles.copyNotice}>Copied to clipboard</span>}
+        </div>
+      )}
       <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
     </div>
   );

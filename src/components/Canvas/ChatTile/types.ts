@@ -91,5 +91,6 @@ export interface ChatTileContext {
   selectRow: (delta: number) => void;
   toggleExpandSelected: () => void;
   copyRow: (row: ChatLogRow) => void;
+  copySelection: (text: string) => void;
   focusComposer: () => void;
 }

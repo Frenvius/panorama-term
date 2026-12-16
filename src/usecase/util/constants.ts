@@ -39,6 +39,7 @@ export const FRAME_PAD_DEFAULT = CELL;
 export const FRAME_BAR_SPACE = 28;
 export const REORDER_MODE_KEY = 'reorderMode';
 export const STATUS_BAR_USAGE_KEY = 'statusBarUsage';
+export const CHAT_COPY_ON_SELECT_KEY = 'chatCopyOnSelect';
 export const IDLE_COMPACTION_KEY = 'claudeIdleCompaction';
 export const PREVIEW_TABS_KEY = 'previewTabs';
 export const USAGE_PROVIDERS: UsageProvider[] = ['claude', 'codex', 'antigravity'];

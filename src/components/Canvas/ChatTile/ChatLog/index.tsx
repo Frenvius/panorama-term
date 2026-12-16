@@ -182,6 +182,16 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     updateStickyPrompt();
   };
 
+  const copyMouseSelection = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    const log = event.currentTarget;
+    if (!log.contains(selection.anchorNode) || !log.contains(selection.focusNode)) return;
+    const text = selection.toString();
+    if (text) chat.copySelection(text);
+  };
+
   const jumpToStickyPrompt = () => {
     if (stickyPromptId === null) return;
     const index = rowItemIndexRef.current.get(stickyPromptId);
@@ -347,7 +357,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
           onClose={findActions.onClose}
         />
       )}
-      <div ref={scrollRef} className={styles.log} onScroll={onScroll}>
+      <div ref={scrollRef} className={styles.log} onScroll={onScroll} onMouseUp={copyMouseSelection}>
         <div className={styles.stickyAnchor}>
           {!atBottom && stickyPrompt?.kind === 'user' && (
             <button type="button" className={styles.stickyPrompt} onClick={jumpToStickyPrompt} title={stickyPrompt.text}>

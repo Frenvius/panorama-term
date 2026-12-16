@@ -3,8 +3,14 @@ import { emit } from '@tauri-apps/api/event';
 import { remoteStatus } from '~/adapter/remote/remote.client';
 import { invoke as hostInvoke, isRemote } from '~/adapter/transport';
 
-export const writeClipboard = (text: string): void => {
-  navigator.clipboard?.writeText(text).catch(() => {});
+export const writeClipboard = async (text: string): Promise<boolean> => {
+  if (!navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export const readClipboard = (): Promise<string> => {
