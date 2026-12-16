@@ -2,7 +2,7 @@ import type { NotifyKind } from '~/domain/interfaces/notify.interface';
 
 export type TileStatus = 'waiting' | 'working' | 'done';
 
-const WAITING: NotifyKind[] = ['permission', 'attention', 'idle'];
+const WAITING: NotifyKind[] = ['permission', 'attention'];
 
 export const tileStatus = (alert?: NotifyKind, agent?: 'idle' | 'busy'): TileStatus | null => {
   if (alert && WAITING.includes(alert)) return 'waiting';
