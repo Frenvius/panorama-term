@@ -33,6 +33,10 @@ const parentDir = (raw: string): string => {
   return /^[A-Za-z]:$/.test(head) ? `${head}\\` : head;
 };
 
+const DRIVES_VIEW = 'This PC';
+
+const isDriveRoot = (path: string): boolean => /^[A-Za-z]:[\\/]?$/.test(path.trim());
+
 const resolveStartDir = (initialPath?: string | null, recentProjects: string[] = []): string => {
   if (initialPath?.trim()) return initialPath.trim();
   if (recentProjects.length > 0 && recentProjects[0]) return parentDir(recentProjects[0]);
@@ -74,7 +78,7 @@ const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProj
         alive = false;
       };
     }
-    void readDir(currentPath).then((list) => {
+    void readDir(currentPath === DRIVES_VIEW ? '' : currentPath).then((list) => {
       if (!alive) return;
       const dirs = list.filter((e) => e.dir);
       setEntries(dirs);
@@ -107,7 +111,7 @@ const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProj
   const handleFilterChange = (e: React.ChangeEvent<HTMLInputElement>) => setFilter(e.target.value);
 
   const handleGoUp = () => {
-    const next = parentDir(currentPath);
+    const next = isDriveRoot(currentPath) ? DRIVES_VIEW : parentDir(currentPath);
     if (next && next !== currentPath) {
       setFilter('');
       setCurrentPath(next);
@@ -145,7 +149,8 @@ const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProj
     return out;
   }, [recentProjects]);
 
-  const canGoUp = parentDir(currentPath) !== currentPath;
+  const atDrives = currentPath === DRIVES_VIEW;
+  const canGoUp = !atDrives && (isDriveRoot(currentPath) || parentDir(currentPath) !== currentPath);
 
   return (
     <div className={styles.backdrop} onMouseDown={handleBackdropMouseDown}>
@@ -224,7 +229,7 @@ const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProj
                 <span className={styles.currentDir} title={currentPath}>
                   {currentPath}
                 </span>
-                <button type="button" className={styles.primaryBtn} onClick={handleSelectCurrent}>
+                <button type="button" className={styles.primaryBtn} onClick={handleSelectCurrent} disabled={atDrives}>
                   Select current folder
                 </button>
               </div>

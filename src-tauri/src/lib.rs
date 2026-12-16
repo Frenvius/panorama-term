@@ -819,7 +819,21 @@ async fn read_dir(path: String) -> Result<Vec<DirEntry>, String> {
     blocking(move || list_dir(&path)).await
 }
 
+fn drive_roots() -> Vec<DirEntry> {
+    if !cfg!(windows) {
+        return vec![DirEntry { name: "/".into(), path: "/".into(), dir: true, ignored: false }];
+    }
+    (b'A'..=b'Z')
+        .map(|letter| format!("{}:\\", letter as char))
+        .filter(|root| std::path::Path::new(root).is_dir())
+        .map(|root| DirEntry { name: root[..2].to_string(), path: root, dir: true, ignored: false })
+        .collect()
+}
+
 fn list_dir(path: &str) -> Result<Vec<DirEntry>, String> {
+    if path.is_empty() {
+        return Ok(drive_roots());
+    }
     let mut out: Vec<DirEntry> = std::fs::read_dir(path)
         .map_err(|e| e.to_string())?
         .filter_map(|entry| entry.ok())
