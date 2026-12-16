@@ -27,6 +27,7 @@ impl Service {
             "claude" => {
                 links::ensure_links(&self.sources.claude_dir, &dir, CLAUDE_SHARED);
                 links::seed_claude_json(&self.sources.claude_json, &dir);
+                links::sync_claude_mcp_servers(&self.sources.claude_json, &dir);
             }
             "codex" => links::ensure_links(&self.sources.codex_dir, &dir, CODEX_SHARED),
             _ => {}

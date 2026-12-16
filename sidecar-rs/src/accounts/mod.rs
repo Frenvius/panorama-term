@@ -846,6 +846,30 @@ mod tests {
     }
 
     #[test]
+    fn mcp_servers_follow_the_source_and_keep_account_only_ones() {
+        let dir = tmp_dir("mcpsync");
+        let dest = dir.join("acc");
+        std::fs::create_dir_all(&dest).unwrap();
+        let source = dir.join("src.claude.json");
+        let read = || -> Value { serde_json::from_str(&std::fs::read_to_string(dest.join(".claude.json")).unwrap()).unwrap() };
+        std::fs::write(&source, json!({"mcpServers": {"rail": {"url": "new"}, "old": {"url": "o"}}}).to_string()).unwrap();
+        std::fs::write(
+            dest.join(".claude.json"),
+            json!({"theme": "dark", "mcpServers": {"rail": {"url": "stale"}, "mine": {"url": "m"}}}).to_string(),
+        )
+        .unwrap();
+        links::sync_claude_mcp_servers(&source, &dest);
+        assert_eq!(
+            read(),
+            json!({"theme": "dark", "mcpServers": {"rail": {"url": "new"}, "old": {"url": "o"}, "mine": {"url": "m"}}})
+        );
+        std::fs::write(&source, json!({"mcpServers": {"rail": {"url": "new"}}}).to_string()).unwrap();
+        links::sync_claude_mcp_servers(&source, &dest);
+        assert_eq!(read()["mcpServers"], json!({"rail": {"url": "new"}, "mine": {"url": "m"}}));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn removing_account_keeps_shared_source() {
         let (mut svc, _io, dir) = setup("rmlinks");
         svc.sources = shared_fixture(&dir);

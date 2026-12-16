@@ -33,6 +33,7 @@ pub const CODEX_SHARED: &[&str] = &[
 
 const IDENTITY_KEYS: &[&str] = &["oauthAccount", "userID", "primaryApiKey", "customApiKeyResponses"];
 const COPIES_MARKER: &str = ".panorama-copies";
+const MCP_MARKER: &str = ".panorama-mcp-servers";
 
 #[derive(Clone)]
 pub struct Sources {
@@ -174,6 +175,55 @@ pub fn seed_claude_json(source_json: &Path, dest_dir: &Path) {
         obj.remove(*key);
     }
     let _ = std::fs::write(target, Value::Object(obj).to_string());
+}
+
+fn read_json_object(path: &Path) -> Option<serde_json::Map<String, Value>> {
+    match serde_json::from_str::<Value>(&std::fs::read_to_string(path).ok()?).ok()? {
+        Value::Object(obj) => Some(obj),
+        _ => None,
+    }
+}
+
+// User-scope MCP servers live in .claude.json, which an account dir holds as its own copy. The
+// source's servers win on every spawn; servers added through the account itself are kept, and
+// the marker remembers which names came from the source so a server removed there goes away.
+pub fn sync_claude_mcp_servers(source_json: &Path, dest_dir: &Path) {
+    let target = dest_dir.join(".claude.json");
+    let (Some(source), Some(mut dest)) = (read_json_object(source_json), read_json_object(&target)) else {
+        return;
+    };
+    let source_servers = match source.get("mcpServers") {
+        Some(Value::Object(servers)) => servers.clone(),
+        _ => serde_json::Map::new(),
+    };
+    let marker = dest_dir.join(MCP_MARKER);
+    let previously_synced: Vec<String> = std::fs::read_to_string(&marker)
+        .map(|raw| raw.lines().map(str::to_string).collect())
+        .unwrap_or_default();
+    let mut servers = match dest.get("mcpServers") {
+        Some(Value::Object(servers)) => servers.clone(),
+        _ => serde_json::Map::new(),
+    };
+    for name in &previously_synced {
+        if !source_servers.contains_key(name) {
+            servers.remove(name);
+        }
+    }
+    for (name, config) in &source_servers {
+        servers.insert(name.clone(), config.clone());
+    }
+    let synced: Vec<String> = source_servers.keys().cloned().collect();
+    if synced != previously_synced {
+        let _ = std::fs::write(&marker, synced.join("\n"));
+    }
+    if dest.get("mcpServers") == Some(&Value::Object(servers.clone())) {
+        return;
+    }
+    dest.insert("mcpServers".to_string(), Value::Object(servers));
+    let staging = dest_dir.join(".claude.json.panorama-tmp");
+    if std::fs::write(&staging, Value::Object(dest).to_string()).is_ok() && std::fs::rename(&staging, &target).is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
 }
 
 fn remove_link(path: &Path) {
