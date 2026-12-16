@@ -168,13 +168,22 @@ fn git_output(command: &mut std::process::Command) -> Result<String, String> {
     })
 }
 
+fn git_at(repo: &str) -> Result<std::process::Command, String> {
+    if repo.trim().is_empty() {
+        return Err("git: no repository path given".to_string());
+    }
+    let mut command = crate::hidden_command("git");
+    command.arg("-C").arg(repo);
+    Ok(command)
+}
+
 fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
-    git_output(crate::hidden_command("git").arg("-C").arg(repo).args(args))
+    git_output(git_at(repo)?.args(args))
 }
 
 fn run_git_network(repo: &str, args: &[&str]) -> Result<String, String> {
-    let mut command = crate::hidden_command("git");
-    command.arg("-C").arg(repo).args(args);
+    let mut command = git_at(repo)?;
+    command.args(args);
     run_command(&mut command, NETWORK_TIMEOUT).map_err(|e| match e {
         RunError::Failed(message) => message,
         RunError::TimedOut => format!(
@@ -186,13 +195,7 @@ fn run_git_network(repo: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn run_git_without_editor(repo: &str, args: &[&str]) -> Result<String, String> {
-    git_output(
-        crate::hidden_command("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .env("GIT_EDITOR", "true"),
-    )
+    git_output(git_at(repo)?.args(args).env("GIT_EDITOR", "true"))
 }
 
 const FAVORITES_KEY: &str = "branch-favorites.json";
@@ -260,9 +263,8 @@ fn push_remote(repo: &str) -> Option<String> {
 }
 
 fn head_name(repo: &str) -> Option<String> {
-    let out = crate::hidden_command("git")
-        .arg("-C")
-        .arg(repo)
+    let out = git_at(repo)
+        .ok()?
         .args(["symbolic-ref", "--short", "HEAD"])
         .output()
         .ok()?;
@@ -538,7 +540,11 @@ fn parse_commit_entries(raw: &str) -> Vec<CommitMessageEntry> {
 }
 
 fn repo_root(path: &str) -> Result<String, String> {
-    run_git(path, &["rev-parse", "--show-toplevel"]).map(|out| out.trim().to_string())
+    let root = run_git(path, &["rev-parse", "--show-toplevel"])?.trim().to_string();
+    if root.is_empty() {
+        return Err(format!("Not a git work tree: {}", path));
+    }
+    Ok(root)
 }
 
 #[tauri::command]
@@ -546,7 +552,7 @@ pub fn git_root(path: &str) -> Result<String, String> {
     repo_root(path)
 }
 
-const SCAN_SKIP: [&str; 8] = [
+const SCAN_SKIP: [&str; 19] = [
     "node_modules",
     "target",
     "dist",
@@ -555,34 +561,81 @@ const SCAN_SKIP: [&str; 8] = [
     "out",
     "coverage",
     "__pycache__",
+    "AppData",
+    "Library",
+    "Application Data",
+    "venv",
+    "site-packages",
+    "bower_components",
+    "Pods",
+    "DerivedData",
+    "bin",
+    "obj",
+    "tmp",
 ];
 
+const MAX_NESTED_REPOS: usize = 64;
+
+fn temp_dir_path() -> &'static str {
+    static TEMP: OnceLock<String> = OnceLock::new();
+    TEMP.get_or_init(|| {
+        std::env::temp_dir()
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_string()
+    })
+}
+
+fn skip_scan_dir(name: &str, dir: &str) -> bool {
+    name.starts_with('.')
+        || SCAN_SKIP.iter().any(|skip| paths_equal(skip, name))
+        || paths_equal(dir, temp_dir_path())
+}
+
+fn looks_like_repo(dir: &Path) -> bool {
+    let git = dir.join(".git");
+    git.is_file() || git.join("HEAD").is_file()
+}
+
 fn scan_repos(base: &Path, depth: u32, out: &mut Vec<String>) {
-    if depth == 0 {
+    if depth == 0 || out.len() > MAX_NESTED_REPOS {
         return;
     }
     let Ok(entries) = fs::read_dir(base) else {
         return;
     };
     for entry in entries.flatten() {
+        if out.len() > MAX_NESTED_REPOS {
+            return;
+        }
         if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || SCAN_SKIP.contains(&name.as_str()) {
+        let dir = entry.path().to_string_lossy().replace('\\', "/");
+        if skip_scan_dir(&name, &dir) {
             continue;
         }
-        let dir = entry.path();
-        if dir.join(".git").exists() {
-            out.push(dir.to_string_lossy().replace('\\', "/"));
+        if looks_like_repo(&entry.path()) {
+            out.push(dir);
             continue;
         }
-        scan_repos(&dir, depth - 1, out);
+        scan_repos(&entry.path(), depth - 1, out);
     }
 }
 
+#[derive(Serialize)]
+pub struct RepoList {
+    repos: Vec<RepoEntry>,
+    truncated: bool,
+}
+
 #[tauri::command]
-pub async fn git_repos(path: String) -> Result<Vec<RepoEntry>, String> {
+pub async fn git_repos(path: String) -> Result<RepoList, String> {
+    if path.trim().is_empty() {
+        return Err("git: no repository path given".to_string());
+    }
     crate::blocking(move || {
         let base = repo_root(&path).unwrap_or_else(|_| path.replace('\\', "/"));
         let mut roots = Vec::new();
@@ -591,19 +644,22 @@ pub async fn git_repos(path: String) -> Result<Vec<RepoEntry>, String> {
         }
         let mut nested = Vec::new();
         scan_repos(Path::new(&base), 5, &mut nested);
+        let truncated = nested.len() > MAX_NESTED_REPOS;
+        nested.truncate(MAX_NESTED_REPOS);
         nested.sort_by(|a, b| natural_cmp(a, b));
         roots.extend(nested);
         if roots.is_empty() {
             return Err("not a git repository".to_string());
         }
-        Ok(roots
+        let repos = roots
             .into_iter()
             .map(|root| RepoEntry {
                 name: basename(&root),
                 branch: head_name(&root),
                 root,
             })
-            .collect())
+            .collect();
+        Ok(RepoList { repos, truncated })
     })
     .await
 }
@@ -613,11 +669,16 @@ pub async fn git_status(path: String, limit: Option<usize>) -> Result<StatusSnap
     crate::blocking(move || status_snapshot(&path, limit)).await
 }
 
+fn work_tree_root(path: &str) -> Result<String, String> {
+    if !path.trim().is_empty() && Path::new(path).join(".git").exists() {
+        return Ok(path.replace('\\', "/").trim_end_matches('/').to_string());
+    }
+    repo_root(path)
+}
+
 fn status_snapshot(path: &str, limit: Option<usize>) -> Result<StatusSnapshot, String> {
-    let path = repo_root(path)?;
-    let out = crate::hidden_command("git")
-        .arg("-C")
-        .arg(&path)
+    let path = work_tree_root(path)?;
+    let out = git_at(&path)?
         .args(["status", "--porcelain=v1", "-uall", "-z"])
         .output()
         .map_err(|e| format!("git: {}", e))?;
@@ -673,9 +734,7 @@ pub async fn git_commit(
     crate::blocking(move || {
         let path = repo_root(&path)?;
         if !files.is_empty() {
-            let mut cmd = crate::hidden_command("git");
-            cmd.arg("-C").arg(&path).arg("add").arg("--").args(&files);
-            git_output(&mut cmd)?;
+            git_output(git_at(&path)?.arg("add").arg("--").args(&files))?;
         }
         let mut args = vec!["commit", "-m", &message];
         if amend {
@@ -1138,11 +1197,7 @@ fn is_binary(text: &[u8]) -> bool {
 }
 
 fn show_bytes(repo: &str, spec: &str) -> Vec<u8> {
-    let Ok(out) = crate::hidden_command("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["show", spec])
-        .output()
+    let Ok(out) = git_at(repo).and_then(|mut cmd| cmd.args(["show", spec]).output().map_err(|e| e.to_string()))
     else {
         return Vec::new();
     };
@@ -1712,11 +1767,17 @@ mod tests {
         for dir in [
             "api/.git",
             "front/.git",
+            "broken/.git/objects",
             "infra/spoke/.git",
             "node_modules/dep/.git",
+            "AppData/Local/Temp/orch-x/repo/.git",
+            "api/sub/.git",
             "plain/src",
         ] {
             fs::create_dir_all(base.join(dir)).unwrap();
+            if dir.ends_with(".git") {
+                fs::write(base.join(dir).join("HEAD"), "ref: refs/heads/main\n").unwrap();
+            }
         }
 
         let mut found = Vec::new();
@@ -1727,5 +1788,28 @@ mod tests {
         assert_eq!(names, vec!["api", "front", "spoke"]);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scan_repos_stops_past_the_cap() {
+        let base = std::env::temp_dir().join("panorama-scan-cap-test");
+        let _ = fs::remove_dir_all(&base);
+        for i in 0..MAX_NESTED_REPOS + 10 {
+            fs::create_dir_all(base.join(format!("r{i}/.git"))).unwrap();
+            fs::write(base.join(format!("r{i}/.git/HEAD")), "ref: refs/heads/main\n").unwrap();
+        }
+
+        let mut found = Vec::new();
+        scan_repos(&base, 5, &mut found);
+        assert_eq!(found.len(), MAX_NESTED_REPOS + 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn empty_repo_path_never_reaches_git() {
+        assert!(run_git("", &["status"]).is_err());
+        assert!(repo_root("  ").is_err());
+        assert!(status_snapshot("", None).is_err());
     }
 }

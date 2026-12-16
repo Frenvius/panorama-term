@@ -49,6 +49,11 @@ export interface RepoEntry {
   branch: string | null;
 }
 
+export interface RepoList {
+  truncated: boolean;
+  repos: RepoEntry[];
+}
+
 export interface FileChange {
   repo: string;
   path: string;

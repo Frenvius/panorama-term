@@ -26,6 +26,7 @@ import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import type { RepoEntry, FileChange, StatusSnapshot, CommitMessageEntry } from '~/domain/interfaces/git.interface';
 import Dialog from '~/components/commons/Dialog';
 import FileIcon from '~/components/commons/FileIcon';
+import { mapLimit } from '~/usecase/util/mapLimit';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import ContextMenu from '~/components/commons/ContextMenu';
 import Log from '~/components/Canvas/Navigator/GitTab/History';
@@ -98,6 +99,7 @@ const repoKey = (section: string, repo: string): string => `${section}::${repo}`
 
 const ROW_HEIGHT = 22;
 const SECTION_LIMIT = 5000;
+const STATUS_CONCURRENCY = 4;
 
 type Row =
   | { kind: 'more'; id: string; count: number; section: string }
@@ -176,6 +178,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
   const listRef = React.useRef<HTMLDivElement>(null);
   const [view, setView] = React.useState<View>(savedView);
   const [repos, setRepos] = React.useState<RepoEntry[]>([]);
+  const [truncated, setTruncated] = React.useState(false);
   const [statuses, setStatuses] = React.useState<Record<string, StatusSnapshot>>({});
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [msg, setMsg] = React.useState('');
@@ -261,10 +264,14 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
 
   React.useEffect(() => {
     setRepos([]);
+    setTruncated(false);
     setStatuses({});
     snapshots.current = {};
     gitRepos(root)
-      .then(setRepos)
+      .then((list) => {
+        setRepos(list.repos);
+        setTruncated(list.truncated);
+      })
       .catch((err: unknown) => setError(message(err)));
   }, [root]);
 
@@ -275,13 +282,11 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
       if (!quiet) setRefreshing(true);
       const startedAt = Date.now();
       const limit = revealed.size > 0 ? undefined : SECTION_LIMIT;
-      Promise.all(
-        repos.map((repo) =>
-          Promise.all([gitStatus(repo.root, limit), gitUnpushedCommits(repo.root).catch(() => [])]).then(
-            ([snap, ahead]) => [repo.root, snap, ahead.length] as const
-          )
-        )
-      )
+      const readRepo = (repo: RepoEntry) =>
+        Promise.all([gitStatus(repo.root, limit), gitUnpushedCommits(repo.root).catch(() => [])]).then(
+          ([snap, ahead]) => [repo.root, snap, ahead.length] as const
+        );
+      mapLimit(repos, STATUS_CONCURRENCY, readRepo)
         .then((rows) => {
           const snaps: Record<string, StatusSnapshot> = {};
           const ahead: Record<string, number> = {};
@@ -317,7 +322,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
 
   React.useEffect(() => {
     const timer = window.setInterval(() => {
-      if (busy || pushing || polling.current || view !== 'changes' || Date.now() < nextPoll.current) return;
+      if (busy || pushing || polling.current || document.hidden || view !== 'changes' || Date.now() < nextPoll.current) return;
       fetchStatus(true);
     }, 5000);
     return () => window.clearInterval(timer);
@@ -916,6 +921,11 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
         </div>
 
         <div ref={setList} className={styles.list} tabIndex={-1} onKeyDown={onListKeys}>
+          {truncated && (
+            <div className={styles.warning}>
+              Too many repositories here. Showing the first {repos.length}; open a narrower folder to see the rest.
+            </div>
+          )}
           {!ready && !error && (
             <div className={styles.notice}>
               <LoaderCircle size={16} strokeWidth={2} className={styles.spinning} />

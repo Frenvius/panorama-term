@@ -4,8 +4,8 @@ import { listen } from '@tauri-apps/api/event';
 import type {
   LogRow,
   FileDiff,
+  RepoList,
   RepoState,
-  RepoEntry,
   FileChange,
   CommitInfo,
   DiffRevision,
@@ -97,7 +97,7 @@ export const gitCompareWithCurrent = (path: string, branch: string): Promise<Com
 export const gitToggleBranchFavorite = (path: string, fullName: string): Promise<BranchSnapshot> =>
   invoke<BranchSnapshot>('git_toggle_branch_favorite', { path, fullName });
 
-export const gitRepos = (path: string): Promise<RepoEntry[]> => invoke<RepoEntry[]>('git_repos', { path });
+export const gitRepos = (path: string): Promise<RepoList> => invoke<RepoList>('git_repos', { path });
 
 export const gitBlob = (path: string, file: string, old: boolean, revision: DiffRevision = {}): Promise<ArrayBuffer> =>
   invoke<ArrayBuffer>('git_blob', { path, file, old, commit: revision.commit ?? null, base: revision.base ?? null });
