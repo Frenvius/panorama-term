@@ -22,6 +22,11 @@ export interface ProjectsPanelTileOps {
   moveToSpace?: (id: string, spaceId: string) => void;
 }
 
+export interface ProjectsPanelQuickAdd {
+  label: string;
+  run: (group: ProjectGroup | null) => void;
+}
+
 export interface ProjectsPanelActions {
   tileOps: ProjectsPanelTileOps;
   onToggleNotifyMute: (tile: Tile) => void;
@@ -52,6 +57,7 @@ export interface ProjectsPanelActions {
   orphanRuns?: RunSummary[];
   onNewAgent?: (cwd?: string) => void;
   onEditAgent?: (agent: PersistentAgent) => void;
+  quickAdd?: ProjectsPanelQuickAdd;
 }
 
 export interface ProjectsPanelProps {

@@ -83,6 +83,7 @@ export interface PanelGroupViewHandlers {
   onDuplicateTile: (tileId: string) => void;
   onToggleMaximize: (groupId: string) => void;
   onNewNote: (groupId: string) => void;
+  onNewChat: (groupId: string) => void;
   onNewTerminal: (groupId: string) => void;
   onActivateTile: (tileId: string, groupId: string) => void;
   onRenameTile: (tileId: string, title: string) => void;

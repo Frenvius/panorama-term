@@ -668,6 +668,11 @@ const ProjectView = () => {
     [addNote, activeProject]
   );
 
+  const handleGroupNewChat = React.useCallback(
+    (groupId: string) => addChat(activeProject ?? undefined, groupId),
+    [addChat, activeProject]
+  );
+
   const handleGroupNewTerminal = React.useCallback(
     (groupId: string) => addTerminal(activeProject ?? undefined, groupId),
     [addTerminal, activeProject]
@@ -681,6 +686,7 @@ const ProjectView = () => {
     onDuplicateTile: handleDuplicateTile,
     onToggleMaximize: toggleMaximizeGroup,
     onNewNote: handleGroupNewNote,
+    onNewChat: handleGroupNewChat,
     onNewTerminal: handleGroupNewTerminal,
     onActivateTile: activateTile,
     onRenameTile: handleRenameTile,
@@ -836,13 +842,14 @@ const ProjectView = () => {
 
   const projectActionsWithBoards = React.useMemo(() => ({
     ...projectActions,
+    quickAdd: { label: 'New chat', run: (group: ProjectGroup | null) => addChat(group?.path ?? undefined) },
     allRuns,
     orphanRuns: orphanBoards(allRuns, frames, tiles),
     onOpenBoard: (runId: string, group: ProjectGroup) => addOrchBoard(runId, allRuns.find((s) => s.run.id === runId)?.run.repo ?? group.path ?? undefined),
     onNewBoard: (group: ProjectGroup) => {
       if (group.path) setNewBoard({ repo: group.path });
     }
-  }), [projectActions, allRuns, frames, tiles, addOrchBoard]);
+  }), [projectActions, allRuns, frames, tiles, addOrchBoard, addChat]);
 
   const pvActiveGroupKey = React.useMemo(() => {
     if (!activeProject) return null;

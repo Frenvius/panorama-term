@@ -319,6 +319,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
 
   const spawnTerminalInGroup = () => handlers.onNewTerminal(group.id);
   const spawnNoteInGroup = () => handlers.onNewNote(group.id);
+  const spawnChatInGroup = () => handlers.onNewChat(group.id);
   const splitHorizontal = () => handlers.onSplitGroup('horizontal', group.id, true);
   const splitVertical = () => handlers.onSplitGroup('vertical', group.id, true);
   const toggleMaximize = () => handlers.onToggleMaximize(group.id);
@@ -484,9 +485,9 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
           <button
             type="button"
             className={styles.groupBtn}
-            onClick={spawnTerminalInGroup}
-            aria-label="New terminal"
-            data-tooltip="New terminal"
+            onClick={spawnChatInGroup}
+            aria-label="New chat"
+            data-tooltip="New chat"
           >
             <Plus size={13} strokeWidth={2} />
           </button>

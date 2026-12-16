@@ -324,9 +324,11 @@ const GroupRow = ({
 
   const handleContextMenu = (e: React.MouseEvent) => onGroupContextMenu(e, group);
 
-  const handleNewTerminal = (e: React.MouseEvent) => {
+  const quickAdd = actions.quickAdd ?? { label: 'New terminal', run: actions.onNewTerminal };
+
+  const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    actions.onNewTerminal(group);
+    quickAdd.run(group);
   };
 
   const handleNewNote = (e: React.MouseEvent) => {
@@ -407,10 +409,10 @@ const GroupRow = ({
             <div className={styles.groupHoverActions}>
               <button
                 type="button"
-                onClick={handleNewTerminal}
+                onClick={handleQuickAdd}
                 className={styles.miniBtn}
-                aria-label="New terminal in group"
-                data-tooltip="New terminal"
+                aria-label={`${quickAdd.label} in group`}
+                data-tooltip={quickAdd.label}
                 data-tooltip-place="bottom"
               >
                 <Plus size={13} strokeWidth={2} />
@@ -827,7 +829,8 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
       .concat(close);
   };
 
-  const handleNewTerminalHeader = () => actions.onNewTerminal(null);
+  const quickAdd = actions.quickAdd ?? { label: 'New terminal', run: actions.onNewTerminal };
+  const handleQuickAddHeader = () => quickAdd.run(null);
 
   const orphanRuns = liveBoards(actions.orphanRuns ?? [], now).filter((s) => !needle || `${s.run.title} ${s.run.repo}`.toLowerCase().includes(needle));
   const otherBoardsOpen = Boolean(needle) || collapsed.has('other-boards:expanded');
@@ -883,9 +886,9 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           <button
             type="button"
             className={styles.iconBtn}
-            onClick={handleNewTerminalHeader}
-            aria-label="New terminal"
-            data-tooltip="New terminal"
+            onClick={handleQuickAddHeader}
+            aria-label={quickAdd.label}
+            data-tooltip={quickAdd.label}
             data-tooltip-place="bottom"
           >
             <Plus size={14} strokeWidth={2} />
