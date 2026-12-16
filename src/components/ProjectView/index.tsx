@@ -486,11 +486,15 @@ const ProjectView = () => {
 
   const runCommand = (cmd: CommandId): boolean => {
     if (cmd === 'tile.new') {
-      addTerminal();
+      addTerminal(activeProject ?? undefined);
       return true;
     }
     if (cmd === 'note.new') {
-      addNote();
+      addNote(activeProject ?? undefined);
+      return true;
+    }
+    if (cmd === 'chat.new') {
+      addChat(activeProject ?? undefined);
       return true;
     }
     if (cmd === 'tile.close') {
