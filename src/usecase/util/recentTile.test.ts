@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
-import { matchesTileQuery, relativeTime, shortLocation, stateLabel } from './recentTile';
+import { folderMatchesTitle, matchesTileQuery, relativeTime, shortLocation, stateLabel, tileSubtitle } from './recentTile';
 
 describe('relativeTime', () => {
   it('returns now for sub-minute diff', () => {
@@ -100,5 +100,31 @@ describe('matchesTileQuery', () => {
   it('returns false for non-matching needle', () => {
     const tile = makeTile({ cwd: '/home/alice/panorama' });
     expect(matchesTileQuery(tile, 'xyz999', {})).toBe(false);
+  });
+});
+
+describe('folderMatchesTitle', () => {
+  it('matches the folder name to the project title loosely', () => {
+    expect(folderMatchesTitle('D:/workspace/projects/panorama-mobile', 'panorama-mobile')).toBe(true);
+    expect(folderMatchesTitle('D:\\PMO\\pmo-core', 'PMO core')).toBe(true);
+    expect(folderMatchesTitle('C:/Users/frenv', 'frenv')).toBe(true);
+  });
+
+  it('keeps the folder when it differs or is missing', () => {
+    expect(folderMatchesTitle('D:/PMO/pmo-core', 'portal')).toBe(false);
+    expect(folderMatchesTitle(undefined, 'frenv')).toBe(false);
+    expect(folderMatchesTitle('D:/x', undefined)).toBe(false);
+  });
+});
+
+describe('tileSubtitle', () => {
+  it('leads with the project and drops a folder that repeats it', () => {
+    expect(tileSubtitle({ project: 'diario', cwd: 'C:/Users/frenv/Documentos/diario', agent: 'claude', model: 'claude-opus-5-5' })).toBe(
+      'diario · opus-5-5'
+    );
+  });
+
+  it('keeps a different folder, the agent without a model and the branch', () => {
+    expect(tileSubtitle({ project: 'PMO core', cwd: 'D:/PMO/portal', agent: 'codex', branch: 'main' })).toBe('PMO core · PMO/portal · codex · main');
   });
 });

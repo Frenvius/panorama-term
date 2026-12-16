@@ -36,8 +36,15 @@ const RecentRow = ({ tile, group, isActive, view, actions, onContextMenu }: Rece
   const isOutside = group ? group.outside.some((t) => t.id === tile.id) : false;
   const cwdBase = tile.cwd ? tile.cwd.split(/[\\/]/).pop() ?? '' : '';
   const frameId = group?.frameId ?? null;
+  const showMoveIn = isOutside && Boolean(frameId);
   const label = tileLabel(tile);
-  const subtitle = tileSubtitle(tile.cwd, view.agent ?? (tile.chatProvider ?? undefined), view.model, tile.branch);
+  const subtitle = tileSubtitle({
+    cwd: tile.cwd,
+    model: view.model,
+    branch: tile.branch,
+    project: group?.title,
+    agent: view.agent ?? tile.chatProvider ?? undefined
+  });
   const state = stateLabel(view.status, view.dormant);
   const timeStr = view.at ? relativeTime(view.at, view.now) : null;
 
@@ -69,18 +76,6 @@ const RecentRow = ({ tile, group, isActive, view, actions, onContextMenu }: Rece
       <div className={styles.line1}>
         <span className={styles.statusDot} data-kind={dotKindAttr} />
         <span className={styles.title}>{label}</span>
-        {isOutside && frameId && (
-          <button
-            type="button"
-            onClick={handleMoveIntoFrame}
-            className={styles.warningBtn}
-            aria-label="Outside project. Click to move it in"
-            data-tooltip="Outside project. Click to move it in"
-            data-tooltip-place="right"
-          >
-            <TriangleAlert size={11} strokeWidth={1.75} />
-          </button>
-        )}
         {state && (
           <span
             className={styles.stateLabel}
@@ -89,8 +84,8 @@ const RecentRow = ({ tile, group, isActive, view, actions, onContextMenu }: Rece
             {state}
           </span>
         )}
-        {timeStr && <span className={styles.timeLabel}>{timeStr}</span>}
         {view.unread && <span className={styles.unreadDot} />}
+        {timeStr && <span className={styles.timeLabel}>{timeStr}</span>}
         <button type="button" onClick={handleClose} aria-label="Close tile" className={styles.closeBtn}>
           <X size={12} strokeWidth={2} />
         </button>
@@ -107,8 +102,19 @@ const RecentRow = ({ tile, group, isActive, view, actions, onContextMenu }: Rece
             {cwdBase}
           </span>
         )}
+        {showMoveIn && (
+          <button
+            type="button"
+            onClick={handleMoveIntoFrame}
+            className={styles.warningBtn}
+            aria-label="Outside project. Click to move it in"
+            data-tooltip="Outside project. Click to move it in"
+            data-tooltip-place="right"
+          >
+            <TriangleAlert size={11} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
-      {group?.title && <div className={styles.line4}>{group.title}</div>}
     </div>
   );
 };

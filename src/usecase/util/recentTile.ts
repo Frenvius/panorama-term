@@ -34,16 +34,30 @@ export const stateLabel = (status: TileStatus | null, isDormant: boolean): strin
   return null;
 };
 
-export const tileSubtitle = (
-  cwd: string | undefined,
-  agent: string | undefined,
-  model: string | undefined,
-  branch: string | undefined
-): string => {
+const looseName = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+export const folderMatchesTitle = (cwd: string | undefined, title: string | undefined): boolean => {
+  if (!cwd || !title) return false;
+  const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? '';
+  return looseName(folder) !== '' && looseName(folder) === looseName(title);
+};
+
+export const shortModel = (model: string): string => model.replace(/^claude-/, '');
+
+interface SubtitleParts {
+  cwd?: string;
+  agent?: string;
+  model?: string;
+  branch?: string;
+  project?: string;
+}
+
+export const tileSubtitle = ({ cwd, agent, model, branch, project }: SubtitleParts): string => {
   const parts: string[] = [];
-  if (cwd) parts.push(shortLocation(cwd));
-  if (agent) parts.push(agent);
-  if (model) parts.push(model);
+  if (project) parts.push(project);
+  if (cwd && !folderMatchesTitle(cwd, project)) parts.push(shortLocation(cwd));
+  if (model) parts.push(shortModel(model));
+  else if (agent) parts.push(agent);
   if (branch) parts.push(branch);
   return parts.join(' · ');
 };
