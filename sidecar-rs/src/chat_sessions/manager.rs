@@ -338,7 +338,7 @@ impl ChatSessions {
                         title: resumed_title,
                         provider_session_id: request.resume.map(|(_, id)| id),
                         model: selection.as_ref().and_then(|selection| selection.model.clone()),
-                        account: selection.as_ref().and_then(|selection| selection.account.clone()),
+                        account: selection.as_ref().and_then(AgentSelection::account_for_provider),
                         effort: selection.as_ref().and_then(|selection| selection.effort),
                         permission_mode: selection
                             .as_ref()
@@ -2096,6 +2096,7 @@ pub(crate) fn provider_agent(provider: Provider) -> &'static str {
         Provider::Claude => "claude",
         Provider::Codex => "codex",
         Provider::Antigravity => "antigravity",
+        Provider::Custom => "custom",
     }
 }
 
@@ -2104,7 +2105,16 @@ fn real_driver_start(
     account: Option<&str>,
     mut request: StartRequest,
 ) -> Result<DriverSession, DriverError> {
-    let mut merged: Vec<(OsString, OsString)> = crate::accounts::provider_env(provider_agent(provider), account)
+    let base_env = match provider {
+        Provider::Custom => {
+            let endpoint = crate::orch::profiles::custom_endpoint(account.unwrap_or_default())
+                .ok_or_else(|| DriverError::Unavailable("custom provider not found: Settings > Agents > Providers".into()))?;
+            request.model = Some(endpoint.model);
+            endpoint.env
+        }
+        _ => crate::accounts::provider_env(provider_agent(provider), account),
+    };
+    let mut merged: Vec<(OsString, OsString)> = base_env
         .into_iter()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
         .collect();
@@ -2124,9 +2134,27 @@ fn real_driver_start(
     request.env = merged;
     match provider {
         Provider::Claude => ClaudeDriver.start(request),
+        Provider::Custom => ClaudeDriver.start(request).map(without_cost),
         Provider::Codex => codex_driver(login_path.as_deref()).start(request),
         Provider::Antigravity => AcpDriver::antigravity().start(request),
     }
+}
+
+// The CLI prices every turn at Anthropic rates, which is meaningless for a custom endpoint.
+fn without_cost(mut session: DriverSession) -> DriverSession {
+    let (tx, rx) = mpsc::channel();
+    let source = std::mem::replace(&mut session.events, rx);
+    thread::spawn(move || {
+        for mut event in source {
+            if let SessionEvent::TurnCompleted { cost_usd, .. } = &mut event {
+                *cost_usd = None;
+            }
+            if tx.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    session
 }
 
 fn codex_driver(login_path: Option<&std::ffi::OsStr>) -> CodexDriver {
@@ -2139,7 +2167,7 @@ fn codex_driver(login_path: Option<&std::ffi::OsStr>) -> CodexDriver {
 
 fn provider_history_title(provider: Provider, transcript_id: &str, cwd: &Path) -> Option<String> {
     match provider {
-        Provider::Claude => driver_claude::history_title(transcript_id, cwd),
+        Provider::Claude | Provider::Custom => driver_claude::history_title(transcript_id, cwd),
         Provider::Codex => driver_codex::list_history(cwd)
             .into_iter()
             .find(|entry| entry.id == transcript_id)
@@ -2150,7 +2178,7 @@ fn provider_history_title(provider: Provider, transcript_id: &str, cwd: &Path) -
 
 fn load_provider_transcript(provider: Provider, transcript_id: &str, cwd: &Path) -> Vec<SessionEvent> {
     match provider {
-        Provider::Claude => driver_claude::load_history_events(transcript_id, Some(cwd)),
+        Provider::Claude | Provider::Custom => driver_claude::load_history_events(transcript_id, Some(cwd)),
         Provider::Codex => driver_codex::load_history_events(transcript_id),
         Provider::Antigravity => Vec::new(),
     }
@@ -2161,7 +2189,7 @@ fn load_provider_transcript(provider: Provider, transcript_id: &str, cwd: &Path)
 // chat starts one on open instead of on its first message.
 fn warm_startable(inner: &State, session_id: SessionId) -> bool {
     inner.sessions.get(&session_id).is_some_and(|session| {
-        session.provider == Provider::Claude && matches!(session.status, SessionStatus::Idle)
+        matches!(session.provider, Provider::Claude | Provider::Custom) && matches!(session.status, SessionStatus::Idle)
     }) && !inner.drivers.contains_key(&session_id)
         && !inner.in_flight.contains_key(&session_id)
 }

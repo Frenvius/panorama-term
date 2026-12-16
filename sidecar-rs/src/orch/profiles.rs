@@ -301,6 +301,22 @@ pub fn resume_style(exe: &str) -> Option<ResumeStyle> {
     })
 }
 
+pub struct CustomEndpoint {
+    pub model: String,
+    pub env: Vec<(String, String)>,
+}
+
+pub fn custom_endpoint(provider_id: &str) -> Option<CustomEndpoint> {
+    let base = crate::panorama_dir()?;
+    let settings = crate::orch::settings::load(&base);
+    let provider = settings.providers.iter().find(|p| p.id == provider_id)?;
+    let profile = provider_to_profile(provider, Some(&base));
+    Some(CustomEndpoint {
+        model: provider.main_model.clone(),
+        env: resolve_env(&profile.env, Some(&base)),
+    })
+}
+
 pub fn find_profile<'a>(profiles: &'a [Profile], id: &str) -> Option<&'a Profile> {
     profiles.iter().find(|p| p.id == id)
 }

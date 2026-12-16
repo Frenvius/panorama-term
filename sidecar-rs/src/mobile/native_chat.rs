@@ -46,6 +46,7 @@ pub(super) fn provider_label(provider: Provider) -> &'static str {
         Provider::Claude => "claude",
         Provider::Codex => "codex",
         Provider::Antigravity => "acp",
+        Provider::Custom => "custom",
     }
 }
 

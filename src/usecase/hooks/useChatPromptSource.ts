@@ -232,7 +232,7 @@ export const useChatPromptSource = ({
   return {
     identity: { tileId, kind: selection.provider },
     state: {
-      placeholder: `Tell ${PROVIDER_LABEL[selection.provider]} what to do... (/ commands, up-arrow history)`,
+      placeholder: `Tell ${selection.provider === 'custom' ? modelName : PROVIDER_LABEL[selection.provider]} what to do... (/ commands, up-arrow history)`,
       hint,
       ghost: chatState.suggestion ?? undefined,
       draftKey: `chat:draft:${tileId}`,

@@ -1684,6 +1684,14 @@ async fn subscribe_chat(p: &Value, subs: &mut Subs) -> Result<Value, String> {
     Ok(body)
 }
 
+fn chat_endpoints() -> Value {
+    let providers = crate::panorama_dir()
+        .map(|base| crate::orch::settings::load(&base).providers)
+        .unwrap_or_default();
+    let endpoints: Vec<Value> = providers.iter().map(|p| json!({ "id": p.id, "label": p.label })).collect();
+    json!({ "endpoints": endpoints })
+}
+
 async fn agent_history(p: &Value) -> Result<Value, String> {
     let tile_id = p["tileId"].as_str();
     let binding = tile_id.and_then(read_binding_rec);
@@ -1700,6 +1708,7 @@ async fn agent_history(p: &Value) -> Result<Value, String> {
             })?
         }
     };
+    let agent = if agent == "custom" { "claude".to_string() } else { agent };
     crate::service_bridge::call("agent_history", json!({ "agent": agent, "cwd": cwd, "tileId": tile_id }))
         .await
 }
@@ -1783,7 +1792,7 @@ fn stop_run(tile_id: &str, kind: &str) {
 }
 
 const METHODS: &[&str] = &[
-    "caps", "ping", "host.call", "tiles.list", "tile.open", "chat.open", "tile.rename", "tile.close",
+    "caps", "ping", "host.call", "tiles.list", "tile.open", "chat.open", "chat.endpoints", "tile.rename", "tile.close",
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "fs.dirs", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
@@ -1878,10 +1887,21 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         "chat.open" => {
             let cwd = str_param(p, "cwd")?.to_string();
             let agent = p["agent"].as_str().map(str::to_string);
+            let model = p["model"].as_str().map(str::to_string);
             let resume = p["resume"].as_str().map(str::to_string);
             let space_id = p["spaceId"].as_str().map(str::to_string);
-            blocking(move || ui::open_chat_tile(&cwd, agent.as_deref(), resume.as_deref(), space_id.as_deref())).await
+            blocking(move || {
+                ui::open_chat_tile(ui::ChatTileRequest {
+                    cwd: &cwd,
+                    agent: agent.as_deref(),
+                    model: model.as_deref(),
+                    resume: resume.as_deref(),
+                    space_id: space_id.as_deref(),
+                })
+            })
+            .await
         }
+        "chat.endpoints" => Ok(chat_endpoints()),
         "agent.history" => agent_history(p).await,
         "tile.rename" => ui::rename_tile(str_param(p, "tileId")?, str_param(p, "title")?),
         "tile.close" => ui::close_tile(str_param(p, "tileId")?),

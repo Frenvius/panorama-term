@@ -1,4 +1,4 @@
-export type ChatProvider = 'claude' | 'codex' | 'antigravity';
+export type ChatProvider = 'codex' | 'claude' | 'custom' | 'antigravity';
 
 export type ChatEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 

@@ -84,7 +84,7 @@ const renderTileTypeIcon = (tile: Tile, agentType: AgentType | null) => {
   if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
   if (tile.type === 'chat') {
     const provider = tile.chatProvider ?? tile.chatResumeProvider;
-    return provider ? renderAgentIcon(provider) : <MessageSquare size={13} strokeWidth={1.75} />;
+    return provider ? renderAgentIcon(provider === 'custom' ? 'generic' : provider) : <MessageSquare size={13} strokeWidth={1.75} />;
   }
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };

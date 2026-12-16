@@ -2,12 +2,13 @@ import type { ChatEffort, ChatPermissionMode, ChatProvider, ChatTodoStatus, Chat
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
-import { AntigravityLogo, CodexLogo } from '~/components/commons/AgentIcons';
+import { AntigravityLogo, CodexLogo, GenericAgentLogo } from '~/components/commons/AgentIcons';
 import { formatDuration, formatTimeHHMM } from '~/usecase/util/chatFormat';
 
 export const PROVIDER_LABEL: Record<ChatProvider, string> = {
   claude: 'Claude',
   codex: 'Codex',
+  custom: 'Custom',
   antigravity: 'Antigravity'
 };
 
@@ -16,6 +17,7 @@ export const PROVIDER_ORDER: ChatProvider[] = ['claude', 'codex', 'antigravity']
 export const PROVIDER_ICON: Record<ChatProvider, typeof ClaudeLogo> = {
   claude: ClaudeLogo,
   codex: CodexLogo,
+  custom: GenericAgentLogo,
   antigravity: AntigravityLogo
 };
 

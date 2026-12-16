@@ -50,6 +50,7 @@ pub enum Provider {
     Claude,
     Codex,
     Antigravity,
+    Custom,
 }
 
 impl Provider {
@@ -58,6 +59,7 @@ impl Provider {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
             Self::Antigravity => "Antigravity",
+            Self::Custom => "Custom",
         }
     }
 }
@@ -532,12 +534,20 @@ pub struct AgentSelection {
 }
 
 impl AgentSelection {
+    // A custom endpoint is picked as a model but owns its credentials, so switching endpoints must restart like an account switch.
+    pub fn account_for_provider(&self) -> Option<String> {
+        match self.provider {
+            Provider::Custom => self.model.clone(),
+            _ => self.account.clone(),
+        }
+    }
+
     pub fn into_turn(self, text: String, images: Vec<PathBuf>) -> TurnRequest {
         TurnRequest {
             text,
             images,
             provider: self.provider,
-            account: self.account,
+            account: self.account_for_provider(),
             selection: TurnSelection {
                 model: self.model,
                 effort: self.effort,
@@ -676,6 +686,22 @@ impl DriverSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_endpoint_is_its_own_account() {
+        let selection = AgentSelection {
+            provider: Provider::Custom,
+            account: Some("ignored".into()),
+            model: Some("qwen-local".into()),
+            effort: None,
+            permission_mode: PermissionMode::Auto,
+            fast: false,
+        };
+        assert_eq!(serde_json::to_value(Provider::Custom).unwrap(), "custom");
+        assert_eq!(selection.clone().into_turn(String::new(), Vec::new()).account.as_deref(), Some("qwen-local"));
+        let claude = AgentSelection { provider: Provider::Claude, ..selection };
+        assert_eq!(claude.account_for_provider().as_deref(), Some("ignored"));
+    }
 
     #[test]
     fn new_variants_serialize_to_the_typescript_shapes() {

@@ -33,7 +33,7 @@ pub fn decide_transition(current: &ConversationState, requested: &RequestedTurn)
         };
     }
     let account_changed = current.account != requested.account;
-    let effort_changed = current.provider == Provider::Claude && current.effort != requested.effort;
+    let effort_changed = matches!(current.provider, Provider::Claude | Provider::Custom) && current.effort != requested.effort;
     if current.live && (account_changed || effort_changed) {
         return Transition::RestartAndResume;
     }

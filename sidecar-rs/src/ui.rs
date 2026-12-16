@@ -234,15 +234,29 @@ pub fn open_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>, space_id:
     Ok(json!({ "tileId": tile_id }))
 }
 
-pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>, space_id: Option<&str>) -> Result<Value, String> {
+#[derive(Default)]
+pub struct ChatTileRequest<'a> {
+    pub cwd: &'a str,
+    pub agent: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub resume: Option<&'a str>,
+    pub space_id: Option<&'a str>,
+}
+
+pub fn open_chat_tile(request: ChatTileRequest) -> Result<Value, String> {
+    let ChatTileRequest { cwd, agent, model, resume, space_id } = request;
     if !Path::new(cwd).is_dir() {
         return Err("folder not found".into());
     }
     let provider = match agent.unwrap_or("claude") {
         "claude" => Provider::Claude,
         "codex" => Provider::Codex,
+        "custom" => Provider::Custom,
         _ => return Err("unknown agent".into()),
     };
+    if provider == Provider::Custom && model.is_none_or(|id| crate::orch::profiles::custom_endpoint(id).is_none()) {
+        return Err("unknown custom provider".into());
+    }
     let resume_id = match resume {
         None => None,
         Some(id) if crate::orch::worker::valid_session_id(id) => Some(id.to_string()),
@@ -260,7 +274,7 @@ pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>, spac
         selection: Some(AgentSelection {
             provider,
             account: None,
-            model: None,
+            model: model.filter(|_| provider == Provider::Custom).map(str::to_string),
             effort: None,
             permission_mode: PermissionMode::Auto,
             fast: false,
@@ -274,6 +288,7 @@ pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>, spac
         Provider::Claude => "claude",
         Provider::Codex => "codex",
         Provider::Antigravity => "antigravity",
+        Provider::Custom => "custom",
     };
     let event = with_space(json!({
         "t": "tile.open", "tileId": tile_id, "cwd": cwd,
@@ -323,10 +338,11 @@ mod tests {
 
     #[test]
     fn chat_open_validates_params() {
-        assert!(super::open_chat_tile("not/a/real/dir", Some("claude"), None, None).is_err());
-        assert!(super::open_chat_tile(".", Some("bash"), None, None).is_err());
-        assert!(super::open_chat_tile(".", Some("claude"), Some("bad id"), None).is_err());
-        assert!(super::open_chat_tile(".", Some("codex"), Some("a;rm -rf"), None).is_err());
+        assert!(super::open_chat_tile(super::ChatTileRequest { cwd: "not/a/real/dir", agent: Some("claude"), ..Default::default() }).is_err());
+        assert!(super::open_chat_tile(super::ChatTileRequest { cwd: ".", agent: Some("bash"), ..Default::default() }).is_err());
+        assert!(super::open_chat_tile(super::ChatTileRequest { cwd: ".", agent: Some("custom"), ..Default::default() }).is_err());
+        assert!(super::open_chat_tile(super::ChatTileRequest { cwd: ".", agent: Some("claude"), resume: Some("bad id"), ..Default::default() }).is_err());
+        assert!(super::open_chat_tile(super::ChatTileRequest { cwd: ".", agent: Some("codex"), resume: Some("a;rm -rf"), ..Default::default() }).is_err());
     }
 
     #[test]

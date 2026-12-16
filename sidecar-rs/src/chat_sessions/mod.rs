@@ -27,7 +27,7 @@ const ACP_PERMISSION_MODES: &[&str] = &["ask", "accept_edits", "auto", "bypass",
 
 fn steer_kind(provider: Provider) -> &'static str {
     match provider {
-        Provider::Claude | Provider::Codex => "native",
+        Provider::Claude | Provider::Codex | Provider::Custom => "native",
         Provider::Antigravity => "interrupt",
     }
 }
@@ -35,13 +35,13 @@ fn steer_kind(provider: Provider) -> &'static str {
 fn conversation_rollback_capability(provider: Provider) -> &'static str {
     match provider {
         Provider::Codex => "native",
-        Provider::Claude | Provider::Antigravity => "handoff",
+        Provider::Claude | Provider::Antigravity | Provider::Custom => "handoff",
     }
 }
 
 fn compact_capability(provider: Provider) -> bool {
     match provider {
-        Provider::Claude | Provider::Codex => true,
+        Provider::Claude | Provider::Codex | Provider::Custom => true,
         Provider::Antigravity => false,
     }
 }
@@ -602,14 +602,16 @@ async fn catalog() -> String {
             .map(|id| id.to_string())
             .collect();
         crate::orch::model_catalog::prepare(ids, base.clone(), false);
-        [
+        let mut entries: Vec<Value> = [
             (Provider::Claude, "claude"),
             (Provider::Codex, "codex"),
             (Provider::Antigravity, "antigravity"),
         ]
         .iter()
         .map(|(provider, profile)| provider_entry(*provider, profile, &base))
-        .collect::<Vec<Value>>()
+        .collect();
+        entries.extend(custom_entry(&base));
+        entries
     })
     .await
     .unwrap_or_default();
@@ -643,6 +645,34 @@ fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Ve
         "steer": steer_kind(Provider::Claude),
         "compact": compact_capability(Provider::Claude),
     })
+}
+
+fn custom_entry(base: &std::path::Path) -> Option<Value> {
+    let settings = crate::orch::settings::load(base);
+    let models: Vec<Value> = settings
+        .providers
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "label": p.label,
+                "efforts": p.efforts.as_ref().map_or_else(|| json!(EFFORTS), |efforts| json!(efforts)),
+                "contextWindow": p.context_window,
+            })
+        })
+        .collect();
+    let default_model = models.first().and_then(|m| m["id"].as_str().map(str::to_string))?;
+    Some(json!({
+        "provider": Provider::Custom,
+        "label": Provider::Custom.label(),
+        "models": models,
+        "defaultModel": default_model,
+        "accounts": [],
+        "conversationRollback": conversation_rollback_capability(Provider::Custom),
+        "permissionModes": CLAUDE_PERMISSION_MODES,
+        "steer": steer_kind(Provider::Custom),
+        "compact": compact_capability(Provider::Custom),
+    }))
 }
 
 fn account_entries(provider: Provider) -> Vec<Value> {
@@ -695,7 +725,7 @@ fn provider_entry(provider: Provider, profile: &str, base: &std::path::Path) -> 
         .filter(|id| models.iter().any(|m| m["id"] == id.as_str()))
         .or_else(|| models.first().and_then(|m| m["id"].as_str().map(str::to_string)));
     let permission_modes = match provider {
-        Provider::Claude => CLAUDE_PERMISSION_MODES,
+        Provider::Claude | Provider::Custom => CLAUDE_PERMISSION_MODES,
         Provider::Codex => CODEX_PERMISSION_MODES,
         Provider::Antigravity => ACP_PERMISSION_MODES,
     };
