@@ -13,7 +13,18 @@ export interface ProjectsPanelSignals {
   detached?: Set<string>;
 }
 
+export interface ProjectsPanelTileOps {
+  focus?: (id: string) => void;
+  restart?: (id: string) => void;
+  duplicate?: (id: string) => void;
+  togglePin?: (id: string) => void;
+  toggleFullscreen?: (id: string) => void;
+  moveToSpace?: (id: string, spaceId: string) => void;
+}
+
 export interface ProjectsPanelActions {
+  tileOps: ProjectsPanelTileOps;
+  onToggleNotifyMute: (tile: Tile) => void;
   onActivateTile: (tile: Tile) => void;
   onPinTile: (id: string) => void;
   onCloseTile: (id: string) => void;

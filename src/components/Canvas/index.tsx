@@ -54,7 +54,7 @@ import { getAlerts, setAlert, clearAlert, subscribeAlerts } from '~/usecase/util
 import { setAgentStatus, getAgentStatuses, subscribeAgentStatuses } from '~/usecase/util/agentStatus';
 import { isCapturing, getBinding, formatCombo, matchCommand, type CommandId } from '~/usecase/util/keybindings';
 import { isDirty, requestSave, requestFind, dispatchSave, subscribeDirty, requestPreview } from '~/usecase/util/dirtyFiles';
-import { requestTileRestartOnMount } from '~/usecase/util/tileRestart';
+import { requestTileRestart, requestTileRestartOnMount } from '~/usecase/util/tileRestart';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { type ShowAgentRequest, onShowAgentRequest } from '~/usecase/util/agentRequest';
@@ -1171,6 +1171,14 @@ const Canvas = () => {
     reorderFrameOp: reorderFrameGroups,
     sleepTileOp: sleepTile,
     patchTileOp: patchTile,
+    tileOps: {
+      togglePin,
+      duplicate: duplicateTile,
+      moveToSpace: moveTileToSpaceWrapper,
+      toggleFullscreen: toggleFs,
+      focus: (id: string) => focusTile(id, true),
+      restart: (id: string) => void requestTileRestart(id)
+    },
     onNewAgent: (cwd?: string) => setAgentDialog({ cwd: cwd ?? '' }),
     onEditAgent: (agent: PersistentAgent) => setAgentDialog({ agent, cwd: agent.cwd })
   });

@@ -1,7 +1,7 @@
 import type { Frame, Tile } from '~/domain/interfaces/canvas.interface';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 import type { GroupOps } from '~/usecase/util/projectGroupActions';
-import type { ProjectsPanelActions } from '~/components/commons/ProjectsPanel/types';
+import type { ProjectsPanelActions, ProjectsPanelTileOps } from '~/components/commons/ProjectsPanel/types';
 import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 
 import React from 'react';
@@ -35,6 +35,7 @@ export interface UseProjectsPanelActionsOpts {
   sleepTileOp: (id: string) => void;
   patchTileOp: (id: string, patch: Partial<Tile>) => void;
   onTileMovedOp?: (id: string) => void;
+  tileOps?: ProjectsPanelTileOps;
   onNewAgent?: (cwd?: string) => void;
   onEditAgent?: (agent: PersistentAgent) => void;
 }
@@ -134,11 +135,30 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
     group.tiles.filter((t) => t.type === 'term').forEach((t) => ref.current.closeTileOp(t.id));
   }, []);
 
+  const onToggleNotifyMute = React.useCallback((tile: Tile) => ref.current.patchTileOp(tile.id, { notifyMuted: !tile.notifyMuted }), []);
+
+  const offered = opts.tileOps ?? {};
+  const offeredKey = (Object.keys(offered) as (keyof ProjectsPanelTileOps)[]).filter((key) => offered[key]).sort().join(',');
+  const tileOps = React.useMemo((): ProjectsPanelTileOps => {
+    const has = (key: keyof ProjectsPanelTileOps) => offeredKey.split(',').includes(key);
+    const ops = () => ref.current.tileOps ?? {};
+    return {
+      focus: has('focus') ? (id) => ops().focus?.(id) : undefined,
+      restart: has('restart') ? (id) => ops().restart?.(id) : undefined,
+      duplicate: has('duplicate') ? (id) => ops().duplicate?.(id) : undefined,
+      togglePin: has('togglePin') ? (id) => ops().togglePin?.(id) : undefined,
+      toggleFullscreen: has('toggleFullscreen') ? (id) => ops().toggleFullscreen?.(id) : undefined,
+      moveToSpace: has('moveToSpace') ? (id, spaceId) => ops().moveToSpace?.(id, spaceId) : undefined
+    };
+  }, [offeredKey]);
+
   const onNewAgent = React.useCallback((cwd?: string) => ref.current.onNewAgent?.(cwd), []);
   const onEditAgent = React.useCallback((agent: PersistentAgent) => ref.current.onEditAgent?.(agent), []);
 
   return React.useMemo(
     () => ({
+      tileOps,
+      onToggleNotifyMute,
       onStopTerminals,
       onTerminateTerminals,
       onActivateTile,
@@ -164,6 +184,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onEditAgent
     }),
     [
+      tileOps,
       hasDeleteProject,
       onActivateTile,
       onPinTile,
@@ -187,7 +208,8 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onSetFolder,
       onSleepTile,
       onStopTerminals,
-      onTerminateTerminals
+      onTerminateTerminals,
+      onToggleNotifyMute
     ]
   );
 };

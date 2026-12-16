@@ -1,6 +1,6 @@
 import { isRemote } from '~/adapter/transport';
 import React from 'react';
-import { X, Pin, Bell, Play, Code2, BellOff, Power, History, Minus, Square, Link2, PinOff, Copy, Focus, Pencil, Hammer, Trash2, ArrowUp, Loader2, Maximize, Minimize, RotateCw, CopyPlus, ArrowDown, Link2Off, GitBranch, ShieldCheck, SquareTerminal, SquareKanban, ChevronDown, FolderOpen, ClipboardCopy, ClipboardPaste, ArrowLeftRight } from 'lucide-react';
+import { X, Pin, Bell, Play, BellOff, Power, History, Minus, Square, Link2, PinOff, Copy, Focus, Pencil, Hammer, Trash2, ArrowUp, Loader2, Maximize, Minimize, RotateCw, CopyPlus, ArrowDown, Link2Off, GitBranch, ShieldCheck, SquareTerminal, SquareKanban, ChevronDown, FolderOpen, ClipboardCopy, ClipboardPaste, ArrowLeftRight } from 'lucide-react';
 
 import type { Tile, View } from '~/domain/interfaces/canvas.interface';
 import type { RunPhase } from '~/domain/interfaces/run.interface';
@@ -40,7 +40,7 @@ import { canSleep } from '~/usecase/util/dormant';
 import { useRun } from '~/usecase/hooks/useRun';
 import { stopRun } from '~/adapter/run/run.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
-import { cachedIdes, detectIdes, openInIde } from '~/adapter/shell/shell.client';
+import { cachedIdes, detectIdes } from '~/adapter/shell/shell.client';
 import { useBranches } from '~/usecase/hooks/useBranches';
 import { notifyClaude } from '~/components/commons/Notifications/bridge';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
@@ -48,6 +48,7 @@ import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
 import { operationTag } from '~/usecase/util/repoOperation';
 import { useHeaderParts } from '~/usecase/hooks/useHeaderParts';
 import { tileLabel, stripSpinner, stripStarPrefix, hasSpinnerPrefix } from '~/usecase/util/title';
+import { ideMenuItem } from '~/components/commons/ContextMenu/ideItem';
 import { boardSubmenu } from '~/components/commons/ContextMenu/boardSubmenu';
 import { TILE_GAP } from '~/usecase/util/constants';
 import { termGridOf } from '~/usecase/util/termGrid';
@@ -555,22 +556,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     onSelect: closeTile
   };
 
-  const ideCwd = tile.cwd;
-  const ideItem: ContextMenuEntry = !ideCwd
-    ? { label: 'Open in IDE', icon: <Code2 size={15} strokeWidth={1.75} />, disabled: true }
-    : idesLoading && !ides.length
-    ? { label: 'Detecting IDEs...', icon: <Loader2 size={15} strokeWidth={1.75} className={styles.spin} />, disabled: true }
-    : !ides.length
-    ? { label: 'No IDEs found', icon: <Code2 size={15} strokeWidth={1.75} />, disabled: true }
-    : {
-        label: 'Open in IDE',
-        disabled: isRemote(),
-        icon: <Code2 size={15} strokeWidth={1.75} />,
-        submenu: ides.map((ide) => ({
-          label: ide.recommended ? `${ide.label}  (recommended)` : ide.label,
-          onSelect: () => openInIde(ideCwd, ide.command, ide.family)
-        }))
-      };
+  const ideItem = ideMenuItem({ cwd: tile.cwd, ides, loading: idesLoading, spinClass: styles.spin });
 
   const noteContentItems: ContextMenuEntry[] = menuInContent
     ? [

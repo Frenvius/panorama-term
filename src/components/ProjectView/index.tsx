@@ -72,9 +72,10 @@ const NO_PROJECTS: string[] = [];
 const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change Chat Folder', submit: 'Use folder', pickRow: 'Use' };
 
 const ProjectView = () => {
-  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, saveActiveState } = useSpacesContext();
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState } = useSpacesContext();
 
   const {
+    view,
     tiles,
     frames,
     projects,
@@ -825,6 +826,10 @@ const ProjectView = () => {
     sleepTileOp: sleepTile,
     patchTileOp: patchTile,
     onTileMovedOp: redockMovedTile,
+    tileOps: {
+      duplicate: handleDuplicateTile,
+      moveToSpace: (tileId: string, spaceId: string) => void moveTileToSpace(tileId, { tiles, frames, view, projectView }, spaceId)
+    },
     onNewAgent: (cwd?: string) => setAgentDialog({ cwd: cwd ?? activeProject ?? '' }),
     onEditAgent: (agent: PersistentAgent) => setAgentDialog({ agent, cwd: agent.cwd })
   });

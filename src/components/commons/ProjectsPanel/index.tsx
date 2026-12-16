@@ -1,6 +1,7 @@
 import { isRemote } from '~/adapter/transport';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { DropPlace } from '~/usecase/util/projectOrder';
+import type { IdeInfo } from '~/adapter/shell/shell.client';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 import type { ListReorder } from './useListReorder';
@@ -9,9 +10,13 @@ import type { ProjectsPanelProps, ProjectsPanelSignals, ProjectsPanelActions } f
 import React from 'react';
 import {
   X,
+  Pin,
+  Bell,
   Plus,
   Clock,
+  Focus,
   Power,
+  PinOff,
   Folder,
   Loader,
   Pencil,
@@ -19,6 +24,10 @@ import {
   Trash2,
   Wand2,
   Circle,
+  BellOff,
+  RotateCw,
+  CopyPlus,
+  Maximize,
   GitBranch,
   FolderOpen,
   FolderPlus,
@@ -31,7 +40,8 @@ import {
   SquareKanban,
   SquareTerminal,
   TriangleAlert,
-  MessageSquare
+  MessageSquare,
+  ArrowLeftRight
 } from 'lucide-react';
 
 import styles from './styles.module.scss';
@@ -43,7 +53,9 @@ import ContextMenu from '~/components/commons/ContextMenu';
 import PillTabs from '~/components/commons/PillTabs';
 import { tileLabel } from '~/usecase/util/title';
 import { getPref, setPref } from '~/usecase/util/prefs';
-import { revealPath } from '~/adapter/shell/shell.client';
+import { cachedIdes, detectIdes, revealPath } from '~/adapter/shell/shell.client';
+import { ideMenuItem } from '~/components/commons/ContextMenu/ideItem';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { canSleep, hasSleepableTerminal } from '~/usecase/util/dormant';
 import { frameBoards, liveBoards } from '~/usecase/util/boardProject';
 import ConfirmDialog from '~/components/commons/Settings/ConfirmDialog';
@@ -463,6 +475,9 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   const [renamingTileId, setRenamingTileId] = React.useState<string | null>(null);
   const [terminateGroup, setTerminateGroup] = React.useState<ProjectGroup | null>(null);
   const [now, setNow] = React.useState(Date.now);
+  const [ides, setIdes] = React.useState<IdeInfo[]>(cachedIdes);
+  const [idesLoading, setIdesLoading] = React.useState(false);
+  const { spaces, activeSpaceId } = useSpacesContext();
 
   useBrainActivity();
   const activity = React.useSyncExternalStore(subscribeTileActivity, getTileActivity);
@@ -599,6 +614,13 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   const openTileContextMenu = (e: React.MouseEvent, tile: Tile) => {
     e.preventDefault();
     setTileMenu({ x: e.clientX, y: e.clientY, tile });
+    const cwd = tile.cwd;
+    if (!cwd || (tile.type !== 'term' && tile.type !== 'chat')) return;
+    if (!ides.length) setIdesLoading(true);
+    void detectIdes(cwd).then((list) => {
+      setIdes(list);
+      setIdesLoading(false);
+    });
   };
 
   const closeGroupMenu = () => setGroupMenu(null);
@@ -609,6 +631,21 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     if (!terminateGroup) return;
     actions.onTerminateTerminals(terminateGroup);
     setTerminateGroup(null);
+  };
+
+  const groupBoardItem = (group: ProjectGroup): ContextMenuEntry | null => {
+    if (!group.path || (!actions.onOpenBoard && !actions.onNewBoard)) return null;
+    const groupRuns = actions.allRuns ? frameBoards(actions.allRuns, group.path, group.kind === 'frame' ? group.tiles.map((tile) => tile.id) : []) : [];
+    return {
+      label: 'Board',
+      icon: <SquareKanban size={15} strokeWidth={1.75} />,
+      submenu: boardSubmenu(
+        groupRuns,
+        (runId) => actions.onOpenBoard?.(runId, group),
+        () => actions.onNewBoard?.(group),
+        group.path
+      )
+    };
   };
 
   const buildGroupMenuItems = (group: ProjectGroup): ContextMenuEntry[] => {
@@ -662,7 +699,6 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     }
 
     if (group.path) {
-      const groupRuns = actions.allRuns ? frameBoards(actions.allRuns, group.path, group.kind === 'frame' ? group.tiles.map((tile) => tile.id) : []) : [];
       items.push('separator');
       items.push({
         label: 'Reveal in explorer',
@@ -674,19 +710,8 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
         icon: <ClipboardCopy size={15} strokeWidth={1.75} />,
         onSelect: () => { if (group.path) void writeClipboard(group.path); }
       });
-      if (actions.onOpenBoard || actions.onNewBoard) {
-        items.push('separator');
-        items.push({
-          label: 'Board',
-          icon: <SquareKanban size={15} strokeWidth={1.75} />,
-          submenu: boardSubmenu(
-            groupRuns,
-            (runId) => actions.onOpenBoard?.(runId, group),
-            () => actions.onNewBoard?.(group),
-            group.path
-          )
-        });
-      }
+      const boardItem = groupBoardItem(group);
+      if (boardItem) items.push('separator', boardItem);
     }
 
     if (group.kind === 'frame' && group.frameId && group.path && group.path !== '~' && actions.onDeleteProject) {
@@ -717,14 +742,39 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   };
 
   const buildTileMenuItems = (tile: Tile): ContextMenuEntry[] => {
-    const tileAt = activity.get(tile.id)?.at;
-    const tileIsUnread = isUnread(tile.id, tileAt);
-    const items: ContextMenuEntry[] = [
+    const { tileOps } = actions;
+    const tileIsUnread = isUnread(tile.id, activity.get(tile.id)?.at);
+    const term = tile.type === 'term';
+    const runHost = term || tile.type === 'chat';
+    const group = tileGroupMap.get(tile.id);
+    const boardItem = group ? groupBoardItem(group) : null;
+    const otherSpaces = spaces.filter((space) => space.id !== activeSpaceId);
+    const optional = (entry: ContextMenuEntry | false | null | undefined): ContextMenuEntry[] => (entry ? [entry] : []);
+    const lead: ContextMenuEntry[] = [
+      { label: 'Rename', icon: <Pencil size={15} strokeWidth={1.75} />, onSelect: () => setRenamingTileId(tile.id) },
+      ...optional(term && tileOps.duplicate && {
+        label: 'Duplicate',
+        icon: <CopyPlus size={15} strokeWidth={1.75} />,
+        onSelect: () => tileOps.duplicate?.(tile.id)
+      }),
+      ...optional(tileOps.togglePin && {
+        label: tile.pinned ? 'Unpin' : 'Pin',
+        icon: tile.pinned ? <PinOff size={15} strokeWidth={1.75} /> : <Pin size={15} strokeWidth={1.75} />,
+        onSelect: () => tileOps.togglePin?.(tile.id)
+      }),
       {
-        label: 'Rename',
-        icon: <Pencil size={15} strokeWidth={1.75} />,
-        onSelect: () => setRenamingTileId(tile.id)
+        label: tile.notifyMuted ? 'Unmute notifications' : 'Mute notifications',
+        icon: tile.notifyMuted ? <Bell size={15} strokeWidth={1.75} /> : <BellOff size={15} strokeWidth={1.75} />,
+        onSelect: () => actions.onToggleNotifyMute(tile)
       },
+      {
+        label: tileIsUnread ? 'Mark as read' : 'Mark as unread',
+        icon: tileIsUnread ? <Circle size={15} strokeWidth={1.75} /> : <CircleDot size={15} strokeWidth={1.75} />,
+        onSelect: () => { if (tileIsUnread) markSeen(tile.id); else markUnread(tile.id); }
+      }
+    ];
+    const location: ContextMenuEntry[] = [
+      { label: 'Copy title', icon: <ClipboardCopy size={15} strokeWidth={1.75} />, onSelect: () => void writeClipboard(tileLabel(tile)) },
       {
         label: 'Reveal in explorer',
         icon: <FolderOpen size={15} strokeWidth={1.75} />,
@@ -737,38 +787,44 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
         disabled: !tile.cwd,
         onSelect: () => { if (tile.cwd) void writeClipboard(tile.cwd); }
       },
-      {
-        label: tileIsUnread ? 'Mark as read' : 'Mark as unread',
-        icon: tileIsUnread ? <Circle size={15} strokeWidth={1.75} /> : <CircleDot size={15} strokeWidth={1.75} />,
-        onSelect: () => { if (tileIsUnread) markSeen(tile.id); else markUnread(tile.id); }
-      },
-      'separator'
+      ...optional(runHost && ideMenuItem({ cwd: tile.cwd, ides, loading: idesLoading, spinClass: styles.spin }))
     ];
-
-    if (tile.type === 'term') {
-      if (canSleep(tile) && !tile.dormant) {
-        items.push({
-          label: 'Stop',
-          icon: <Power size={15} strokeWidth={1.75} />,
-          onSelect: () => actions.onSleepTile(tile.id)
-        });
-      }
-      items.push({
-        label: 'Terminate',
+    const lifecycle: ContextMenuEntry[] = [
+      ...optional(term && !tile.dormant && tileOps.restart && {
+        label: 'Restart terminal',
+        icon: <RotateCw size={15} strokeWidth={1.75} />,
+        onSelect: () => tileOps.restart?.(tile.id)
+      }),
+      ...optional(term && canSleep(tile) && !tile.dormant && {
+        label: 'Stop',
         icon: <Power size={15} strokeWidth={1.75} />,
-        danger: true,
-        onSelect: () => actions.onCloseTile(tile.id)
-      });
-      return items;
-    }
-
-    items.push({
-      label: 'Close tile',
-      icon: <X size={15} strokeWidth={2} />,
+        onSelect: () => actions.onSleepTile(tile.id)
+      }),
+      ...optional(boardItem)
+    ];
+    const view: ContextMenuEntry[] = [
+      ...optional(tileOps.focus && { label: 'Focus', icon: <Focus size={15} strokeWidth={1.75} />, onSelect: () => tileOps.focus?.(tile.id) }),
+      ...optional(tileOps.toggleFullscreen && {
+        label: 'Fullscreen',
+        icon: <Maximize size={15} strokeWidth={1.75} />,
+        onSelect: () => tileOps.toggleFullscreen?.(tile.id)
+      })
+    ];
+    const move: ContextMenuEntry[] = optional(tileOps.moveToSpace && otherSpaces.length > 0 && {
+      label: 'Move to Space',
+      icon: <ArrowLeftRight size={15} strokeWidth={1.75} />,
+      submenu: otherSpaces.map((space) => ({ label: space.name, onSelect: () => tileOps.moveToSpace?.(tile.id, space.id) }))
+    });
+    const close: ContextMenuEntry = {
+      label: term ? 'Terminate' : 'Close tile',
+      icon: term ? <Power size={15} strokeWidth={1.75} /> : <X size={15} strokeWidth={2} />,
       danger: true,
       onSelect: () => actions.onCloseTile(tile.id)
-    });
-    return items;
+    };
+    return [lead, location, lifecycle, view, move]
+      .filter((section) => section.length > 0)
+      .flatMap((section): ContextMenuEntry[] => [...section, 'separator'])
+      .concat(close);
   };
 
   const handleNewTerminalHeader = () => actions.onNewTerminal(null);
