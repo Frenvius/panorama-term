@@ -741,7 +741,7 @@ mod tests {
 
     #[test]
     fn plan_apply_reads_specs_relative_to_the_plan_file() {
-        let dir = std::env::temp_dir().join(format!("plan-cli-{}", std::process::id()));
+        let dir = crate::test_scratch::scratch_dir("plan-cli");
         std::fs::create_dir_all(dir.join("specs")).unwrap();
         let path = dir.join("plan.json");
         std::fs::write(dir.join("specs").join("task.md"), "task content").unwrap();
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn report_flags_read_inline_and_file() {
-        let path = std::env::temp_dir().join(format!("orch-report-{}.md", std::process::id()));
+        let path = crate::test_scratch::scratch_path("orch-report");
         std::fs::write(&path, "full report").unwrap();
         assert_eq!(parse(&["--report", "inline"], "send")["report"], "inline");
         assert_eq!(parse(&["--report-file", path.to_str().unwrap()], "send")["report"], "full report");
@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn exec_plan_no_coordinator_tile() {
-        let dir = std::env::temp_dir().join(format!("exec-no-coord-{}", std::process::id()));
+        let dir = crate::test_scratch::scratch_dir("exec-no-coord");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("plan.json");
         std::fs::write(&path, r#"{"run":{"repo":"/tmp"},"tasks":[]}"#).unwrap();

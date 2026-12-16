@@ -7048,7 +7048,7 @@ pub(crate) mod tests {
 
     #[test]
     fn archive_migration_archives_old_terminal_runs_once() {
-        let base = std::env::temp_dir().join(format!("panorama-archive-mig-{}", unix_ms()));
+        let base = crate::test_scratch::scratch_dir("panorama-archive-mig");
         std::fs::create_dir_all(&base).unwrap();
         let mut guard = State::default();
         for (id, status, updated) in [("done", RunStatus::Completed, 500u64), ("cancel", RunStatus::Cancelled, 700), ("live", RunStatus::Active, 900)] {
@@ -7131,7 +7131,7 @@ pub(crate) mod tests {
     #[test]
     fn idle_episode_emits_once_and_again_after_leaving_idle_and_replays() {
         let run_id = format!("r-idle-ep-{}", unix_ms());
-        let base = std::env::temp_dir().join(format!("panorama-idle-ep-{}", unix_ms()));
+        let base = crate::test_scratch::scratch_dir("panorama-idle-ep");
         std::fs::create_dir_all(&base).unwrap();
         let run_cmd = |cmd: Cmd| {
             let res = commit_sync(|_| Ok(cmd), &run_id, &base);
@@ -7260,7 +7260,7 @@ pub(crate) mod tests {
     #[test]
     fn autonomy_turned_off_via_run_update_emits_run_idle() {
         let run_id = format!("r-auto-off-{}", unix_ms());
-        let base = std::env::temp_dir().join(format!("panorama-auto-off-{}", unix_ms()));
+        let base = crate::test_scratch::scratch_dir("panorama-auto-off");
         std::fs::create_dir_all(&base).unwrap();
         let run_cmd = |cmd: Cmd| {
             let res = commit_sync(|_| Ok(cmd), &run_id, &base);
@@ -7376,7 +7376,7 @@ pub(crate) mod tests {
     fn non_detached_run_emits_no_idle_finished_or_exhausted_messages() {
         let now = 5_000_000_000i64;
         let run_id = format!("r-attached-{}", unix_ms());
-        let base = std::env::temp_dir().join(format!("panorama-attached-{}", unix_ms()));
+        let base = crate::test_scratch::scratch_dir("panorama-attached");
         std::fs::create_dir_all(&base).unwrap();
         let run_cmd = |cmd: Cmd| {
             let res = commit_sync(|_| Ok(cmd), &run_id, &base);
@@ -8181,11 +8181,7 @@ pub(crate) mod tests {
 
     #[test]
     fn settings_defaults_when_file_missing() {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("orch-mod-defaults-{ns}"));
+        let dir = crate::test_scratch::scratch_dir("orch-mod-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         let s = settings::load(&dir);
         assert_eq!(s.coordinator, "claude:opus");
@@ -8195,13 +8191,7 @@ pub(crate) mod tests {
     }
 
     fn tmp_dir(label: &str) -> std::path::PathBuf {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("orch-f8-{label}-{ns}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        crate::test_scratch::scratch_dir(&format!("orch-f8-{label}"))
     }
 
     #[test]
@@ -9063,7 +9053,7 @@ pub(crate) mod tests {
 
     #[test]
     fn f12_candidates_file_is_reloaded_by_the_init_loader() {
-        let dir = std::env::temp_dir().join(format!("panorama-f12-reload-{}-{}", std::process::id(), unix_ms()));
+        let dir = crate::test_scratch::scratch_path("panorama-f12-reload");
         let key = candidates::CandidateKey::from_chain_entry("codex:f12-reload-model");
         let now = unix_ms() as i64;
         let mut saved = candidates::CandidateStates::default();
@@ -9084,7 +9074,7 @@ pub(crate) mod tests {
 
     #[test]
     fn f12_older_candidate_snapshot_never_overwrites_a_newer_one() {
-        let dir = std::env::temp_dir().join(format!("panorama-f12-persist-{}-{}", std::process::id(), unix_ms()));
+        let dir = crate::test_scratch::scratch_path("panorama-f12-persist");
         let now = unix_ms() as i64;
         let mut states = candidates::CandidateStates::default();
         let older = snapshot_candidates(&states);
@@ -9177,7 +9167,7 @@ pub(crate) mod tests {
 
     #[test]
     fn failed_continue_does_not_leave_a_running_dispatch() {
-        let base = std::env::temp_dir().join(format!("panorama-continue-failure-{}-{}", std::process::id(), unix_ms()));
+        let base = crate::test_scratch::scratch_path("panorama-continue-failure");
         let run_id = format!("r-continue-failure-{}", unix_ms());
         replay_task_attempt(&run_id, &base, &[], false);
         let cmd = Cmd::TaskAutoActionFailure {
@@ -9208,7 +9198,7 @@ pub(crate) mod tests {
 
     #[test]
     fn classification_survives_log_cut_after_failure_event() {
-        let base = std::env::temp_dir().join(format!("panorama-crash-cut-{}-{}", std::process::id(), unix_ms()));
+        let base = crate::test_scratch::scratch_path("panorama-crash-cut");
         for (source, class) in [
             ("worker", FailureClass::QualityFailed),
             ("supervision", FailureClass::ExecutionFailed),

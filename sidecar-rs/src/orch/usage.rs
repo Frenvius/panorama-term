@@ -311,13 +311,7 @@ mod tests {
     use super::*;
 
     fn read_fixture(agent: &str, lines: &[Value], window: Window) -> Tokens {
-        let path = std::env::temp_dir().join(format!(
-            "orch-usage-{agent}-{}.jsonl",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = crate::test_scratch::scratch_path(&format!("orch-usage-{agent}"));
         let jsonl = lines
             .iter()
             .map(Value::to_string)

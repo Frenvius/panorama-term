@@ -560,13 +560,7 @@ price = 0.001
 
     #[test]
     fn fast_map_reads_cc_catalog_and_resolves_aliases() {
-        let dir = std::env::temp_dir().join(format!(
-            "panorama-fast-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+        let dir = crate::test_scratch::scratch_path("panorama-fast");
         std::fs::create_dir_all(dir.join(".claude").join("cache").join("model-catalog")).unwrap();
         std::fs::write(
             dir.join(".claude").join("cache").join("model-catalog").join("org-cc.json"),

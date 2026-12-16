@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn save_load_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("panorama-cand-{}-{}", std::process::id(), NOW));
+        let dir = crate::test_scratch::scratch_path("panorama-cand");
         let _ = std::fs::remove_dir_all(&dir);
         let mut states = CandidateStates::default();
         mark(&mut states, &key("claude", Some("opus")), FailureClass::QuotaExhausted, Some(NOW + 5000), NOW);

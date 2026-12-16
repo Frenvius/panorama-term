@@ -92,13 +92,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn tmp_dir(label: &str) -> PathBuf {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let d = std::env::temp_dir().join(format!("orch-carry-{label}-{ns}"));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        crate::test_scratch::scratch_dir(&format!("orch-carry-{label}"))
     }
 
     fn git_cmd(dir: &Path, args: &[&str]) {

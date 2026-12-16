@@ -68,7 +68,7 @@ mod tests {
     use crate::agents::reducer::tests::agent;
 
     fn profiles() -> Vec<Profile> {
-        let dir = std::env::temp_dir().join(format!("agents-launch-{}", std::process::id()));
+        let dir = crate::test_scratch::scratch_dir("agents-launch");
         std::fs::create_dir_all(&dir).unwrap();
         let mut profiles = crate::orch::profiles::load_profiles(&dir);
         for p in profiles.iter_mut() {

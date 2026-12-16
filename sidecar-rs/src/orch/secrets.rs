@@ -92,11 +92,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn tmp_dir(suffix: &str) -> PathBuf {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        std::env::temp_dir().join(format!("orch-secrets-{suffix}-{ns}"))
+        crate::test_scratch::scratch_path(&format!("orch-secrets-{suffix}"))
     }
 
     #[test]

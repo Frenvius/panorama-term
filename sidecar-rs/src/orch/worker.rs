@@ -802,13 +802,7 @@ mod tests {
     }
 
     fn tmp_dir(suffix: &str) -> PathBuf {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("orch-worker-{suffix}-{ms}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        crate::test_scratch::scratch_dir(&format!("orch-worker-{suffix}"))
     }
 
     fn dummy_task() -> Task {

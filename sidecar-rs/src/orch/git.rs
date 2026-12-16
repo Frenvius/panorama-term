@@ -355,13 +355,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn tmp_dir(label: &str) -> PathBuf {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let d = std::env::temp_dir().join(format!("orch-git-{label}-{ns}"));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        crate::test_scratch::scratch_dir(&format!("orch-git-{label}"))
     }
 
     fn git_cmd(dir: &Path, args: &[&str]) {
@@ -406,7 +400,7 @@ mod tests {
         worktree_add(repo_s, &path, &worktree_branch("r1", "t1", 1), &base).expect("worktree_add");
         assert!(is_registered_worktree(repo_s, &path));
 
-        let leftover = std::env::temp_dir().join(format!("orch-git-leftover-{}", std::process::id()));
+        let leftover = crate::test_scratch::scratch_dir("orch-git-leftover");
         std::fs::create_dir_all(&leftover).unwrap();
         std::fs::rename(Path::new(&path).join(".git"), leftover.join(".git")).unwrap();
         git_cmd(&repo, &["worktree", "prune"]);

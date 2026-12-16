@@ -546,13 +546,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn tmp_dir(label: &str) -> PathBuf {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let d = std::env::temp_dir().join(format!("orch-cleanup-{label}-{ns}"));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        let repo = crate::test_scratch::scratch_dir(&format!("orch-cleanup-{label}")).join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        repo
     }
 
     fn sibling(repo: &Path, name: &str) -> PathBuf {

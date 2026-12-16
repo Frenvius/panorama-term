@@ -2872,11 +2872,7 @@ mod tests {
     }
 
     fn temp_data_dir(tag: &str) -> PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        std::env::temp_dir().join(format!("panorama-chat-{tag}-{stamp}"))
+        crate::test_scratch::scratch_path(&format!("panorama-chat-{tag}"))
     }
 
     #[test]

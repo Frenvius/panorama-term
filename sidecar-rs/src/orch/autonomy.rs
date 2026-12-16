@@ -1517,7 +1517,7 @@ mod tests {
     async fn tick_integration_autonomy_resolves_conflicts_at_most_twice() {
         f12_test_home();
         let run_id = unique("int");
-        let repo = std::env::temp_dir().join(format!("panorama-c2-{run_id}"));
+        let repo = crate::test_scratch::scratch_dir(&format!("panorama-c2-{run_id}"));
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q"]);
         std::fs::write(repo.join("shared.txt"), "base\n").unwrap();
@@ -1660,7 +1660,7 @@ mod tests {
         add_task(&mut s, "r1", "t1", &["codex:f12c2"], &[]);
         let now = unix_ms() as i64;
         wait(&mut s, "r1", "t1", Some(now + 60_000), false);
-        let base = std::env::temp_dir().join(format!("panorama-idle-wait-{now}"));
+        let base = crate::test_scratch::scratch_dir("panorama-idle-wait");
         std::fs::create_dir_all(&base).unwrap();
         assert!(!super::super::sync_idle_locked(&mut s, "r1", &base));
         add_task(&mut s, "r1", "t2", &["codex:f12c2"], &[]);

@@ -38,6 +38,8 @@ mod agents;
 mod accounts;
 pub mod chat_sessions;
 mod notes_cli;
+#[cfg(test)]
+mod test_scratch;
 
 enum ConsumerMsg {
     Data(u64, Vec<u8>),
