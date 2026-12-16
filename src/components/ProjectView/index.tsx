@@ -252,13 +252,18 @@ const ProjectView = () => {
     [frames, projects, tiles]
   );
 
-  const detachedTileIds = React.useMemo(() => {
+  const dockedTileIds = React.useMemo(() => {
     const docked = new Set<string>();
     for (const panel of Object.values(projectView.byProject)) {
       for (const group of Object.values(panel.groups)) for (const id of group.tileIds) docked.add(id);
     }
-    return new Set(tiles.filter((t) => t.type === 'term' && !docked.has(t.id) && !t.dormant).map((t) => t.id));
-  }, [projectView.byProject, tiles]);
+    return docked;
+  }, [projectView.byProject]);
+
+  const detachedTileIds = React.useMemo(
+    () => new Set(tiles.filter((t) => t.type === 'term' && !dockedTileIds.has(t.id) && !t.dormant).map((t) => t.id)),
+    [dockedTileIds, tiles]
+  );
 
   const dormantTileIds = React.useMemo(
     () => new Set(tiles.filter((t) => t.dormant).map((t) => t.id)),
@@ -339,8 +344,7 @@ const ProjectView = () => {
 
   const previewTileFromSidebar = React.useCallback(
     (tile: Tile) => {
-      const groups = panelState ? Object.values(panelState.groups) : [];
-      if (!getSetting(PREVIEW_TABS_KEY, true) || groups.some((g) => g.tileIds.includes(tile.id))) {
+      if (!getSetting(PREVIEW_TABS_KEY, true) || dockedTileIds.has(tile.id)) {
         activateTile(tile.id);
         return;
       }
@@ -350,7 +354,7 @@ const ProjectView = () => {
       activateTile(tile.id);
       patchTile(tile.id, { preview: true });
     },
-    [panelState, tiles, activateTile, requestCloseTab, patchTile]
+    [panelState, tiles, dockedTileIds, activateTile, requestCloseTab, patchTile]
   );
 
   const discardTile = () => {
