@@ -1023,6 +1023,7 @@ impl<W: Write> AcpCoordinator<W> {
                 class: None,
                 resets_at: None,
             }),
+            DriverCommand::Mcp(_) => true,
         }
     }
 

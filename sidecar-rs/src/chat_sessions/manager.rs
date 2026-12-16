@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
     AgentSelection, ContextUsageInfo, ConversationState, Driver, DriverError, DriverSession,
-    EventStore, ForkSpec, HANDOFF_TOKEN_BUDGET, ParkedThread, PermissionDecision, PermissionMode,
+    EventStore, ForkSpec, HANDOFF_TOKEN_BUDGET, McpAction, ParkedThread, PermissionDecision, PermissionMode,
     Provider, RequestedTurn, SearchHit, Session, SessionEvent, SessionId, SessionStatus,
     StartRequest, StoredEvent, StoreError, Transition, TurnRequest, TurnSelection, UserInput,
     build_handoff, decide_transition, strip_handoff, with_handoff,
@@ -342,6 +342,7 @@ impl ChatSessions {
                         context: None,
                         subagents: Vec::new(),
                         shells: Vec::new(),
+                        mcp_servers: Vec::new(),
                         created_at: unix_timestamp(),
                         status: SessionStatus::Idle,
                     };
@@ -661,6 +662,21 @@ impl ChatSessions {
         serde_json::to_string(&diff).map_err(|error| error.to_string())
     }
 
+    pub fn mcp(&self, session_id: SessionId, action: McpAction) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(running) = inner.drivers.get(&session_id) else {
+            return match action {
+                McpAction::Refresh => Ok(()),
+                _ => Err("Send a message first: MCP servers connect when the chat starts.".to_string()),
+            };
+        };
+        if let Err(DriverError::Disconnected) = running.driver.mcp(action) {
+            inner.drivers.remove(&session_id);
+            return Err("Driver is no longer running for this session.".to_string());
+        }
+        Ok(())
+    }
+
     pub fn compact(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.compact_locked(&mut inner, session_id)
@@ -763,6 +779,7 @@ impl ChatSessions {
             context: None,
             subagents: Vec::new(),
             shells: Vec::new(),
+            mcp_servers: Vec::new(),
             created_at: unix_timestamp(),
             status: SessionStatus::Idle,
         };
@@ -858,6 +875,7 @@ impl ChatSessions {
                 context: None,
                 subagents: Vec::new(),
                 shells: Vec::new(),
+                mcp_servers: Vec::new(),
                 created_at: unix_timestamp(),
                 status: SessionStatus::Idle,
             };
@@ -2097,24 +2115,6 @@ fn load_provider_transcript(provider: Provider, transcript_id: &str, cwd: &Path)
     }
 }
 
-fn is_persisted_event(event: &SessionEvent) -> bool {
-    !matches!(
-        event,
-        SessionEvent::AssistantTextDelta { .. } | SessionEvent::ToolOutputDelta { .. }
-    )
-}
-
-fn backfill_from_transcript(stored: &[StoredEvent], transcript: Vec<SessionEvent>) -> Vec<SessionEvent> {
-    let anchor = stored.iter().enumerate().rev().find_map(|(index, row)| match &row.event {
-        SessionEvent::ToolCall { call_id, .. } | SessionEvent::ToolResult { call_id, .. } => {
-            Some((index, call_id.clone()))
-        }
-        _ => None,
-    });
-    let Some((anchor_index, anchor_id)) = anchor else {
-        return Vec::new();
-    };
-    let known: Vec<&SessionEvent> = stored[anchor_index + 1..].iter().map(|row| &row.event).collect();
 // A resumed conversation that still has a driver running must attach to it: a second driver would run the same provider session twice.
 fn live_session_for(inner: &State, provider: Provider, provider_session_id: &str) -> Option<SessionId> {
     inner
@@ -2129,6 +2129,27 @@ fn live_session_for(inner: &State, provider: Provider, provider_session_id: &str
         .map(|session| session.id)
 }
 
+fn is_persisted_event(event: &SessionEvent) -> bool {
+    !matches!(
+        event,
+        SessionEvent::AssistantTextDelta { .. }
+            | SessionEvent::ToolOutputDelta { .. }
+            | SessionEvent::McpServersChanged { .. }
+            | SessionEvent::McpAuthRequired { .. }
+    )
+}
+
+fn backfill_from_transcript(stored: &[StoredEvent], transcript: Vec<SessionEvent>) -> Vec<SessionEvent> {
+    let anchor = stored.iter().enumerate().rev().find_map(|(index, row)| match &row.event {
+        SessionEvent::ToolCall { call_id, .. } | SessionEvent::ToolResult { call_id, .. } => {
+            Some((index, call_id.clone()))
+        }
+        _ => None,
+    });
+    let Some((anchor_index, anchor_id)) = anchor else {
+        return Vec::new();
+    };
+    let known: Vec<&SessionEvent> = stored[anchor_index + 1..].iter().map(|row| &row.event).collect();
     let anchor_is_result = matches!(stored[anchor_index].event, SessionEvent::ToolResult { .. });
     let anchor_pos = transcript.iter().position(|event| match event {
         SessionEvent::ToolCall { call_id, .. } => !anchor_is_result && *call_id == anchor_id,
@@ -2509,6 +2530,10 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
             session.commands.clone_from(commands);
             transition.metadata_changed = true;
         }
+        SessionEvent::McpServersChanged { servers } => {
+            session.mcp_servers.clone_from(servers);
+            transition.metadata_changed = true;
+        }
         SessionEvent::ContextUsage {
             used_tokens,
             window_tokens,
@@ -2535,6 +2560,7 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::ToolResult { .. }
         | SessionEvent::RateLimit { .. }
         | SessionEvent::SubagentEvent { .. }
+        | SessionEvent::McpAuthRequired { .. }
         | SessionEvent::TodoList { .. }
         | SessionEvent::ProposedPlan { .. }
         | SessionEvent::Compacted { .. }
@@ -2845,6 +2871,7 @@ mod tests {
             context: None,
             subagents: Vec::new(),
             shells: Vec::new(),
+            mcp_servers: Vec::new(),
             created_at: 0,
             status,
         }
@@ -3181,6 +3208,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resuming_a_conversation_with_a_live_driver_attaches_to_it() {
+        let dir = temp_data_dir("resume-live");
+        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(Arc::new(Mutex::new(Vec::new())))).unwrap();
+        let resume_request = |provider_session_id: &str| OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            tile_id: None,
+            selection: None,
+            resume: Some((Provider::Claude, provider_session_id.to_string())),
+            after_seq: None,
+        };
+        let first = mgr.open(resume_request("conv-1")).unwrap().session.id;
+        let before_driver = mgr.open(resume_request("conv-1")).unwrap().session.id;
+        assert_ne!(before_driver, first, "a conversation without a running driver opens a new session");
+
+        mgr.send(first, turn_request("hello")).unwrap();
+        let running = wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&first).then_some(())).await;
+        assert!(running.is_some(), "the driver never started");
+
+        assert_eq!(mgr.open(resume_request("conv-1")).unwrap().session.id, first);
+        assert_ne!(mgr.open(resume_request("conv-2")).unwrap().session.id, first);
+    }
+
+    #[tokio::test]
     async fn fork_copies_events_up_to_the_turn_and_seeds_a_handoff() {
         let dir = temp_data_dir("fork");
         let recorded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -3207,30 +3258,6 @@ mod tests {
         let settled = wait_for(|| {
             let inner = mgr.inner.lock().unwrap();
             inner
-    #[tokio::test]
-    async fn resuming_a_conversation_with_a_live_driver_attaches_to_it() {
-        let dir = temp_data_dir("resume-live");
-        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(Arc::new(Mutex::new(Vec::new())))).unwrap();
-        let resume_request = |provider_session_id: &str| OpenRequest {
-            session_id: None,
-            cwd: dir.join("cwd"),
-            tile_id: None,
-            selection: None,
-            resume: Some((Provider::Claude, provider_session_id.to_string())),
-            after_seq: None,
-        };
-        let first = mgr.open(resume_request("conv-1")).unwrap().session.id;
-        let before_driver = mgr.open(resume_request("conv-1")).unwrap().session.id;
-        assert_ne!(before_driver, first, "a conversation without a running driver opens a new session");
-
-        mgr.send(first, turn_request("hello")).unwrap();
-        let running = wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&first).then_some(())).await;
-        assert!(running.is_some(), "the driver never started");
-
-        assert_eq!(mgr.open(resume_request("conv-1")).unwrap().session.id, first);
-        assert_ne!(mgr.open(resume_request("conv-2")).unwrap().session.id, first);
-    }
-
                 .sessions
                 .get(&id)
                 .is_some_and(|session| matches!(session.status, SessionStatus::Idle))

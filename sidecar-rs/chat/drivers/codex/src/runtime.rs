@@ -960,6 +960,7 @@ impl<W: Write> CodexCoordinator<W> {
                 }
                 true
             }
+            DriverCommand::Mcp(_) => true,
             DriverCommand::Compact => {
                 let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
                     let _ = self.emit(SessionEvent::Error {

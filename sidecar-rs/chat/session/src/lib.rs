@@ -113,6 +113,8 @@ pub struct Session {
     pub subagents: Vec<SubagentInfo>,
     #[serde(default)]
     pub shells: Vec<ShellInfo>,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerInfo>,
     pub created_at: i64,
     pub status: SessionStatus,
 }
@@ -131,6 +133,26 @@ pub struct SlashCommandInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub argument_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerInfo {
+    pub name: String,
+    pub status: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpAction {
+    Refresh,
+    Reconnect { server: String },
+    Authenticate { server: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,6 +371,13 @@ pub enum SessionEvent {
     ShellsChanged {
         shells: Vec<ShellInfo>,
     },
+    McpServersChanged {
+        servers: Vec<McpServerInfo>,
+    },
+    McpAuthRequired {
+        server: String,
+        url: String,
+    },
     SubagentEvent {
         parent_id: String,
         event: Box<SessionEvent>,
@@ -549,6 +578,7 @@ pub enum DriverCommand {
         turn_index: usize,
     },
     Compact,
+    Mcp(McpAction),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -633,6 +663,12 @@ impl DriverSession {
     pub fn compact(&self) -> Result<(), DriverError> {
         self.commands
             .send(DriverCommand::Compact)
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn mcp(&self, action: McpAction) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::Mcp(action))
             .map_err(|_| DriverError::Disconnected)
     }
 }

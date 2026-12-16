@@ -2,6 +2,7 @@ import type {
   ChatCompactionTrigger,
   ChatContextUsage,
   ChatErrorClass,
+  ChatMcpServer,
   ChatPermissionDecision,
   ChatQuestion,
   ChatRateLimitWindow,
@@ -361,6 +362,8 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
       case 'context_usage':
       case 'subagents_changed':
       case 'shells_changed':
+      case 'mcp_servers_changed':
+      case 'mcp_auth_required':
       case 'subagent_event':
       case 'title_generated':
         break;
@@ -374,6 +377,7 @@ export interface ChatStateFold {
   context: ChatContextUsage | null;
   subagents: ChatSubagent[];
   shells: ChatShell[];
+  mcpServers: ChatMcpServer[] | null;
   suggestion: string | null;
   lastUsage: ChatUsage | null;
   turnCount: number;
@@ -385,6 +389,7 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
   let context: ChatContextUsage | null = null;
   let subagents: ChatSubagent[] = [];
   let shells: ChatShell[] = [];
+  let mcpServers: ChatMcpServer[] | null = null;
   let suggestion: string | null = null;
   let lastUsage: ChatUsage | null = null;
   let turnCount = 0;
@@ -410,6 +415,9 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
       case 'shells_changed':
         shells = event.shells;
         break;
+      case 'mcp_servers_changed':
+        mcpServers = event.servers;
+        break;
       case 'prompt_suggestion':
         suggestion = event.text;
         break;
@@ -420,7 +428,7 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
         break;
     }
   }
-  return { commands, context, subagents, shells, suggestion, lastUsage, turnCount, compactions };
+  return { commands, context, subagents, shells, mcpServers, suggestion, lastUsage, turnCount, compactions };
 };
 
 export const subagentEvents = (events: ChatSessionEvent[], parentId: string): ChatSessionEvent[] =>

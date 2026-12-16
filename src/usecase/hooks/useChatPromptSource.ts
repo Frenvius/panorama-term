@@ -112,6 +112,7 @@ export const useChatPromptSource = ({
     : accounts.find((a) => a.isDefault)?.id ?? null;
   const running = session?.status === 'running';
   const providerCommands = chatState.commands.length ? chatState.commands : session?.commands ?? [];
+  const mcpServerCount = (chatState.mcpServers ?? session?.mcp_servers ?? []).length;
   const commandList = React.useMemo(() => {
     const locals = provider?.compact ? [...LOCAL_COMMANDS, COMPACT_COMMAND] : LOCAL_COMMANDS;
     const names = new Set(locals.map((c) => c.name));
@@ -272,7 +273,8 @@ export const useChatPromptSource = ({
       costUsd: lastCost,
       contextDetail,
       accounts: accounts.map((a) => ({ id: a.id, label: a.label, isDefault: a.isDefault })),
-      currentAccount
+      currentAccount,
+      extrasVisible: mcpServerCount > 0
     },
     actions: {
       submit,

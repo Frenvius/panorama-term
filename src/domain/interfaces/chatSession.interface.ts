@@ -82,6 +82,16 @@ export interface ChatParkedThread {
   synced_events: number;
 }
 
+export interface ChatMcpServer {
+  name: string;
+  status: string;
+  scope: string | null;
+  error: string | null;
+  tools: string[];
+}
+
+export type ChatMcpAction = { kind: 'refresh' } | { kind: 'reconnect'; server: string } | { kind: 'authenticate'; server: string };
+
 export interface ChatSession {
   id: string;
   provider: ChatProvider;
@@ -98,6 +108,7 @@ export interface ChatSession {
   context?: ChatContextUsage | null;
   subagents?: ChatSubagent[];
   shells?: ChatShell[];
+  mcp_servers?: ChatMcpServer[];
   created_at: number;
   status: ChatSessionStatus;
 }
@@ -129,6 +140,8 @@ export type ChatSessionEvent =
   | { type: 'context_usage'; used_tokens: number; window_tokens: number | null }
   | { type: 'subagents_changed'; subagents: ChatSubagent[] }
   | { type: 'shells_changed'; shells: ChatShell[] }
+  | { type: 'mcp_servers_changed'; servers: ChatMcpServer[] }
+  | { type: 'mcp_auth_required'; server: string; url: string }
   | { type: 'subagent_event'; parent_id: string; event: ChatSessionEvent }
   | { type: 'todo_list'; items: ChatTodoItem[] }
   | { type: 'proposed_plan'; text: string }
@@ -233,6 +246,11 @@ export interface ChatForkFrame {
   turn: number;
 }
 
+export interface ChatMcpFrame {
+  type: 'mcp';
+  action: ChatMcpAction;
+}
+
 export type ChatClientFrame =
   | ChatOpenFrame
   | ChatSendFrame
@@ -246,6 +264,7 @@ export type ChatClientFrame =
   | ChatStopFrame
   | ChatRevertFrame
   | ChatCompactFrame
+  | ChatMcpFrame
   | ChatForkFrame;
 
 export interface ChatQueuedPrompt {

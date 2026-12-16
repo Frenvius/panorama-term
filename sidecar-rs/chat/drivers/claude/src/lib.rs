@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use chat_session::{
-    CompactionTrigger, Driver, DriverCommand, DriverError, DriverSession, PermissionDecision,
-    PermissionMode, SessionEvent, StartRequest,
+    CompactionTrigger, Driver, DriverCommand, DriverError, DriverSession, McpAction,
+    McpServerInfo, PermissionDecision, PermissionMode, SessionEvent, StartRequest,
 };
 use translate::Translator;
 
@@ -279,6 +279,7 @@ impl Driver for ClaudeDriver {
         coordinator.permission_mode = request.permission_mode;
         coordinator.title_requested = request.resume.is_some();
         coordinator.model = request.model;
+        coordinator.request_mcp_status();
         thread::Builder::new()
             .name("claude-coordinator".to_string())
             .spawn(move || coordinator.run(rx))
@@ -288,6 +289,32 @@ impl Driver for ClaudeDriver {
 
         Ok(DriverSession::new(events_rx, commands_tx))
     }
+}
+
+fn control_error(response: &Value) -> Option<String> {
+    let subtype = response["subtype"].as_str().unwrap_or("");
+    if response["error"].is_null() && subtype != "error" && subtype != "failed" {
+        return None;
+    }
+    let reason = response["error"]
+        .as_str()
+        .or_else(|| response["message"].as_str())
+        .unwrap_or("unknown reason");
+    Some(reason.to_owned())
+}
+
+fn mcp_server_info(entry: &Value) -> Option<McpServerInfo> {
+    let text = |key: &str| entry[key].as_str().filter(|value| !value.is_empty()).map(str::to_owned);
+    Some(McpServerInfo {
+        name: text("name")?,
+        status: text("status").unwrap_or_else(|| "pending".to_owned()),
+        scope: text("scope"),
+        error: text("error"),
+        tools: entry["tools"]
+            .as_array()
+            .map(|tools| tools.iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect())
+            .unwrap_or_default(),
+    })
 }
 
 enum QueuedSend {
@@ -326,6 +353,9 @@ struct ClaudeCoordinator<W: Write> {
     title_request_id: Option<String>,
     title_prompt: Option<String>,
     title_requested: bool,
+    mcp_status_request_id: Option<String>,
+    mcp_requests: HashMap<String, McpAction>,
+    mcp_servers: Option<Vec<McpServerInfo>>,
     compact_window: Option<u64>,
     last_context_tokens: Option<u64>,
     interrupted_turn: bool,
@@ -359,6 +389,9 @@ impl<W: Write> ClaudeCoordinator<W> {
             title_request_id: None,
             title_prompt: None,
             title_requested: false,
+            mcp_status_request_id: None,
+            mcp_requests: HashMap::new(),
+            mcp_servers: None,
             compact_window: None,
             last_context_tokens: None,
             interrupted_turn: false,
@@ -626,6 +659,74 @@ impl<W: Write> ClaudeCoordinator<W> {
         }
     }
 
+    fn next_request_id(&mut self) -> String {
+        self.request_number += 1;
+        format!("req_{}", self.request_number)
+    }
+
+    fn request_mcp_status(&mut self) {
+        if self.mcp_status_request_id.is_some() {
+            return;
+        }
+        let request_id = self.next_request_id();
+        let request = json!({"type":"control_request","request_id":request_id,"request":{"subtype":"mcp_status"}});
+        if self.write_stdin(&request).is_ok() {
+            self.mcp_status_request_id = Some(request_id);
+        }
+    }
+
+    fn request_mcp_action(&mut self, action: McpAction) {
+        let (subtype, server) = match &action {
+            McpAction::Refresh => return self.request_mcp_status(),
+            McpAction::Reconnect { server } => ("mcp_reconnect", server.clone()),
+            McpAction::Authenticate { server } => ("mcp_authenticate", server.clone()),
+        };
+        let request_id = self.next_request_id();
+        let request = json!({"type":"control_request","request_id":request_id,"request":{"subtype":subtype,"serverName":server}});
+        match self.write_stdin(&request) {
+            Ok(()) => {
+                self.mcp_requests.insert(request_id, action);
+            }
+            Err(error) => self.emit_error(format!("Cannot reach Claude for MCP server {server}: {error}")),
+        }
+    }
+
+    // The status reply also carries each server's config, headers and tokens included: only the fields below leave the driver.
+    fn apply_mcp_status(&mut self, response: &Value) -> bool {
+        let Some(entries) = response["response"]["mcpServers"].as_array() else {
+            return true;
+        };
+        let servers: Vec<McpServerInfo> = entries.iter().filter_map(mcp_server_info).collect();
+        if self.mcp_servers.as_ref() == Some(&servers) {
+            return true;
+        }
+        self.mcp_servers = Some(servers.clone());
+        self.emit(SessionEvent::McpServersChanged { servers })
+    }
+
+    fn apply_mcp_action(&mut self, action: McpAction, response: &Value) -> bool {
+        let server = match &action {
+            McpAction::Refresh => return true,
+            McpAction::Reconnect { server } | McpAction::Authenticate { server } => server.clone(),
+        };
+        let delivered = match control_error(response) {
+            Some(reason) => self.emit(SessionEvent::Error {
+                message: format!("MCP server {server}: {reason}"),
+                class: None,
+                resets_at: None,
+            }),
+            None => match response["response"]["authUrl"].as_str() {
+                Some(url) if matches!(action, McpAction::Authenticate { .. }) => {
+                    self.emit(SessionEvent::McpAuthRequired { server, url: url.to_owned() })
+                }
+                _ => true,
+            },
+        };
+        self.mcp_servers = None;
+        self.request_mcp_status();
+        delivered
+    }
+
     fn apply_session_title(&mut self, response: &Value) -> bool {
         let Some(title) = response["response"]["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) else {
             return true;
@@ -693,6 +794,10 @@ impl<W: Write> ClaudeCoordinator<W> {
             }
             DriverCommand::Compact => {
                 self.queue.push_back(QueuedSend::Compact);
+                true
+            }
+            DriverCommand::Mcp(action) => {
+                self.request_mcp_action(action);
                 true
             }
             DriverCommand::Steer(input) => {
@@ -896,6 +1001,13 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.title_request_id = None;
                 return self.apply_session_title(&value["response"]);
             }
+            if self.mcp_status_request_id.as_deref() == Some(resp_id) {
+                self.mcp_status_request_id = None;
+                return self.apply_mcp_status(&value["response"]);
+            }
+            if let Some(action) = self.mcp_requests.remove(resp_id) {
+                return self.apply_mcp_action(action, &value["response"]);
+            }
             if self.interrupt_request_id.as_deref() == Some(resp_id) {
                 self.interrupt_request_id = None;
                 if self.busy {
@@ -958,6 +1070,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                     }
                     self.request_context_usage();
                     self.request_session_title();
+                    self.request_mcp_status();
                 }
                 SessionEvent::ContextUsage { used_tokens, window_tokens } => {
                     self.last_context_tokens = Some(used_tokens);
@@ -1098,7 +1211,9 @@ mod tests {
                 .into_iter()
                 .filter(|line| {
                     let subtype = &line["request"]["subtype"];
-                    subtype != "get_context_usage" && subtype != "generate_session_title"
+                    subtype != "get_context_usage"
+                        && subtype != "generate_session_title"
+                        && subtype != "mcp_status"
                 })
                 .collect()
         }
@@ -1149,6 +1264,85 @@ mod tests {
     }
 
     struct FailingWriter;
+
+    #[test]
+    fn mcp_status_reply_reaches_the_session_without_server_config() {
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Mcp(McpAction::Refresh)),
+                Message::Line(r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1","response":{"mcpServers":[{"name":"tracker","status":"connected","scope":"user","config":{"type":"http","headers":{"Authorization":"Bearer secret"}},"tools":[{"name":"list"},{"name":"create"}]},{"name":"notes","status":"failed","error":"ECONNREFUSED","config":{"type":"http"}}]}}}"#.into()),
+            ],
+        );
+        let servers = events
+            .iter()
+            .find_map(|event| match event {
+                SessionEvent::McpServersChanged { servers } => Some(servers.clone()),
+                _ => None,
+            })
+            .expect("servers event");
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].tools, vec!["list", "create"]);
+        assert_eq!(servers[1].error.as_deref(), Some("ECONNREFUSED"));
+        assert!(!serde_json::to_string(&events).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn mcp_authenticate_surfaces_the_sign_in_url() {
+        let (events, written) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Mcp(McpAction::Authenticate { server: "tracker".into() })),
+                Message::Line(r#"{"type":"control_response","response":{"subtype":"success","request_id":"req_1","response":{"authUrl":"https://example.test/authorize","requiresUserAction":true}}}"#.into()),
+            ],
+        );
+        assert_eq!(written[0]["request"]["subtype"], "mcp_authenticate");
+        assert_eq!(written[0]["request"]["serverName"], "tracker");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::McpAuthRequired { server, url } if server == "tracker" && url == "https://example.test/authorize"
+        )));
+    }
+
+    #[test]
+    fn mcp_reconnect_failure_becomes_a_session_error() {
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Mcp(McpAction::Reconnect { server: "notes".into() })),
+                Message::Line(r#"{"type":"control_response","response":{"subtype":"error","request_id":"req_1","error":"ECONNREFUSED"}}"#.into()),
+            ],
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SessionEvent::Error { message, .. } if message == "MCP server notes: ECONNREFUSED"
+        )));
+    }
+
+    #[test]
+    fn mcp_action_reemits_an_unchanged_server_list() {
+        let status = |id: &str| {
+            Message::Line(format!(
+                r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{id}","response":{{"mcpServers":[{{"name":"notes","status":"failed","error":"ECONNREFUSED"}}]}}}}}}"#
+            ))
+        };
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![
+                Message::Command(DriverCommand::Mcp(McpAction::Refresh)),
+                status("req_1"),
+                Message::Command(DriverCommand::Mcp(McpAction::Reconnect { server: "notes".into() })),
+                Message::Line(r#"{"type":"control_response","response":{"subtype":"error","request_id":"req_2","error":"ECONNREFUSED"}}"#.into()),
+                status("req_3"),
+            ],
+        );
+        let lists = events.iter().filter(|event| matches!(event, SessionEvent::McpServersChanged { .. })).count();
+        assert_eq!(lists, 2, "the list after a reconnect must reach the chip even when nothing changed");
+    }
 
     #[test]
     fn auto_mode_surfaces_permission_requests_instead_of_auto_denying() {

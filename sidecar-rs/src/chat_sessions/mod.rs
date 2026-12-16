@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use std::collections::HashMap;
 
-use chat_session::{AgentSelection, Effort, PermissionDecision, PermissionMode, Provider, SessionId};
+use chat_session::{AgentSelection, Effort, McpAction, PermissionDecision, PermissionMode, Provider, SessionId};
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -142,6 +142,9 @@ enum ClientFrame {
         restore: String,
     },
     Compact,
+    Mcp {
+        action: McpAction,
+    },
     Fork {
         turn: usize,
     },
@@ -496,6 +499,19 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             continue;
                         };
                         if let Err(message) = mgr.compact(session_id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::Mcp { action } => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.mcp(session_id, action) {
                             send_error(&mut tx, message).await;
                         }
                     }

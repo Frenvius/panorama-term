@@ -1,4 +1,4 @@
-import type { ChatAgentSelection, ChatCatalog, ChatPermissionMode, ChatProvider, ChatHistoryEntry, ChatSession, ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatCatalog, ChatMcpServer, ChatPermissionMode, ChatProvider, ChatHistoryEntry, ChatSession, ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
 import type { ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
@@ -26,12 +26,15 @@ import ChatLog from './ChatLog';
 import ChatQueue from './ChatQueue';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
+import McpChip from './McpChip';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
 import { OPEN_CHAT_TILE_EVENT } from './types';
 import type { ChatFindActions, ChatFindState, ChatHandoff, OpenChatTileRequest, ChatPermissionWireDecision, ChatTileContext, ChatTileProps } from './types';
 import styles from './styles.module.scss';
 
 const CLEAR_RESUME: ChatTilePatch = { chatResumeProvider: undefined, chatResumeId: undefined };
+
+const NO_MCP_SERVERS: ChatMcpServer[] = [];
 
 const DEFAULT_SELECTION: ChatAgentSelection = {
   provider: 'claude',
@@ -87,9 +90,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [isWatching, tile.id]
   );
 
-  const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, resolvePermission, sendAnswer, revert, sendCompact, sendMcp, authenticateMcp, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
     useChatSession({ onForked, onNewChat, onEvents: onChatEvents });
   sessionRef.current = session;
+  const mcpServers = chatState.mcpServers ?? session?.mcp_servers ?? NO_MCP_SERVERS;
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
   const [favorites, setFavorites] = React.useState<string[]>([]);
@@ -670,7 +674,13 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
           {copyNotice > 0 && <span key={copyNotice} role="status" className={styles.copyNotice}>Copied to clipboard</span>}
         </div>
       )}
-      <PromptBar source={source} controllerRef={controllerRef} inline active={active} />
+      <PromptBar
+        source={source}
+        controllerRef={controllerRef}
+        inline
+        active={active}
+        footerExtra={<McpChip servers={mcpServers} sendMcp={sendMcp} authenticateMcp={authenticateMcp} />}
+      />
     </div>
   );
 };

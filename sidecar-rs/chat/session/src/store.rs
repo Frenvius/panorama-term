@@ -531,6 +531,7 @@ mod tests {
             context: None,
             subagents: Vec::new(),
             shells: Vec::new(),
+            mcp_servers: Vec::new(),
             created_at: 123,
             status: SessionStatus::Idle,
         };
@@ -599,6 +600,7 @@ mod tests {
             context: None,
             subagents: Vec::new(),
             shells: Vec::new(),
+            mcp_servers: Vec::new(),
             created_at: 123,
             status: SessionStatus::Idle,
         };
@@ -641,6 +643,7 @@ mod tests {
             context: None,
             subagents: Vec::new(),
             shells: Vec::new(),
+            mcp_servers: Vec::new(),
             created_at: 123,
             status: SessionStatus::Idle,
         }
@@ -798,6 +801,7 @@ mod tests {
             context: None,
             subagents: Vec::new(),
             shells: Vec::new(),
+            mcp_servers: Vec::new(),
             created_at: 123,
             status: SessionStatus::Idle,
         };

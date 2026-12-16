@@ -1,5 +1,6 @@
 import type {
   ChatAgentSelection,
+  ChatMcpAction,
   ChatPermissionMode,
   ChatProvider,
   ChatQueuedPrompt,
@@ -11,6 +12,7 @@ import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/c
 
 import React from 'react';
 
+import { openUrl } from '~/adapter/shell/shell.client';
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
 import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
@@ -55,6 +57,8 @@ export interface UseChatSessionResult {
   sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
   revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
   sendCompact: () => boolean;
+  sendMcp: (action: ChatMcpAction) => boolean;
+  authenticateMcp: (server: string) => void;
   fork: (turn: number) => void;
   stop: () => void;
   close: () => void;
@@ -118,6 +122,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
   const pendingRef = React.useRef<ChatSessionEvent[]>([]);
   const rafRef = React.useRef<number | null>(null);
   const focusSeqRef = React.useRef<number | null>(null);
+  const pendingAuthRef = React.useRef<string | null>(null);
 
   const flushPending = React.useCallback(() => {
     rafRef.current = null;
@@ -211,6 +216,12 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
             fresh.push(wire.event);
           }
           if (fresh.length === 0) return;
+          for (const event of fresh) {
+            if (event.type === 'mcp_auth_required' && event.server === pendingAuthRef.current) {
+              pendingAuthRef.current = null;
+              openUrl(event.url);
+            }
+          }
           pendingRef.current.push(...fresh);
           callbacksRef.current?.onEvents?.(fresh);
           if (rafRef.current == null) {
@@ -355,6 +366,20 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     return sendChatFrame(ws, { type: 'compact' });
   }, []);
 
+  const sendMcp = React.useCallback((action: ChatMcpAction): boolean => {
+    const ws = wsRef.current;
+    if (!ws) return false;
+    return sendChatFrame(ws, { type: 'mcp', action });
+  }, []);
+
+  const authenticateMcp = React.useCallback(
+    (server: string) => {
+      pendingAuthRef.current = server;
+      if (!sendMcp({ kind: 'authenticate', server })) pendingAuthRef.current = null;
+    },
+    [sendMcp]
+  );
+
   const fork = React.useCallback((turn: number) => {
     const ws = wsRef.current;
     if (!ws) return;
@@ -420,6 +445,8 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     sendAnswer,
     revert,
     sendCompact,
+    sendMcp,
+    authenticateMcp,
     fork,
     stop,
     close,

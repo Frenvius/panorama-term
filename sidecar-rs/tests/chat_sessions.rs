@@ -136,6 +136,7 @@ fn run_fake(
             DriverCommand::Steer(_) => {}
             DriverCommand::AnswerQuestion { .. } => {}
             DriverCommand::RollbackConversation { .. } => {}
+            DriverCommand::Mcp(_) => {}
             DriverCommand::Shutdown => break,
         }
     }

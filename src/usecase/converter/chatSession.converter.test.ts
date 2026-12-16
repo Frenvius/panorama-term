@@ -232,3 +232,20 @@ describe('foldChatState suggestion', () => {
     expect(rows).toEqual([]);
   });
 });
+
+describe('foldChatState mcp servers', () => {
+  const server = (status: string) => ({ name: 'notes', status, scope: 'user', error: null, tools: [] });
+
+  test('null until the driver reports a server list', () => {
+    expect(foldChatState([{ type: 'turn_started' }]).mcpServers).toBeNull();
+  });
+
+  test('latest server list wins and adds no chat log rows', () => {
+    const events = [
+      { type: 'mcp_servers_changed' as const, servers: [server('pending')] },
+      { type: 'mcp_servers_changed' as const, servers: [server('connected')] }
+    ];
+    expect(foldChatState(events).mcpServers?.[0]?.status).toBe('connected');
+    expect(buildChatRows(events)).toEqual([]);
+  });
+});
