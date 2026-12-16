@@ -290,7 +290,10 @@ impl ChatSessions {
         let after_seq = request.after_seq;
         let (session_id, sender, reconcile_info) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let (session_id, reconcile_info) = match request.session_id {
+            let requested_id = request
+                .session_id
+                .or_else(|| request.resume.as_ref().and_then(|(provider, id)| live_session_for(&inner, *provider, id)));
+            let (session_id, reconcile_info) = match requested_id {
                 Some(id) => {
                     let session = inner
                         .sessions
@@ -2112,6 +2115,20 @@ fn backfill_from_transcript(stored: &[StoredEvent], transcript: Vec<SessionEvent
         return Vec::new();
     };
     let known: Vec<&SessionEvent> = stored[anchor_index + 1..].iter().map(|row| &row.event).collect();
+// A resumed conversation that still has a driver running must attach to it: a second driver would run the same provider session twice.
+fn live_session_for(inner: &State, provider: Provider, provider_session_id: &str) -> Option<SessionId> {
+    inner
+        .sessions
+        .values()
+        .filter(|session| {
+            session.provider == provider
+                && session.provider_session_id.as_deref() == Some(provider_session_id)
+                && (inner.drivers.contains_key(&session.id) || inner.in_flight.contains_key(&session.id))
+        })
+        .max_by_key(|session| session.created_at)
+        .map(|session| session.id)
+}
+
     let anchor_is_result = matches!(stored[anchor_index].event, SessionEvent::ToolResult { .. });
     let anchor_pos = transcript.iter().position(|event| match event {
         SessionEvent::ToolCall { call_id, .. } => !anchor_is_result && *call_id == anchor_id,
@@ -3190,6 +3207,30 @@ mod tests {
         let settled = wait_for(|| {
             let inner = mgr.inner.lock().unwrap();
             inner
+    #[tokio::test]
+    async fn resuming_a_conversation_with_a_live_driver_attaches_to_it() {
+        let dir = temp_data_dir("resume-live");
+        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(Arc::new(Mutex::new(Vec::new())))).unwrap();
+        let resume_request = |provider_session_id: &str| OpenRequest {
+            session_id: None,
+            cwd: dir.join("cwd"),
+            tile_id: None,
+            selection: None,
+            resume: Some((Provider::Claude, provider_session_id.to_string())),
+            after_seq: None,
+        };
+        let first = mgr.open(resume_request("conv-1")).unwrap().session.id;
+        let before_driver = mgr.open(resume_request("conv-1")).unwrap().session.id;
+        assert_ne!(before_driver, first, "a conversation without a running driver opens a new session");
+
+        mgr.send(first, turn_request("hello")).unwrap();
+        let running = wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&first).then_some(())).await;
+        assert!(running.is_some(), "the driver never started");
+
+        assert_eq!(mgr.open(resume_request("conv-1")).unwrap().session.id, first);
+        assert_ne!(mgr.open(resume_request("conv-2")).unwrap().session.id, first);
+    }
+
                 .sessions
                 .get(&id)
                 .is_some_and(|session| matches!(session.status, SessionStatus::Idle))
