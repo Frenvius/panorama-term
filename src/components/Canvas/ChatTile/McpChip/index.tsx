@@ -69,12 +69,13 @@ const McpChip = ({ servers, sendMcp, authenticateMcp }: McpChipProps) => {
     <div className={styles.wrap} ref={wrapRef} data-chat-popover>
       <button
         type="button"
-        className={attention ? `${styles.chip} ${styles.chipWarn}` : styles.chip}
+        className={styles.chip}
         onClick={toggle}
         aria-expanded={open}
         aria-haspopup="dialog"
         title={attention ? 'Some MCP servers need attention' : 'MCP servers'}
       >
+        {attention && <span className={styles.alert} />}
         {`MCP ${connected}/${counted.length}`}
       </button>
       {open && (
