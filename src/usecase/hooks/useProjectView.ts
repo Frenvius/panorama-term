@@ -1008,14 +1008,16 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
         return;
       }
 
-      if (preview) {
+      const reusesDiffTile = type === 'code' && !sideSplit;
+      if (preview || reusesDiffTile) {
         const panel = projectViewRef.current.byProject[panelKey(normRoot)];
         const groupTileIds = panel?.groups[panel.activeGroupId]?.tileIds ?? [];
-        const previewTile = tilesRef.current.find((t) => t.preview && groupTileIds.includes(t.id));
-        if (previewTile) {
+        const isReusable = (t: Tile) => (reusesDiffTile ? t.type === 'code' : Boolean(t.preview));
+        const reusableTile = tilesRef.current.find((t) => isReusable(t) && groupTileIds.includes(t.id));
+        if (reusableTile) {
           const autoTitle = filePath.split(/[\\/]/).pop();
-          replaceTile(previewTile.id, { type, filePath, autoTitle, cwd: root, userTitle: undefined });
-          activateTile(previewTile.id);
+          replaceTile(reusableTile.id, { type, filePath, autoTitle, cwd: root, userTitle: undefined });
+          activateTile(reusableTile.id);
           return;
         }
       }
