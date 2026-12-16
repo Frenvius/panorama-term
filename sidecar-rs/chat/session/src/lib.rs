@@ -606,16 +606,30 @@ pub trait Driver {
 pub struct DriverSession {
     pub events: Receiver<SessionEvent>,
     commands: Sender<DriverCommand>,
+    pinned_model: Option<String>,
 }
 
 impl DriverSession {
     pub fn new(events: Receiver<SessionEvent>, commands: Sender<DriverCommand>) -> Self {
-        Self { events, commands }
+        Self { events, commands, pinned_model: None }
+    }
+
+    // Every turn carries this model instead of the picked one, so the driver never asks the CLI to switch.
+    pub fn pin_model(mut self, model: String) -> Self {
+        self.pinned_model = Some(model);
+        self
+    }
+
+    fn with_pinned_model(&self, mut input: UserInput) -> UserInput {
+        if let Some(model) = &self.pinned_model {
+            input.selection.model = Some(model.clone());
+        }
+        input
     }
 
     pub fn send(&self, input: UserInput) -> Result<(), DriverError> {
         self.commands
-            .send(DriverCommand::Send(input))
+            .send(DriverCommand::Send(self.with_pinned_model(input)))
             .map_err(|_| DriverError::Disconnected)
     }
 
@@ -654,7 +668,7 @@ impl DriverSession {
 
     pub fn steer(&self, input: UserInput) -> Result<(), DriverError> {
         self.commands
-            .send(DriverCommand::Steer(input))
+            .send(DriverCommand::Steer(self.with_pinned_model(input)))
             .map_err(|_| DriverError::Disconnected)
     }
 
@@ -701,6 +715,33 @@ mod tests {
         assert_eq!(selection.clone().into_turn(String::new(), Vec::new()).account.as_deref(), Some("qwen-local"));
         let claude = AgentSelection { provider: Provider::Claude, ..selection };
         assert_eq!(claude.account_for_provider().as_deref(), Some("ignored"));
+    }
+
+    #[test]
+    fn pinned_model_replaces_the_picked_model_on_send_and_steer() {
+        let (_events_tx, events_rx) = std::sync::mpsc::channel();
+        let (commands_tx, commands_rx) = std::sync::mpsc::channel();
+        let session = DriverSession::new(events_rx, commands_tx).pin_model("endpoint-model".into());
+        let input = UserInput {
+            text: "hi".into(),
+            images: Vec::new(),
+            selection: TurnSelection {
+                model: Some("endpoint-id".into()),
+                effort: None,
+                permission_mode: PermissionMode::Auto,
+                fast: false,
+            },
+        };
+        session.send(input.clone()).unwrap();
+        session.steer(input).unwrap();
+        for command in commands_rx.try_iter() {
+            match command {
+                DriverCommand::Send(sent) | DriverCommand::Steer(sent) => {
+                    assert_eq!(sent.selection.model.as_deref(), Some("endpoint-model"));
+                }
+                _ => panic!("unexpected command"),
+            }
+        }
     }
 
     #[test]

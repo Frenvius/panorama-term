@@ -2134,7 +2134,11 @@ fn real_driver_start(
     request.env = merged;
     match provider {
         Provider::Claude => ClaudeDriver.start(request),
-        Provider::Custom => ClaudeDriver.start(request).map(without_cost),
+        Provider::Custom => {
+            // The picker's model id is the endpoint id; the CLI already runs the endpoint's model, and a set_model for the id stalls the first turn.
+            let model = request.model.clone().unwrap_or_default();
+            ClaudeDriver.start(request).map(|session| without_cost(session).pin_model(model))
+        }
         Provider::Codex => codex_driver(login_path.as_deref()).start(request),
         Provider::Antigravity => AcpDriver::antigravity().start(request),
     }
