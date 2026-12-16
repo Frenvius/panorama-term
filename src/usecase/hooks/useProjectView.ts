@@ -793,6 +793,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     const realPath = targetProject === DEFAULT_PROJECT ? undefined : targetProject;
     const id = tileId ?? createId();
     const prevTiles = tilesRef.current;
+    if (prevTiles.some((t) => t.id === id)) return id;
     const slot = at ?? projectSlot(realPath, TILE_WIDTH, TILE_HEIGHT);
     const zIndex = prevTiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
     const tile: Tile = {
@@ -884,6 +885,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     const realPath = targetProject === DEFAULT_PROJECT ? undefined : targetProject;
     const id = tileId ?? createId();
     const prevTiles = tilesRef.current;
+    if (prevTiles.some((t) => t.id === id)) return id;
     const slot = projectSlot(realPath, CHAT_WIDTH, CHAT_HEIGHT);
     const zIndex = prevTiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
     const tile: Tile = {

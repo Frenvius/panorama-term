@@ -108,16 +108,19 @@ export const watchOrchNotifications = (onNotify: (event: OrchNotification) => vo
 
 const connect = (): void => {
   if (totalSubs() === 0) return;
-  ws = new WebSocket(`${SIDECAR_WS}/ui`);
-  ws.onopen = () => {
+  const socket = new WebSocket(`${SIDECAR_WS}/ui`);
+  ws = socket;
+  socket.onopen = () => {
+    if (ws !== socket) return;
     for (const sub of orchSubs) sub.onConnect();
     for (const sub of agentSubs) sub.onConnect();
     for (const sub of agentMailSubs) sub.onConnect();
   };
-  ws.onmessage = (e) => {
-    if (typeof e.data === 'string') dispatch(e.data);
+  socket.onmessage = (e) => {
+    if (ws === socket && typeof e.data === 'string') dispatch(e.data);
   };
-  ws.onclose = () => {
+  socket.onclose = () => {
+    if (ws !== socket) return;
     ws = null;
     if (totalSubs() > 0) reconnectTimer = setTimeout(connect, RECONNECT_MS);
   };
