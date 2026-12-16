@@ -10,6 +10,8 @@ const request = async <T>(path: string, method = 'GET'): Promise<T> => {
 
 export const fetchMobileState = (): Promise<MobileState> => request<MobileState>('state');
 
+export const fetchTileActivity = (): Promise<Record<string, number>> => request<Record<string, number>>('activity');
+
 export const startMobilePairing = (desktop = false): Promise<MobilePairing> =>
   request<MobilePairing>(`pair${desktop ? '?desktop=1' : ''}`, 'POST');
 

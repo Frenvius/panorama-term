@@ -53,6 +53,7 @@ import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { projectName } from '~/usecase/util/projectLayout';
 import { tileStatus } from '~/usecase/util/tileStatus';
 import { getTileActivity, subscribeTileActivity } from '~/usecase/util/tileActivity';
+import { useBrainActivity } from '~/usecase/hooks/useBrainActivity';
 import { getSeenMap, subscribeSeenMap, markSeen, markUnread, isUnread } from '~/usecase/util/tileSeen';
 import { matchesTileQuery } from '~/usecase/util/recentTile';
 import AgentsGroup from '~/components/commons/ProjectsPanel/AgentsGroup';
@@ -463,6 +464,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   const [terminateGroup, setTerminateGroup] = React.useState<ProjectGroup | null>(null);
   const [now, setNow] = React.useState(Date.now);
 
+  useBrainActivity();
   const activity = React.useSyncExternalStore(subscribeTileActivity, getTileActivity);
   React.useSyncExternalStore(subscribeSeenMap, getSeenMap);
 

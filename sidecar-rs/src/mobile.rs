@@ -405,13 +405,14 @@ pub fn origin_allowed(origin: Option<&str>) -> bool {
     origin.map_or(true, |o| LOCAL_ORIGINS.contains(&o))
 }
 
-pub fn local_route(path: &str, query: &HashMap<String, String>, origin: Option<&str>) -> Option<(u16, String)> {
+pub async fn local_route(path: &str, query: &HashMap<String, String>, origin: Option<&str>) -> Option<(u16, String)> {
     let action = path.strip_prefix("/mobile/")?;
     if !origin_allowed(origin) {
         return Some((403, json!({ "error": "origin not allowed" }).to_string()));
     }
     let body = match action {
         "state" => state_json(&state()),
+        "activity" => tile_activity_json().await,
         "enable" => set_enabled(query.get("on").map(|v| v == "1").unwrap_or(false)),
         "remote" => set_remote(query.get("on").map(|v| v == "1").unwrap_or(false)),
         "pair" => start_pairing(query.get("desktop").map(|v| v == "1").unwrap_or(false)),
@@ -1072,6 +1073,18 @@ fn merge_tiles(
     }
 
     result
+}
+
+async fn tile_activity_json() -> Value {
+    let mut out = serde_json::Map::new();
+    if let Value::Array(tiles) = tiles_json().await {
+        for tile in tiles {
+            if let (Some(id), Some(at)) = (tile["tileId"].as_str(), tile["lastActivity"].as_u64()) {
+                out.insert(id.to_string(), json!(at));
+            }
+        }
+    }
+    Value::Object(out)
 }
 
 async fn tiles_json() -> Value {
@@ -1852,12 +1865,13 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         }
 
         "tiles.list" => Ok(tiles_json().await),
-        "tile.open" => ui::open_tile(str_param(p, "cwd")?, p["agent"].as_str(), p["resume"].as_str()),
+        "tile.open" => ui::open_tile(str_param(p, "cwd")?, p["agent"].as_str(), p["resume"].as_str(), p["spaceId"].as_str()),
         "chat.open" => {
             let cwd = str_param(p, "cwd")?.to_string();
             let agent = p["agent"].as_str().map(str::to_string);
             let resume = p["resume"].as_str().map(str::to_string);
-            blocking(move || ui::open_chat_tile(&cwd, agent.as_deref(), resume.as_deref())).await
+            let space_id = p["spaceId"].as_str().map(str::to_string);
+            blocking(move || ui::open_chat_tile(&cwd, agent.as_deref(), resume.as_deref(), space_id.as_deref())).await
         }
         "agent.history" => agent_history(p).await,
         "tile.rename" => ui::rename_tile(str_param(p, "tileId")?, str_param(p, "title")?),

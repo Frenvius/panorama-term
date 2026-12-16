@@ -3,14 +3,40 @@ import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import React from 'react';
 
 import { killPtySession } from '~/adapter/pty/sidecar.client';
+import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { spacesService } from '~/usecase/service/spaces.service';
 import { watchTileChanges, watchTileRequests, watchWakeRequests } from '~/adapter/ui/ui.client';
 
+let pendingSpaceOpen: TileOpenRequest | null = null;
+
 export const useRemoteTiles = (openTile: (request: TileOpenRequest) => void) => {
+  const { spaces, activeSpaceId, switchSpace } = useSpacesContext();
   const openRef = React.useRef(openTile);
   openRef.current = openTile;
+  const spacesRef = React.useRef({ spaces, activeSpaceId, switchSpace });
+  spacesRef.current = { spaces, activeSpaceId, switchSpace };
 
-  React.useEffect(() => watchTileRequests((request) => openRef.current(request)), []);
+  React.useEffect(
+    () =>
+      watchTileRequests((request) => {
+        const target = request.spaceId;
+        const current = spacesRef.current;
+        if (!target || target === current.activeSpaceId || !current.spaces.some((s) => s.id === target)) {
+          openRef.current(request);
+          return;
+        }
+        pendingSpaceOpen = request;
+        void current.switchSpace(target);
+      }),
+    []
+  );
+
+  React.useEffect(() => {
+    if (!pendingSpaceOpen || pendingSpaceOpen.spaceId !== activeSpaceId) return;
+    const request = pendingSpaceOpen;
+    pendingSpaceOpen = null;
+    openRef.current(request);
+  }, [activeSpaceId]);
 };
 
 export const useRemoteWake = (wakeTile: (id: string) => void) => {

@@ -24,6 +24,7 @@ export interface TileOpenRequest {
   t: 'tile.open';
   cwd: string;
   tileId: string;
+  spaceId?: string;
   group?: { id: string; title: string };
   orchWorker?: boolean;
   type?: 'chat';

@@ -203,7 +203,14 @@ fn agent_command(name: &str, resume: Option<&str>) -> Result<String, String> {
     }
 }
 
-pub fn open_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> Result<Value, String> {
+fn with_space(mut event: Value, space_id: Option<&str>) -> Value {
+    if let Some(id) = space_id.filter(|id| !id.is_empty()) {
+        event["spaceId"] = json!(id);
+    }
+    event
+}
+
+pub fn open_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>, space_id: Option<&str>) -> Result<Value, String> {
     if !Path::new(cwd).is_dir() {
         return Err("folder not found".into());
     }
@@ -219,7 +226,7 @@ pub fn open_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> Result
     if let Some(name) = agent {
         seed_agent_binding(&tile_id, name, cwd);
     }
-    let event = json!({ "t": "tile.open", "tileId": tile_id, "cwd": cwd });
+    let event = with_space(json!({ "t": "tile.open", "tileId": tile_id, "cwd": cwd }), space_id);
     channel().send(event.to_string()).map_err(|_| "Panorama window is not open".to_string())?;
     if let Some(command) = command {
         launch_agent(tile_id.clone(), command);
@@ -227,7 +234,7 @@ pub fn open_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> Result
     Ok(json!({ "tileId": tile_id }))
 }
 
-pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> Result<Value, String> {
+pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>, space_id: Option<&str>) -> Result<Value, String> {
     if !Path::new(cwd).is_dir() {
         return Err("folder not found".into());
     }
@@ -268,10 +275,10 @@ pub fn open_chat_tile(cwd: &str, agent: Option<&str>, resume: Option<&str>) -> R
         Provider::Codex => "codex",
         Provider::Antigravity => "antigravity",
     };
-    let event = json!({
+    let event = with_space(json!({
         "t": "tile.open", "tileId": tile_id, "cwd": cwd,
         "type": "chat", "chatSessionId": session_id.to_string(), "chatProvider": provider_name,
-    });
+    }), space_id);
     channel().send(event.to_string()).map_err(|_| "Panorama window is not open".to_string())?;
     Ok(json!({ "tileId": tile_id, "sessionId": session_id.to_string() }))
 }
@@ -316,10 +323,10 @@ mod tests {
 
     #[test]
     fn chat_open_validates_params() {
-        assert!(super::open_chat_tile("not/a/real/dir", Some("claude"), None).is_err());
-        assert!(super::open_chat_tile(".", Some("bash"), None).is_err());
-        assert!(super::open_chat_tile(".", Some("claude"), Some("bad id")).is_err());
-        assert!(super::open_chat_tile(".", Some("codex"), Some("a;rm -rf")).is_err());
+        assert!(super::open_chat_tile("not/a/real/dir", Some("claude"), None, None).is_err());
+        assert!(super::open_chat_tile(".", Some("bash"), None, None).is_err());
+        assert!(super::open_chat_tile(".", Some("claude"), Some("bad id"), None).is_err());
+        assert!(super::open_chat_tile(".", Some("codex"), Some("a;rm -rf"), None).is_err());
     }
 
     #[test]

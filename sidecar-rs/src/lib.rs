@@ -6238,7 +6238,7 @@ async fn handle_conn(mut stream: TcpStream) {
         return;
     }
 
-    if let Some((status, body)) = mobile::local_route(path_only, &parse_query(query), origin) {
+    if let Some((status, body)) = mobile::local_route(path_only, &parse_query(query), origin).await {
         let resp = format!(
             "HTTP/1.1 {status} {}\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             if status == 200 { "OK" } else { "Error" },
