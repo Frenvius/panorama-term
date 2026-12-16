@@ -25,6 +25,7 @@ use crate::linked_notes_context;
 
 const CHANNEL_CAPACITY: usize = 256;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+const UNWATCHED_GRACE: Duration = Duration::from_secs(30);
 const MAX_TITLE_CHARS: usize = 48;
 const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 const MAX_REPLAY_GAP: usize = 2000;
@@ -354,6 +355,9 @@ impl ChatSessions {
             };
             if let Some(tid) = request.tile_id {
                 inner.tile_ids.insert(session_id, tid);
+            }
+            if reconcile_info.is_none() && warm_startable(&inner, session_id) {
+                self.start_pending_driver(&mut inner, session_id, None);
             }
             let sender = inner
                 .channels
@@ -947,6 +951,20 @@ impl ChatSessions {
         inner.idle_generations.remove(&session_id);
     }
 
+    // A driver nobody watches is shut down once idle; a running turn keeps going and is released
+    // when it completes. The grace period covers reconnects and UI remounts.
+    pub fn release_when_unwatched(self: &Arc<Self>, session_id: SessionId) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(UNWATCHED_GRACE).await;
+            let mut inner = this.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if releasable(&inner, session_id) {
+                this.cancel_idle_timer(&mut inner, session_id);
+                let _ = Self::stop_driver(&mut inner, session_id);
+            }
+        });
+    }
+
     fn maybe_arm_idle_compaction(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
         let Some(session) = inner.sessions.get(&session_id).cloned() else {
             return;
@@ -1429,6 +1447,7 @@ impl ChatSessions {
         };
 
         let permission_mode = Self::turn_selection(inner, session_id).permission_mode;
+        let has_input = inner.pending_inputs.get(&session_id).is_some_and(|items| !items.is_empty());
         let Some(session) = inner.sessions.get_mut(&session_id) else {
             inner.in_flight.remove(&session_id);
             inner.pending_inputs.remove(&session_id);
@@ -1462,10 +1481,12 @@ impl ChatSessions {
             fork,
         };
         let account = session.account.clone();
-        session.status = SessionStatus::Running;
-        let snapshot = session.clone();
-        self.send_store(StoreCommand::UpdateSession(snapshot));
-        self.broadcast_session_locked(inner, session_id);
+        if has_input {
+            session.status = SessionStatus::Running;
+            let snapshot = session.clone();
+            self.send_store(StoreCommand::UpdateSession(snapshot));
+            self.broadcast_session_locked(inner, session_id);
+        }
 
         let starter = self.starter.clone();
         let this = self.clone();
@@ -1685,6 +1706,9 @@ impl ChatSessions {
             .is_some_and(|session| matches!(session.status, SessionStatus::Idle));
         if turn_completed && still_idle {
             self.maybe_arm_idle_compaction(&mut inner, session_id);
+            if unwatched(&inner, session_id) {
+                self.release_when_unwatched(session_id);
+            }
         }
 
         true
@@ -2116,6 +2140,27 @@ fn load_provider_transcript(provider: Provider, transcript_id: &str, cwd: &Path)
 }
 
 // A resumed conversation that still has a driver running must attach to it: a second driver would run the same provider session twice.
+// Claude reports MCP servers, commands and context only from a running process, so an idle
+// chat starts one on open instead of on its first message.
+fn warm_startable(inner: &State, session_id: SessionId) -> bool {
+    inner.sessions.get(&session_id).is_some_and(|session| {
+        session.provider == Provider::Claude && matches!(session.status, SessionStatus::Idle)
+    }) && !inner.drivers.contains_key(&session_id)
+        && !inner.in_flight.contains_key(&session_id)
+}
+
+fn unwatched(inner: &State, session_id: SessionId) -> bool {
+    inner.channels.get(&session_id).is_none_or(|sender| sender.receiver_count() == 0)
+}
+
+fn releasable(inner: &State, session_id: SessionId) -> bool {
+    unwatched(inner, session_id)
+        && inner.drivers.contains_key(&session_id)
+        && !inner.in_flight.contains_key(&session_id)
+        && inner.turn_queue.get(&session_id).is_none_or(|queued| queued.is_empty())
+        && inner.sessions.get(&session_id).is_some_and(|session| matches!(session.status, SessionStatus::Idle))
+}
+
 fn live_session_for(inner: &State, provider: Provider, provider_session_id: &str) -> Option<SessionId> {
     inner
         .sessions
@@ -3208,6 +3253,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_idle_driver_is_releasable_only_once_nobody_watches() {
+        let dir = temp_data_dir("release-unwatched");
+        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(Arc::new(Mutex::new(Vec::new())))).unwrap();
+        let outcome = mgr
+            .open(OpenRequest {
+                session_id: None,
+                cwd: dir.join("cwd"),
+                tile_id: None,
+                selection: None,
+                resume: None,
+                after_seq: None,
+            })
+            .unwrap();
+        let id = outcome.session.id;
+        let warmed = wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&id).then_some(())).await;
+        assert!(warmed.is_some(), "opening an idle chat never started its driver");
+        assert!(!releasable(&mgr.inner.lock().unwrap(), id), "a watched driver must stay");
+        drop(outcome.rx);
+        assert!(releasable(&mgr.inner.lock().unwrap(), id));
+    }
+
+    #[tokio::test]
     async fn resuming_a_conversation_with_a_live_driver_attaches_to_it() {
         let dir = temp_data_dir("resume-live");
         let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(Arc::new(Mutex::new(Vec::new())))).unwrap();
@@ -3220,10 +3287,6 @@ mod tests {
             after_seq: None,
         };
         let first = mgr.open(resume_request("conv-1")).unwrap().session.id;
-        let before_driver = mgr.open(resume_request("conv-1")).unwrap().session.id;
-        assert_ne!(before_driver, first, "a conversation without a running driver opens a new session");
-
-        mgr.send(first, turn_request("hello")).unwrap();
         let running = wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&first).then_some(())).await;
         assert!(running.is_some(), "the driver never started");
 
@@ -3254,13 +3317,20 @@ mod tests {
             })
             .unwrap();
         let id = outcome.session.id;
+        let warmed = wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&id).then_some(())).await;
+        assert!(warmed.is_some(), "opening an idle chat never started its driver");
         mgr.send(id, turn_request("hello world")).unwrap();
         let settled = wait_for(|| {
+            let completed = mgr
+                .load_stored_rows_blocking(id)
+                .ok()?
+                .iter()
+                .any(|row| matches!(row.event, SessionEvent::TurnCompleted { .. }));
             let inner = mgr.inner.lock().unwrap();
             inner
                 .sessions
                 .get(&id)
-                .is_some_and(|session| matches!(session.status, SessionStatus::Idle))
+                .is_some_and(|session| completed && matches!(session.status, SessionStatus::Idle))
                 .then_some(())
         })
         .await;
@@ -3281,7 +3351,12 @@ mod tests {
             assert!(inner.sessions.contains_key(&new_id));
         }
 
-        let frame = receiver.recv().await.unwrap();
+        let frame = loop {
+            match receiver.recv().await.unwrap() {
+                Frame::Session { .. } => continue,
+                frame => break frame,
+            }
+        };
         assert!(matches!(frame, Frame::Forked { session_id, .. } if session_id == new_id.to_string()));
 
         {
@@ -3520,8 +3595,8 @@ mod tests {
         assert!(!mgr.busy());
     }
 
-    #[test]
-    fn start_fresh_copies_selection_and_returns_new_id() {
+    #[tokio::test]
+    async fn start_fresh_copies_selection_and_returns_new_id() {
         let dir = temp_data_dir("start-fresh");
         let mgr = ChatSessions::open_with_starter(
             dir.clone(),

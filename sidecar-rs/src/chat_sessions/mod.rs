@@ -291,6 +291,9 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                         };
                         match tokio::task::spawn_blocking(move || mgr.open(request)).await {
                             Ok(Ok(outcome)) => {
+                                if let (Some(previous), Some(mgr)) = (attached.filter(|id| *id != outcome.session.id), manager()) {
+                                    mgr.release_when_unwatched(previous);
+                                }
                                 attached = Some(outcome.session.id);
                                 reattached = Some(outcome.rx);
                                 let snapshot = json!({
@@ -563,6 +566,10 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
         } else {
             events_rx = receiver;
         }
+    }
+    drop(events_rx);
+    if let (Some(session_id), Some(mgr)) = (attached, manager()) {
+        mgr.release_when_unwatched(session_id);
     }
 }
 
