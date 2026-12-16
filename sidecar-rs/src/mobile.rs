@@ -263,16 +263,25 @@ fn address_rank(ip: &Ipv4Addr, primary: Option<Ipv4Addr>) -> u8 {
     }
 }
 
+const VIRTUAL_ADAPTERS: [&str; 6] = ["vethernet", "vmware", "vmnet", "virtualbox", "vboxnet", "docker"];
+
+fn is_virtual_adapter(name: &str) -> bool {
+    let name = name.to_lowercase();
+    VIRTUAL_ADAPTERS.iter().any(|marker| name.contains(marker))
+}
+
 fn lan_addresses() -> Vec<String> {
+    let primary = default_route_ip();
     let mut ips: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|iface| match iface.ip() {
-            std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
+            std::net::IpAddr::V4(ip) if ip.is_loopback() || ip.is_link_local() => None,
+            std::net::IpAddr::V4(ip) if Some(ip) != primary && is_virtual_adapter(&iface.name) => None,
+            std::net::IpAddr::V4(ip) => Some(ip),
             _ => None,
         })
         .collect();
-    let primary = default_route_ip();
     ips.sort_by_key(|ip| address_rank(ip, primary));
     ips.dedup();
     ips.into_iter().map(|ip| format!("{ip}:{}", port())).collect()
