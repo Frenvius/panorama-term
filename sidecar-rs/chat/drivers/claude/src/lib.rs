@@ -277,6 +277,7 @@ impl Driver for ClaudeDriver {
             events_tx,
         );
         coordinator.permission_mode = request.permission_mode;
+        coordinator.title_requested = request.resume.is_some();
         coordinator.model = request.model;
         thread::Builder::new()
             .name("claude-coordinator".to_string())
