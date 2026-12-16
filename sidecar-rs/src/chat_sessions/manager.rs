@@ -289,6 +289,12 @@ impl ChatSessions {
 
     pub fn open(self: &Arc<Self>, request: OpenRequest) -> Result<OpenOutcome, String> {
         let after_seq = request.after_seq;
+        let resumed_title = match (&request.session_id, &request.resume) {
+            (None, Some((provider, id))) => provider_history_title(*provider, id, &request.cwd)
+                .map(|title| truncate_title(&title))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         let (session_id, sender, reconcile_info) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let requested_id = request
@@ -329,7 +335,7 @@ impl ChatSessions {
                             .or(request.resume.as_ref().map(|(provider, _)| *provider))
                             .unwrap_or(Provider::Claude),
                         cwd: request.cwd,
-                        title: String::new(),
+                        title: resumed_title,
                         provider_session_id: request.resume.map(|(_, id)| id),
                         model: selection.as_ref().and_then(|selection| selection.model.clone()),
                         account: selection.as_ref().and_then(|selection| selection.account.clone()),
@@ -2128,6 +2134,17 @@ fn codex_driver(login_path: Option<&std::ffi::OsStr>) -> CodexDriver {
     match resolved {
         Some(program) => CodexDriver::with_program(program.to_string_lossy()),
         None => CodexDriver::new(),
+    }
+}
+
+fn provider_history_title(provider: Provider, transcript_id: &str, cwd: &Path) -> Option<String> {
+    match provider {
+        Provider::Claude => driver_claude::history_title(transcript_id, cwd),
+        Provider::Codex => driver_codex::list_history(cwd)
+            .into_iter()
+            .find(|entry| entry.id == transcript_id)
+            .map(|entry| entry.title),
+        Provider::Antigravity => None,
     }
 }
 

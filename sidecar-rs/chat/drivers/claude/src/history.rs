@@ -312,6 +312,11 @@ pub fn list_history(cwd: &Path) -> Vec<HistoryEntry> {
     claude_history(&cwd.to_string_lossy())
 }
 
+pub fn history_title(session_id: &str, cwd: &Path) -> Option<String> {
+    let path = find_transcript(session_id, Some(&cwd.to_string_lossy()))?;
+    claude_summary(&path).map(|(title, _)| one_line_title(&title))
+}
+
 pub fn parse_transcript(raw: &str) -> Vec<SessionEvent> {
     let mut translator = Translator::default();
     let mut events = Vec::new();

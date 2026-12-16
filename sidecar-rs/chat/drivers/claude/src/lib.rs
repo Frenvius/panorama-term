@@ -2,7 +2,7 @@ use base64::Engine as _;
 mod history;
 mod translate;
 
-pub use history::{cwd_slug, list_history, load_history_events, parse_transcript};
+pub use history::{cwd_slug, history_title, list_history, load_history_events, parse_transcript};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Write};
