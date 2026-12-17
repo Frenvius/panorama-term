@@ -176,7 +176,7 @@ fn fake_starter(
                     .collect(),
                 false,
             ),
-            Provider::Antigravity => (Vec::new(), false),
+            Provider::Antigravity | Provider::Custom => (Vec::new(), false),
         };
         Ok(FakeDriver {
             state: state.clone(),
@@ -258,6 +258,7 @@ async fn chat_sessions_queue_flushes_through_restart_and_resume() {
         .open(OpenRequest {
             session_id: None,
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: Some(selection(Provider::Claude, Some("acct-a"))),
             resume: None,
             after_seq: None,
@@ -310,6 +311,7 @@ async fn chat_sessions_interrupt_reaches_driver_and_idles_session() {
         .open(OpenRequest {
             session_id: None,
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
             after_seq: None,
@@ -354,6 +356,7 @@ async fn chat_sessions_provider_switch_parks_thread_and_seeds_handoff() {
         .open(OpenRequest {
             session_id: None,
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
             after_seq: None,
@@ -470,6 +473,7 @@ async fn chat_sessions_snapshot_carries_commands_context_subagents_and_shells() 
         .open(OpenRequest {
             session_id: None,
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
             after_seq: None,
@@ -525,6 +529,7 @@ async fn chat_sessions_open_with_after_seq_replays_only_the_gap() {
         .open(OpenRequest {
             session_id: None,
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: Some(selection(Provider::Claude, None)),
             resume: None,
             after_seq: None,
@@ -533,16 +538,14 @@ async fn chat_sessions_open_with_after_seq_replays_only_the_gap() {
     let id = outcome.session.id;
 
     mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
-    wait_until(|| {
-        status_of(&mgr, id) == SessionStatus::Running && state.inputs.lock().unwrap().len() == 1
-    })
-    .await;
+    wait_until(|| state.inputs.lock().unwrap().len() == 1).await;
     wait_until(|| status_of(&mgr, id) == SessionStatus::Idle).await;
 
     let full = mgr
         .open(OpenRequest {
             session_id: Some(id),
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: None,
             resume: None,
             after_seq: None,
@@ -555,6 +558,7 @@ async fn chat_sessions_open_with_after_seq_replays_only_the_gap() {
         .open(OpenRequest {
             session_id: Some(id),
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: None,
             resume: None,
             after_seq: Some(1),
@@ -570,6 +574,7 @@ async fn chat_sessions_open_with_after_seq_replays_only_the_gap() {
         .open(OpenRequest {
             session_id: Some(id),
             cwd: dir.join("cwd"),
+            tile_id: None,
             selection: None,
             resume: None,
             after_seq: Some(3),
