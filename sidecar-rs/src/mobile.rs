@@ -3,7 +3,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -55,6 +55,7 @@ use super::{
 
 const PROTOCOL_VERSION: u64 = 1;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
+const MIN_PORT: u16 = 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const FRAME_INTERVAL: Duration = Duration::from_millis(120);
 const TEXT_ROWS: usize = 1000;
@@ -88,6 +89,7 @@ struct Device {
 struct State {
     enabled: bool,
     remote: bool,
+    port: Option<u16>,
     secret: StaticSecret,
     devices: Vec<Device>,
     pairing: Option<(String, Instant, bool)>,
@@ -95,11 +97,20 @@ struct State {
     relay: Option<tokio::task::AbortHandle>,
 }
 
-fn port() -> u16 {
+static CUSTOM_PORT: AtomicU16 = AtomicU16::new(0);
+
+fn default_port() -> u16 {
     std::env::var("PANORAMA_MOBILE_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(if cfg!(debug_assertions) { 9879 } else { 9779 })
+}
+
+fn port() -> u16 {
+    match CUSTOM_PORT.load(Ordering::Relaxed) {
+        0 => default_port(),
+        custom => custom,
+    }
 }
 
 fn b64() -> base64::engine::GeneralPurpose {
@@ -182,12 +193,14 @@ fn load_state() -> State {
     let state = State {
         enabled: saved["enabled"].as_bool().unwrap_or(false),
         remote: saved["remote"].as_bool().unwrap_or(true),
+        port: saved["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p >= MIN_PORT),
         secret: StaticSecret::from(stored_secret.unwrap_or_else(random_bytes)),
         devices,
         pairing: None,
         listener: None,
         relay: None,
     };
+    CUSTOM_PORT.store(state.port.unwrap_or(0), Ordering::Relaxed);
     if stored_secret.is_none() {
         save_state(&state);
     }
@@ -221,6 +234,7 @@ fn save_state(st: &State) {
     let body = json!({
         "enabled": st.enabled,
         "remote": st.remote,
+        "port": st.port,
         "secretKey": b64().encode(st.secret.to_bytes()),
         "devices": devices,
     });
@@ -350,6 +364,7 @@ fn state_json(st: &State) -> Value {
         "relay": relay::status(),
         "listening": LISTENING.load(Ordering::Relaxed),
         "port": port(),
+        "defaultPort": default_port(),
         "hostName": host_name(),
         "addresses": lan_addresses(),
         "devices": devices,
@@ -374,6 +389,18 @@ fn set_remote(on: bool) -> Value {
     let mut st = state();
     st.remote = on;
     sync_relay(&mut st);
+    save_state(&st);
+    state_json(&st)
+}
+
+fn set_port(port: Option<u16>) -> Value {
+    let mut st = state();
+    st.port = port.filter(|p| *p != default_port());
+    CUSTOM_PORT.store(st.port.unwrap_or(0), Ordering::Relaxed);
+    if st.enabled {
+        stop_listener(&mut st);
+        start_listener(&mut st);
+    }
     save_state(&st);
     state_json(&st)
 }
@@ -424,6 +451,13 @@ pub async fn local_route(path: &str, query: &HashMap<String, String>, origin: Op
         "activity" => tile_activity_json().await,
         "enable" => set_enabled(query.get("on").map(|v| v == "1").unwrap_or(false)),
         "remote" => set_remote(query.get("on").map(|v| v == "1").unwrap_or(false)),
+        "port" => match query.get("value").map(String::as_str).unwrap_or_default() {
+            "" => set_port(None),
+            raw => match raw.parse::<u16>() {
+                Ok(p) if p >= MIN_PORT => set_port(Some(p)),
+                _ => return Some((400, json!({ "error": format!("Port must be {MIN_PORT}-65535") }).to_string())),
+            },
+        },
         "pair" => start_pairing(query.get("desktop").map(|v| v == "1").unwrap_or(false)),
         "cancel" => {
             let mut st = state();

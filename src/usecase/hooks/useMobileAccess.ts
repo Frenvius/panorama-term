@@ -3,6 +3,7 @@ import type { MobileState, MobilePairing } from '~/domain/interfaces/mobile.inte
 import React from 'react';
 
 import {
+  setMobilePort,
   setMobileRemote,
   fetchMobileState,
   setMobileEnabled,
@@ -82,5 +83,10 @@ export const useMobileAccess = () => {
 
   const revoke = (id: string) => track(revokeMobileDevice(id), setState);
 
-  return { state, pairing, error, toggleEnabled, toggleRemote, pair, cancelPairing, revoke };
+  const changePort = (value: string) => {
+    setPairing(null);
+    track(setMobilePort(value), setState);
+  };
+
+  return { state, pairing, error, toggleEnabled, toggleRemote, changePort, pair, cancelPairing, revoke };
 };

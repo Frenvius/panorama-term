@@ -16,6 +16,7 @@ export interface MobileState {
   relay: RelayStatus;
   hostName: string;
   listening: boolean;
+  defaultPort: number;
   addresses: string[];
   devices: MobileDevice[];
 }

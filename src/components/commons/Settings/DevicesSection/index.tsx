@@ -8,6 +8,7 @@ import Row from '~/components/commons/Settings/Row';
 import Switch from '~/components/commons/Settings/Switch';
 import Button from '~/components/commons/Settings/Button';
 import ConfirmDialog from '~/components/commons/Settings/ConfirmDialog';
+import PortControl from '~/components/commons/Settings/DevicesSection/PortControl';
 
 import styles from './styles.module.scss';
 
@@ -16,7 +17,7 @@ const QR_SIZE = 192;
 const minutesLeft = (expiresAt: number): number => Math.max(1, Math.ceil((expiresAt - Date.now()) / 60000));
 
 const DevicesSection = () => {
-  const { state, pairing, error, toggleEnabled, toggleRemote, pair, cancelPairing, revoke } = useMobileAccess();
+  const { state, pairing, error, toggleEnabled, toggleRemote, changePort, pair, cancelPairing, revoke } = useMobileAccess();
   const [desktop, setDesktop] = React.useState(false);
   const [revokeTarget, setRevokeTarget] = React.useState<string | null>(null);
 
@@ -69,6 +70,14 @@ const DevicesSection = () => {
         </Row>
         {state.enabled && (
           <Row
+            label="Port"
+            description={`Default ${state.defaultPort}. Change it if another app already uses this port. Phones paired over the local network only need to pair again.`}
+          >
+            <PortControl port={state.port} defaultPort={state.defaultPort} onApply={changePort} />
+          </Row>
+        )}
+        {state.enabled && (
+          <Row
             label="Allow access away from home"
             description={`Paired phones reach this computer through the Panorama relay from any network. ${relayStatusLabel(state)}`}
           >
@@ -76,7 +85,7 @@ const DevicesSection = () => {
           </Row>
         )}
         {state.enabled && !state.listening && (
-          <p className={styles.portError}>Port {state.port} could not be opened. Another app may be using it.</p>
+          <p className={styles.portError}>Port {state.port} could not be opened. Another app may be using it, pick another port above.</p>
         )}
       </Group>
       {state.enabled && (
