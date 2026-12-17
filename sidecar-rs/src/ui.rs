@@ -305,6 +305,11 @@ pub fn rename_tile(tile_id: &str, title: &str) -> Result<Value, String> {
     Ok(json!({}))
 }
 
+pub fn set_tile_chat_session(tile_id: &str, session_id: &str) -> bool {
+    let event = json!({ "t": "tile.chat", "tileId": tile_id, "chatSessionId": session_id });
+    channel().send(event.to_string()).is_ok()
+}
+
 pub fn close_tile(tile_id: &str) -> Result<Value, String> {
     forget_tile_session(tile_id);
     let event = json!({ "t": "tile.close", "tileId": tile_id });

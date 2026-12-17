@@ -1,4 +1,4 @@
-import type { CanvasState } from '~/domain/interfaces/canvas.interface';
+import type { Tile, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { SpacesIndex, SpaceMeta, SpaceMode, SpaceState } from '~/domain/interfaces/space.interface';
 
 import { getPref, prefEntries, setPref } from '~/usecase/util/prefs';
@@ -408,6 +408,16 @@ class Service {
       removed = true;
     }
     return removed;
+  }
+
+  async patchTileElsewhere(tileId: string, patch: Partial<Tile>, activeSpaceId: string | null): Promise<void> {
+    for (const space of await this.allSpaces()) {
+      if (space.id === activeSpaceId || !space.state.tiles.some((tile) => tile.id === tileId)) continue;
+      const state = await this.loadSpaceState(space.id);
+      if (!state) continue;
+      const tiles = state.tiles.map((tile) => (tile.id === tileId ? { ...tile, ...patch } : tile));
+      await this.saveSpaceState(space.id, { ...state, tiles });
+    }
   }
 
   saveSpaceState(spaceId: string, state: CanvasState): Promise<void> {

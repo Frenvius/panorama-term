@@ -74,7 +74,7 @@ const dispatch = (data: string): void => {
     userCap = (msg as { token?: string }).token ?? '';
   } else if (msg.t === 'tile.open') {
     for (const fn of tileOpenSubs) fn(msg as TileOpenRequest);
-  } else if (msg.t === 'tile.rename' || msg.t === 'tile.close') {
+  } else if (msg.t === 'tile.rename' || msg.t === 'tile.close' || msg.t === 'tile.chat') {
     for (const fn of tileChangeSubs) fn(msg as TileChangeRequest);
   } else if (msg.t === 'tile.wake') {
     for (const fn of tileWakeSubs) fn(msg.tileId ?? '');

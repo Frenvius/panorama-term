@@ -35,7 +35,8 @@ export interface TileOpenRequest {
 
 export type TileChangeRequest =
   | { t: 'tile.rename'; tileId: string; title: string }
-  | { t: 'tile.close'; tileId: string };
+  | { t: 'tile.close'; tileId: string }
+  | { t: 'tile.chat'; tileId: string; chatSessionId: string };
 
 export interface MobilePairing {
   uri: string;

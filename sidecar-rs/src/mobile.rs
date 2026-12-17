@@ -1844,6 +1844,9 @@ async fn accounts_call(cmd: &str, body: Value) -> Result<Value, String> {
 }
 
 async fn set_tile_chat_session(tile_id: &str, session_id: &str) -> Result<(), String> {
+    if ui::set_tile_chat_session(tile_id, session_id) {
+        return Ok(());
+    }
     let index = crate::service_bridge::call("store_read", json!({"name": "spaces.json"}))
         .await
         .map_err(|_| "open this chat on the desktop first".to_string())?;
@@ -2110,6 +2113,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                     let new_id_str = new_id.to_string();
                     set_tile_chat_session(tile_id, &new_id_str).await?;
                     follow_native_session(subs, tile_id, &new_id_str, old_cwd.as_deref());
+                    subs.native_checked = Some(std::time::Instant::now());
                     return Ok(json!({}));
                 }
                 if run_slash_command(&mgr, session_id, &text)? {

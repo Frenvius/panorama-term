@@ -1,3 +1,4 @@
+import type { Tile } from '~/domain/interfaces/canvas.interface';
 import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 
 import React from 'react';
@@ -46,23 +47,43 @@ export const useRemoteWake = (wakeTile: (id: string) => void) => {
   React.useEffect(() => watchWakeRequests((tileId) => wakeRef.current(tileId)), []);
 };
 
-export const useRemoteTileChanges = (renameTile: (id: string, title: string) => void, closeTile: (id: string) => void) => {
-  const handlers = React.useRef({ renameTile, closeTile });
-  handlers.current = { renameTile, closeTile };
+const chatSessionPatch = (chatSessionId: string): Partial<Tile> => ({
+  chatSessionId,
+  autoTitle: undefined,
+  chatResumeId: undefined,
+  chatResumeProvider: undefined
+});
+
+export const useRemoteTileChanges = (
+  renameTile: (id: string, title: string) => void,
+  closeTile: (id: string) => void,
+  patchTile: (id: string, patch: Partial<Tile>) => void
+) => {
+  const handlers = React.useRef({ renameTile, closeTile, patchTile });
+  handlers.current = { renameTile, closeTile, patchTile };
 
   React.useEffect(() => watchTileChanges((request) => {
     if (request.t === 'tile.rename') handlers.current.renameTile(request.tileId, request.title);
+    else if (request.t === 'tile.chat') handlers.current.patchTile(request.tileId, chatSessionPatch(request.chatSessionId));
     else handlers.current.closeTile(request.tileId);
   }), []);
 };
 
-export const useRemoteCloseElsewhere = (activeSpaceId: string | null) => {
+export const useRemoteChangesElsewhere = (activeSpaceId: string | null) => {
   const activeRef = React.useRef(activeSpaceId);
   activeRef.current = activeSpaceId;
 
   React.useEffect(() => watchTileChanges((request) => {
-    if (request.t !== 'tile.close') return;
-    void spacesService.removeTileElsewhere(request.tileId, activeRef.current).then((removed) => {
+    const active = activeRef.current;
+    if (request.t === 'tile.rename') {
+      void spacesService.patchTileElsewhere(request.tileId, { userTitle: request.title || undefined }, active);
+      return;
+    }
+    if (request.t === 'tile.chat') {
+      void spacesService.patchTileElsewhere(request.tileId, chatSessionPatch(request.chatSessionId), active);
+      return;
+    }
+    void spacesService.removeTileElsewhere(request.tileId, active).then((removed) => {
       if (removed) void killPtySession(request.tileId);
     });
   }), []);

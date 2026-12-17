@@ -8,7 +8,7 @@ import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { useBackgroundNotify } from '~/components/commons/Notifications/backgroundWatch';
 import { useBackgroundChatNotify } from '~/components/commons/Notifications/chatBackgroundWatch';
 import { useRemoteUpdate } from '~/usecase/hooks/useUpdater';
-import { useRemoteCloseElsewhere } from '~/usecase/hooks/useRemoteTiles';
+import { useRemoteChangesElsewhere } from '~/usecase/hooks/useRemoteTiles';
 import { useRemoteAccountEvents } from '~/usecase/hooks/useRemoteAccountEvents';
 
 const App = () => {
@@ -18,7 +18,7 @@ const App = () => {
   useBackgroundChatNotify();
   useRemoteUpdate();
   useRemoteAccountEvents();
-  useRemoteCloseElsewhere(activeSpaceId);
+  useRemoteChangesElsewhere(activeSpaceId);
 
   React.useEffect(() => {
     const blockBrowserFind = (e: KeyboardEvent) => {

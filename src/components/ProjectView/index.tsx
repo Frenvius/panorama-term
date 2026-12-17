@@ -404,7 +404,11 @@ const ProjectView = () => {
     },
     [tileMap, patchTile]
   );
-  useRemoteTileChanges(handleRenameTile, (id) => { if (tileMap.has(id)) requestCloseTile(id); });
+  useRemoteTileChanges(
+    handleRenameTile,
+    (id) => { if (tileMap.has(id)) requestCloseTile(id); },
+    (id, patch) => { if (tileMap.has(id)) patchTile(id, patch); }
+  );
 
   const handleDuplicateTile = React.useCallback(
     (tileId: string) => {

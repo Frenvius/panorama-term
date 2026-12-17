@@ -696,7 +696,8 @@ const Canvas = () => {
   const setTileTitle = (id: string, title: string) => patchTile(id, { userTitle: title || undefined });
   useRemoteTileChanges(
     (id, title) => { if (tilesR.current.some((tile) => tile.id === id)) setTileTitle(id, title); },
-    (id) => { if (tilesR.current.some((tile) => tile.id === id)) closeTile(id); }
+    (id) => { if (tilesR.current.some((tile) => tile.id === id)) closeTile(id); },
+    (id, patch) => { if (tilesR.current.some((tile) => tile.id === id)) patchTile(id, patch); }
   );
   const togglePin = (id: string) => patchTile(id, { pinned: !tiles.find((t) => t.id === id)?.pinned });
   const toggleNotifyMute = (id: string) => patchTile(id, { notifyMuted: !tiles.find((t) => t.id === id)?.notifyMuted });
