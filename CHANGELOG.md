@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.2]
+
+### Fixed
+- Phone: /new and /clear in a chat tile no longer snap back to the previous conversation when the tile is not open on the desktop.
+- Phone: renaming a tile or chat now works for tiles in another space.
+
 ## [0.5.1]
 
 ### Added
