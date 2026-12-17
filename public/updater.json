@@ -1,23 +1,23 @@
 {
-  "version": "0.5.1",
-  "notes": "### Added\n- Settings > Devices: choose the port for device connections, for when another app already uses the default 9779.",
-  "pub_date": "2026-12-17T01:13:56Z",
+  "version": "0.5.2",
+  "notes": "### Fixed\n- Phone: /new and /clear in a chat tile no longer snap back to the previous conversation when the tile is not open on the desktop.\n- Phone: renaming a tile or chat now works for tiles in another space.",
+  "pub_date": "2026-12-17T03:23:15Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGp3OVpIbE15VWdCcUFwQnRTNnpMKzNndXpySlo1VUduc0NrOG54T2t2dUtKVVk3amdmeW9ObEJLRkdRbHJnbzkzckRndG0rN0ZXWDJITmhKdHZlWGdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5ODM2CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4xClhhRUJoTlg2TlY3Z2hoekZGcTZIbEhHV3JIZXZxY0sxVDlwNnp1cWxDRWxxcUUveGVNeXYwSTN2VTJEcHRkUlRuVFk4YnFEU0pLNy90YUt0VndnbEJnPT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.2/Panorama_0.5.2_aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHNUS1BvSjhhaWttUTlIVnEyblJQdVBKRUl2bi9kMjNNNzMxdGJQaWVvVGl4QklBN1hralRKTE1VK000bWJHdlRCbmNqK0RUcnF4WXFuem5jQ0RlOGdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDc3NjEyCWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4yCnZtZlRHUUFnOEhxUUYwQVBMZTUyeDNsNTc1VFYyOFVYRjFJbVhYdElsY3EycXZzQ1ZoVTEvN0lPZ0RsZXJyYlpxYWw2QjRSV3ppUllHMGVDRit0b0JBPT0K"
     },
     "darwin-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_x64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHJFWlNyb2dWWENqMGdQVWNkRC9ob0dQU3pTbHk4NWxhdW1td1ZkZ253R0tLbXg4cWF1VDMyTFNoUTF6QytQVGNZUjJUdTVMd1cxUkZobTh0NEQ4endvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5OTMxCWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4xCi9WejJNZTZmSXVLMStUK2lJSmxnTDRHNW40ajJ6azlyZ0ttLzZTYW93bFNINWxYaVNxeFg2WUZjUENuWWh2cFF1Z2xsMU4vMVdCci9ZbHNYdUw1ckNRPT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.2/Panorama_0.5.2_x64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHFxaUhlMHNMZCtzSU5DT3RxN1JhblZocEM2eE8yWGxYV1RLMkcvQlFWTDlmVk1rc3BFRHhBTklwOTFBdUZtbTl0aTZodHU0dXgxaU1kTmFpSlBZM3cwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDc3Njk4CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4yCkJmc294UW5nWG1PcHlQMmhzeFB1TEVRYi9UNC9DNlVmQ1lUTy83QktuZTY1bWIxcG8xTUxaOWdHWlNyU081TVBkcWk5NzhwS0tuazA1WW5PWEhIc0NBPT0K"
     },
     "linux-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGl1cWhpa1FnbFc3UEVya1JCdVVJMFoxcWg4V1kwRER1ZDZuU2l0dmJsTUg0RW04K1hxZlFyU0JtM2YyeFV2L2ZYUkF3TjVLVU5TUm5rVHIyWGJPQndzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5ODcyCWZpbGU6UGFub3JhbWFfMC41LjFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjUuMQp0RW93TDN4Q3lXd2dtWGxJQnV1SmMrVlc0OWMxbEVlbEJaU2VqNmQvMUh5WEZiR3FsNUdpZEFkWHZzUGc5aFlkNTBQbEM4Nkk2QU9SMktiLzYrTTBEdz09Cg=="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.2/Panorama_0.5.2_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHBTWjFLbUJTbE1wOGttcEcrSlM5QTNhNkNkeHRiZzBreHI2TlBmUWV3eVJHdm9DVWVEeWFWeUxPMkZVMDlEMlJPWG9LT1hpU3UrYXJpY3BqRW02SlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDc3NjQ0CWZpbGU6UGFub3JhbWFfMC41LjJfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjUuMgo0M2xOWHRpUENub1BCWGVsWkNHaDA1dGxONUpKc2s2RStXWFFJQi9ZV3hFWFU3SWFuYlNNMjdkaUMyaC9VY2dVaE84THd0OEdyYzhQT0laS2FsOGpCZz09Cg=="
     },
     "windows-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGtFR1RVRVQ0YmxpQ0tsdCtQSHk1eU9hVE9uSVBvL2ZtalYvZEpmdmFJNXNyVXZQSjRSUHQ3R3BzTlh2bHJrLytzRmFQMXpWTlI2eU9NSWFhcEVuNWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5OTQzCWZpbGU6UGFub3JhbWFfMC41LjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNS4xClFlVkdSVmtqTDE0Y1VaYkMzTllwMkNxR1RBWDhGWnJlS2tRMkczUmJscXdwcTBYMjB2S0dOQi9sUm8wZUlZd1hOVmpSR3poVjluNGlQNWdGa2VWc0F3PT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.2/Panorama_0.5.2_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGpLZ0g5REtQYzhsNFJBbElMNis4S0hPVS9GVG1FSjVER0tHZDZOMm1wcmlHSlYrWG82OXlaQVBsWlZaNHQ1WTVJNm1qZ29TUEJpV2t6blZndUZId0E0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDc3NzM1CWZpbGU6UGFub3JhbWFfMC41LjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNS4yCm82UVM1enhyRVptTFhqSXdxQjVTeFJRZ0N2MFJ2UFQzU1JQajVNVlllaThaVmlpVWJmUWxoRVIyeWZadUNQOUFJeW5ka0xPRE84SDJ2MzMvN09xdkRnPT0K"
     }
   }
 }
