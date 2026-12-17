@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.4.32]
+
+### Added
+- Chat tiles: structured chat for Claude, Codex, Antigravity and local LLM providers, with plan mode, questions, an editable prompt queue, steering, turn checkpoints with diffs and revert, and session compaction, forking and search.
+- Chat tiles: MCP server chip with reconnect and sign-in, a context meter with a details panel, a rewind button on your messages, and subagent transcripts.
+- Spaces replace workspaces, and canvas frames and projects are now one project concept.
+- Preview tabs for files and sidebar tiles until you pin them.
+- Phone: open chat tiles, pick the space, folder and model, browse host folders with completion, and share tile activity with the desktop.
+- Folder picker: browse drives.
+- Notifications: mute per tile, and link notes to chat tiles.
+- Orchestration: board status and archive, keyless localhost providers, and a per-provider concurrency limit.
+
+### Fixed
+- Chat turns survive brain restarts, with no duplicated or out-of-order events after a reconnect.
+- Git commands no longer block the app, and git status polling is throttled.
+- Phone: a stale connection no longer duplicates opened tiles, and virtual network adapters are left out of LAN addresses.
+- Docked tabs stay pinned, and project tabs keep their state across close and quit.
+
 ## [0.4.31]
 
 ### Added
