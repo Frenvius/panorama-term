@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.1]
+
+### Added
+- Settings > Devices: choose the port for device connections, for when another app already uses the default 9779.
+
 ## [0.5.0]
 
 ### Changed
