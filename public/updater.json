@@ -1,23 +1,23 @@
 {
-  "version": "0.5.0",
-  "notes": "### Changed\n- Maintenance release with no app changes since 0.4.32.",
-  "pub_date": "2026-12-17T00:34:39Z",
+  "version": "0.5.1",
+  "notes": "### Added\n- Settings > Devices: choose the port for device connections, for when another app already uses the default 9779.",
+  "pub_date": "2026-12-17T01:13:56Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.0/Panorama_0.5.0_aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVG1wUHhTZGVNZ3pFRkZ4ZkhxQXAvTmZCMFRSTUIwMnpLMnVub2d0NnB1UTRFMmNlbCtuZC9tdExYcU1JWjRXeFhvTGJQcHVZWmtHUUNoUHVkOVRBOWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY3NDU0CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4wCkUvNzR2QTBiYVhGWmVUekl1b2FBMndiYXQ5U0hYS0FBNFJKYVN6dzJWdVFaaTYzTkpFdFhMWU9SOGVzZ3c3eTJwQVNNTFd0NzRSUmE2YkN2czVVUUN3PT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGp3OVpIbE15VWdCcUFwQnRTNnpMKzNndXpySlo1VUduc0NrOG54T2t2dUtKVVk3amdmeW9ObEJLRkdRbHJnbzkzckRndG0rN0ZXWDJITmhKdHZlWGdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5ODM2CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4xClhhRUJoTlg2TlY3Z2hoekZGcTZIbEhHV3JIZXZxY0sxVDlwNnp1cWxDRWxxcUUveGVNeXYwSTN2VTJEcHRkUlRuVFk4YnFEU0pLNy90YUt0VndnbEJnPT0K"
     },
     "darwin-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.0/Panorama_0.5.0_x64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHJlNlh4Mm9SNU1nT0JlckxXVmlwSTNjWEVTNk82Q3JMYU5QTFdNQ1J0cGU1di9GMGNta1llTy9BVG95UHJqY1NwTXMxcFp1ZnRsVzN0VkwwcFV5MmdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY3NTI1CWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4wCmJVWVI0ZE4vUGFrYjFxN1ExUFU0M2MrNzFubDA0YW96OXBjYmtGTldzRUQyOHN4Y1RhcERleEowaDRaOFh0eXpxYnpoUjBocmpKcWVTeS9tYmpFaUJ3PT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_x64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHJFWlNyb2dWWENqMGdQVWNkRC9ob0dQU3pTbHk4NWxhdW1td1ZkZ253R0tLbXg4cWF1VDMyTFNoUTF6QytQVGNZUjJUdTVMd1cxUkZobTh0NEQ4endvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5OTMxCWZpbGU6UGFub3JhbWEuYXBwLnRhci5negl2ZXJzaW9uOjAuNS4xCi9WejJNZTZmSXVLMStUK2lJSmxnTDRHNW40ajJ6azlyZ0ttLzZTYW93bFNINWxYaVNxeFg2WUZjUENuWWh2cFF1Z2xsMU4vMVdCci9ZbHNYdUw1ckNRPT0K"
     },
     "linux-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.0/Panorama_0.5.0_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVHJla3dCUVQwR3hrWXRaRnppZ2VXNWdyV2ZqYm4yK1VlSm1ST0g4OTlaUGVEWTYxVHNuZGp0K3FKREE0ZnFSbUo3bzkwaW1GSGhNLy9ONGN5NUxGMWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY3NDYwCWZpbGU6UGFub3JhbWFfMC41LjBfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjUuMApUZkEvSjVQVXRhUGJvdUdpakhwRGVseUgyaFNpREtEc3hRNG4wNnh4UFd0YWROZmxIZmphYm05NXlPUENCaTdlblloQm9jU2pEaVRQNkFDT1Q0ZUxDQT09Cg=="
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGl1cWhpa1FnbFc3UEVya1JCdVVJMFoxcWg4V1kwRER1ZDZuU2l0dmJsTUg0RW04K1hxZlFyU0JtM2YyeFV2L2ZYUkF3TjVLVU5TUm5rVHIyWGJPQndzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5ODcyCWZpbGU6UGFub3JhbWFfMC41LjFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjUuMQp0RW93TDN4Q3lXd2dtWGxJQnV1SmMrVlc0OWMxbEVlbEJaU2VqNmQvMUh5WEZiR3FsNUdpZEFkWHZzUGc5aFlkNTBQbEM4Nkk2QU9SMktiLzYrTTBEdz09Cg=="
     },
     "windows-x86_64": {
-      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.0/Panorama_0.5.0_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGllUzFsOTVOMTdRWXZBMzhpMHNpS0VBNlhhcWwwdm95YnBveHEvL0xOT2ZnaUdzdmpaWDRGV0tlU0M4RXdqOTFYdDdYMHNzdWM0bG5OWk4yRXZlQkFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY3NTE3CWZpbGU6UGFub3JhbWFfMC41LjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNS4wCmEyQ1hRL1lVZzdiY1lHbWVETnBqbDdkYXVPVjRhQWtnSnRBM1g2VCsyNWdsd3NwYmNQb1JFNFlEWitwVUlPbTE0UC9sZjBCb0VJajBxQ2xUQi9JeER3PT0K"
+      "url": "https://github.com/Frenvius/panorama-term/releases/download/v0.5.1/Panorama_0.5.1_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNzArQ1N1YUxFVGtFR1RVRVQ0YmxpQ0tsdCtQSHk1eU9hVE9uSVBvL2ZtalYvZEpmdmFJNXNyVXZQSjRSUHQ3R3BzTlh2bHJrLytzRmFQMXpWTlI2eU9NSWFhcEVuNWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY5OTQzCWZpbGU6UGFub3JhbWFfMC41LjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNS4xClFlVkdSVmtqTDE0Y1VaYkMzTllwMkNxR1RBWDhGWnJlS2tRMkczUmJscXdwcTBYMjB2S0dOQi9sUm8wZUlZd1hOVmpSR3poVjluNGlQNWdGa2VWc0F3PT0K"
     }
   }
 }
