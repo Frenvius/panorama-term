@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.0]
+
+### Changed
+- Maintenance release with no app changes since 0.4.32.
+
 ## [0.4.32]
 
 ### Added
