@@ -1483,7 +1483,7 @@ impl ChatSessions {
             permission_mode,
             fast: session.fast,
             env,
-            append_system_prompt: None,
+            append_system_prompt: Some(PANORAMA_SYSTEM_PROMPT.to_string()),
             fork,
         };
         let account = session.account.clone();
@@ -2099,6 +2099,8 @@ pub(crate) fn provider_agent(provider: Provider) -> &'static str {
         Provider::Custom => "custom",
     }
 }
+
+const PANORAMA_SYSTEM_PROMPT: &str = "The user may be reading this chat in Panorama, including on their phone. To show them an image or a file, write a markdown image or link with its absolute local path, for example ![screenshot](C:\\path\\shot.png) or [report.pdf](C:\\path\\report.pdf). Panorama renders and delivers it.";
 
 fn real_driver_start(
     provider: Provider,

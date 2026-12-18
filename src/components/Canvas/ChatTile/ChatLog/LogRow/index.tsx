@@ -1,11 +1,17 @@
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatPermissionWireDecision } from '../../types';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { MarkdownSlots } from '~/usecase/util/markdownRender';
 
 import React from 'react';
 import { Copy, Undo2, ChevronRight } from 'lucide-react';
 
 import UserImage from '../UserImage';
+import SentFiles from '../SentFiles';
+import LocalLink from '../LocalLink';
+import LocalImage from '../LocalImage';
+import { resolveLocalTarget } from '~/usecase/util/localFileRefs';
+import { SEND_FILE_TOOL } from '~/usecase/util/sentFiles';
 import InlineDiff from '../InlineDiff';
 import styles from './styles.module.scss';
 import { highlightNodes, highlightText } from '../highlight';
@@ -48,39 +54,58 @@ const followLink = (e: React.MouseEvent<HTMLAnchorElement>) => {
   openUrl(e.currentTarget.getAttribute('href') ?? '');
 };
 
-const SLOTS = {
-  code: (lang: string, text: string, key: string) => <CodeBlock key={key} lang={lang} code={text} />,
-  image: (src: string, alt: string, key: string) => <img key={key} src={src} alt={alt} className={styles.mdImage} />,
-  link: (href: string, children: React.ReactNode, key: string) => (
-    <a key={key} href={href} title={href} onClick={followLink}>
-      {children}
-    </a>
-  )
-};
+const createSlots = (cwd: string): MarkdownSlots => ({
+  code: (lang, text, key) => <CodeBlock key={key} lang={lang} code={text} />,
+  image: (src, alt, key) => {
+    const local = resolveLocalTarget(src, cwd, true);
+    if (local) return <LocalImage key={key} path={local.path} alt={alt} />;
+    return <img key={key} src={src} alt={alt} className={styles.mdImage} />;
+  },
+  link: (href, children, key) => {
+    const local = resolveLocalTarget(href, cwd, false);
+    if (local) {
+      return (
+        <LocalLink key={key} path={local.path}>
+          {children}
+        </LocalLink>
+      );
+    }
+    return (
+      <a key={key} href={href} title={href} onClick={followLink}>
+        {children}
+      </a>
+    );
+  }
+});
 
 interface MarkdownBlockProps {
   text: string;
+  cwd: string;
   query?: string;
   active?: boolean;
 }
 
 interface MarkdownTextProps {
   text: string;
+  cwd: string;
   query?: string;
   active?: boolean;
 }
 
-const MarkdownBlock = React.memo(({ text, query, active }: MarkdownBlockProps) => {
-  const nodes = React.useMemo(() => highlightNodes(renderMarkdown(text, SLOTS), query, active), [text, query, active]);
+const MarkdownBlock = React.memo(({ text, cwd, query, active }: MarkdownBlockProps) => {
+  const nodes = React.useMemo(
+    () => highlightNodes(renderMarkdown(text, createSlots(cwd)), query, active),
+    [text, cwd, query, active]
+  );
   return <>{nodes}</>;
 });
 
-const MarkdownText = ({ text, query, active }: MarkdownTextProps) => {
+const MarkdownText = ({ text, cwd, query, active }: MarkdownTextProps) => {
   const blocks = React.useMemo(() => splitMarkdownBlocks(text), [text]);
   return (
     <div className={styles.markdown}>
       {blocks.map((block, index) => (
-        <MarkdownBlock key={index} text={block} query={query} active={active} />
+        <MarkdownBlock key={index} text={block} cwd={cwd} query={query} active={active} />
       ))}
     </div>
   );
@@ -194,7 +219,7 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
       <div className={styles.gutterRow}>
         <span className={styles.bulletAssistant}>●</span>
         <div className={styles.gutterContent}>
-          <MarkdownText text={row.text} query={findQuery} active={findActive} />
+          <MarkdownText text={row.text} cwd={cwd} query={findQuery} active={findActive} />
         </div>
       </div>
     );
@@ -213,6 +238,15 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
             <span className={styles.thinkingLabel}>{label}</span>
           )}
           {expanded && hasText && <div className={styles.thinkingBody}>{row.text}</div>}
+        </div>
+      </div>
+    );
+  } else if (row.kind === 'tool' && row.title === SEND_FILE_TOOL) {
+    content = (
+      <div className={styles.gutterRow}>
+        <span className={styles.bulletAssistant}>●</span>
+        <div className={styles.gutterContent}>
+          <SentFiles input={row.input} cwd={cwd} />
         </div>
       </div>
     );
@@ -409,7 +443,7 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
         <span className={styles.bulletDim}>●</span>
         <div className={styles.gutterContent}>
           <div className={styles.planLabel}>plan</div>
-          <MarkdownText text={row.text} />
+          <MarkdownText text={row.text} cwd={cwd} />
         </div>
       </div>
     );

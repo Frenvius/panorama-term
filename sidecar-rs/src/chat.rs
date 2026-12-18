@@ -1,8 +1,13 @@
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+
+use crate::chat_refs::{text_file_refs, text_files, IMAGE_EXTS};
+
+pub const SEND_FILE_TOOL: &str = "SendUserFile";
+const FILE_MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 const INITIAL_ITEMS: usize = 300;
 const TEXT_CAP: usize = 8000;
@@ -297,7 +302,29 @@ fn entry_items(entry: &Value) -> Vec<Value> {
                 })),
                 ("assistant", "text") => {
                     let text = block["text"].as_str()?.trim();
-                    (!text.is_empty()).then(|| json!({ "id": key, "kind": "assistant", "text": clip(text, TEXT_CAP) }))
+                    if text.is_empty() {
+                        return None;
+                    }
+                    let cwd = Path::new(entry["cwd"].as_str().unwrap_or("."));
+                    let mut item = json!({ "id": key, "kind": "assistant", "text": clip(text, TEXT_CAP) });
+                    let (files, _) = text_file_refs(text, cwd, &key);
+                    if !files.is_empty() {
+                        item["files"] = Value::Array(files);
+                    }
+                    Some(item)
+                }
+                ("assistant", "tool_use") if block["name"] == SEND_FILE_TOOL => {
+                    let cwd = Path::new(entry["cwd"].as_str().unwrap_or("."));
+                    let sent = sent_files(&block["input"], cwd, &key);
+                    Some(json!({
+                        "id": key,
+                        "kind": "tool",
+                        "toolUseId": block["id"],
+                        "name": block["name"],
+                        "summary": sent.summary,
+                        "detail": tool_detail(&block["input"]),
+                        "files": sent.files,
+                    }))
                 }
                 ("assistant", "tool_use") => Some(json!({
                     "id": key,
@@ -378,14 +405,7 @@ fn find_image(path: &Path, image_ref: &str) -> Result<(String, String), String> 
     let uuid = parts.next().filter(|u| !u.is_empty()).ok_or("bad image ref")?;
     let indexes: Vec<usize> = parts.map(|p| p.parse().map_err(|_| "bad image ref")).collect::<Result<_, _>>()?;
     let (&block_index, nested) = indexes.split_first().ok_or("bad image ref")?;
-    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let needle = format!("\"uuid\":\"{uuid}\"");
-    let entry = raw
-        .lines()
-        .filter(|line| line.contains(&needle))
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|entry| entry["uuid"] == uuid)
-        .ok_or("image not found in transcript")?;
+    let entry = find_entry(path, uuid)?;
     let mut block = &entry["message"]["content"][block_index];
     if let Some(&j) = nested.first() {
         block = &block["content"][j];
@@ -400,26 +420,129 @@ fn find_image(path: &Path, image_ref: &str) -> Result<(String, String), String> 
 }
 
 pub fn image_chunk(path: &Path, image_ref: &str, offset: usize) -> Result<Value, String> {
+    if let Some((uuid, block, file)) = parse_sent_ref(image_ref) {
+        let file_path = find_sent_file(path, uuid, block, file)?;
+        return image_file_chunk(&file_path, offset);
+    }
     let key = format!("{}|{image_ref}", path.display());
     cached_chunk(key, offset, || find_image(path, image_ref))
 }
 
 pub fn image_file_chunk(path: &Path, offset: usize) -> Result<Value, String> {
-    use base64::Engine as _;
     let key = format!("file|{}", path.display());
-    cached_chunk(key, offset, || {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        Ok((image_mime(path).to_string(), base64::engine::general_purpose::STANDARD.encode(bytes)))
-    })
+    cached_chunk(key, offset, || load_file(path))
 }
 
-fn image_mime(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+fn extension(path: &Path) -> Option<String> {
+    path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
+}
+
+fn file_mime(path: &Path) -> &'static str {
+    match extension(path).as_deref() {
+        Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
-        _ => "image/png",
+        Some("bmp") => "image/bmp",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("txt" | "md" | "log") => "text/plain",
+        Some("json") => "application/json",
+        Some("html") => "text/html",
+        Some("csv") => "text/csv",
+        Some("zip") => "application/zip",
+        Some("mp4") => "video/mp4",
+        Some("mp3") => "audio/mpeg",
+        _ => "application/octet-stream",
     }
+}
+
+pub struct SentFiles {
+    pub files: Value,
+    pub entries: Vec<(String, PathBuf)>,
+    pub summary: String,
+}
+
+fn resolve_sent_path(raw: &str, cwd: &Path) -> PathBuf {
+    let path = Path::new(raw);
+    if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) }
+}
+
+fn sent_file_path(input: &Value, index: usize, cwd: &Path) -> Option<PathBuf> {
+    input["files"].get(index)?.as_str().map(|raw| resolve_sent_path(raw, cwd))
+}
+
+pub fn sent_files(input: &Value, cwd: &Path, ref_prefix: &str) -> SentFiles {
+    let entries: Vec<(String, PathBuf)> = input["files"]
+        .as_array()
+        .map(|list| {
+            (0..list.len())
+                .filter_map(|n| sent_file_path(input, n, cwd).map(|p| (format!("{ref_prefix}:f{n}"), p)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let files: Vec<Value> = entries
+        .iter()
+        .map(|(file_ref, path)| {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let image = extension(path).is_some_and(|e| IMAGE_EXTS.contains(&e.as_str()));
+            json!({ "ref": file_ref, "name": name, "image": image })
+        })
+        .collect();
+    let caption = input["caption"].as_str().map(one_line).filter(|c| !c.is_empty());
+    let summary = match (caption, files.as_slice()) {
+        (Some(caption), _) => clip(&caption, SUMMARY_CAP),
+        (None, [only]) => only["name"].as_str().unwrap_or_default().to_string(),
+        (None, []) => String::new(),
+        (None, many) => format!("{} files", many.len()),
+    };
+    SentFiles { files: Value::Array(files), entries, summary }
+}
+
+fn parse_sent_ref(image_ref: &str) -> Option<(&str, usize, usize)> {
+    let mut parts = image_ref.split(':');
+    let uuid = parts.next().filter(|u| !u.is_empty())?;
+    let block = parts.next()?.parse().ok()?;
+    let file = parts.next()?.strip_prefix('f')?.parse().ok()?;
+    parts.next().is_none().then_some((uuid, block, file))
+}
+
+fn find_entry(path: &Path, uuid: &str) -> Result<Value, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let needle = format!("\"uuid\":\"{uuid}\"");
+    raw.lines()
+        .filter(|line| line.contains(&needle))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|entry| entry["uuid"] == uuid)
+        .ok_or_else(|| "image not found in transcript".to_string())
+}
+
+fn find_sent_file(path: &Path, uuid: &str, block_index: usize, file_index: usize) -> Result<PathBuf, String> {
+    let entry = find_entry(path, uuid)?;
+    let block = &entry["message"]["content"][block_index];
+    let cwd = Path::new(entry["cwd"].as_str().unwrap_or("."));
+    let found = if block["type"] == "tool_use" && block["name"] == SEND_FILE_TOOL {
+        sent_file_path(&block["input"], file_index, cwd)
+    } else if entry["type"] == "assistant" && block["type"] == "text" {
+        let text = block["text"].as_str().unwrap_or_default().trim();
+        text_files(text, cwd).into_iter().nth(file_index).map(|f| f.path)
+    } else {
+        None
+    };
+    found.ok_or_else(|| "file not found in transcript".to_string())
+}
+
+fn load_file(path: &Path) -> Result<(String, String), String> {
+    use base64::Engine as _;
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
+        return Err("not a file".into());
+    }
+    if meta.len() > FILE_MAX_BYTES {
+        return Err("file too large".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok((file_mime(path).to_string(), base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 fn cached_chunk(
@@ -481,6 +604,82 @@ mod tests {
         let read = image_chunk(&path, "u2:0:1", 2).unwrap();
         assert_eq!(read["data"], "la");
         assert!(image_chunk(&path, "u2:0:0", 0).is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn maps_and_serves_sent_files() {
+        let dir = std::env::temp_dir().join(format!("chat-sent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), "ABC").unwrap();
+        std::fs::write(dir.join("notes.txt"), "hi").unwrap();
+        let abs = dir.join("a.png").to_string_lossy().replace('\\', "\\\\");
+        let cwd = dir.to_string_lossy().replace('\\', "\\\\");
+        let raw = [
+            format!(r#"{{"type":"assistant","uuid":"a1","cwd":"{cwd}","message":{{"content":[{{"type":"text","text":"x"}},{{"type":"tool_use","id":"t1","name":"SendUserFile","input":{{"files":["{abs}","notes.txt"],"caption":"here  you go"}}}},{{"type":"tool_use","id":"t2","name":"Bash","input":{{"command":"ls"}}}}]}}}}"#),
+            format!(r#"{{"type":"assistant","uuid":"a2","cwd":"{cwd}","message":{{"content":[{{"type":"tool_use","id":"t3","name":"SendUserFile","input":{{"files":["{abs}","notes.txt"]}}}}]}}}}"#),
+        ]
+        .join("\n");
+        let items = parse_lines(&raw);
+        assert_eq!(items[1]["summary"], "here you go");
+        assert_eq!(
+            items[1]["files"],
+            json!([
+                { "ref": "a1:1:f0", "name": "a.png", "image": true },
+                { "ref": "a1:1:f1", "name": "notes.txt", "image": false },
+            ])
+        );
+        assert!(items[2].get("files").is_none());
+        assert_eq!(items[3]["summary"], "2 files");
+        let path = dir.join("t.jsonl");
+        std::fs::write(&path, &raw).unwrap();
+        let png = image_chunk(&path, "a1:1:f0", 0).unwrap();
+        assert_eq!(png, json!({ "mime": "image/png", "data": "QUJD", "offset": 0, "total": 4 }));
+        let txt = image_chunk(&path, "a1:1:f1", 0).unwrap();
+        assert_eq!(txt["mime"], "text/plain");
+        assert!(image_chunk(&path, "a1:2:f0", 0).is_err());
+        assert!(image_chunk(&path, "a1:0:f0", 0).is_err());
+        assert!(image_chunk(&path, "a1:1:f2", 0).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn assistant_text_files_are_listed_and_served() {
+        let dir = std::env::temp_dir().join(format!("chat-text-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.png"), "ABC").unwrap();
+        let abs = dir.join("a.png").to_string_lossy().into_owned();
+        let sub = dir.join("sub").to_string_lossy().into_owned();
+        let cwd = dir.to_string_lossy().replace('\\', "\\\\");
+        let text = format!("look ![s]({abs}) and [d]({sub})");
+        let raw = format!(
+            r#"{{"type":"assistant","uuid":"b1","cwd":"{cwd}","message":{{"content":[{{"type":"text","text":"plain"}},{{"type":"text","text":"{}"}}]}}}}"#,
+            text.replace('\\', "\\\\")
+        );
+        let items = parse_lines(&raw);
+        assert!(items[0].get("files").is_none());
+        assert_eq!(items[1]["files"][0]["ref"], "b1:1:f0");
+        assert_eq!(items[1]["files"][0]["image"], true);
+        assert_eq!(items[1]["files"][1]["ref"], "b1:1:f1");
+        let path = dir.join("t.jsonl");
+        std::fs::write(&path, &raw).unwrap();
+        let png = image_chunk(&path, "b1:1:f0", 0).unwrap();
+        assert_eq!(png["mime"], "image/png");
+        assert!(image_chunk(&path, "b1:1:f1", 0).is_err());
+        assert!(image_chunk(&path, "b1:1:f2", 0).is_err());
+        assert!(image_chunk(&path, "b1:0:f0", 0).is_err());
+        assert!(image_chunk(&path, "b1:5:f0", 0).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn mime_falls_back_to_octet_stream_and_big_files_are_refused() {
+        assert_eq!(file_mime(Path::new("x.bin")), "application/octet-stream");
+        assert_eq!(file_mime(Path::new("x.JPG")), "image/jpeg");
+        let path = std::env::temp_dir().join(format!("chat-big-test-{}.bin", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(FILE_MAX_BYTES + 1).unwrap();
+        assert_eq!(image_file_chunk(&path, 0).unwrap_err(), "file too large");
         std::fs::remove_file(&path).ok();
     }
 

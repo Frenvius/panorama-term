@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use chat_session::{
@@ -77,8 +77,34 @@ fn tool_kind_name(kind: &ToolKind, title: &str) -> String {
     }
 }
 
-fn event_items(id: &str, event: &SessionEvent, images: &mut ImagePaths) -> Vec<Value> {
-    let Some(item) = event_to_item(id, event) else { return Vec::new() };
+fn sent_files_item(id: &str, item: &mut Value, input: &Value, cwd: &Path, images: &mut ImagePaths) {
+    let sent = crate::chat::sent_files(input, cwd, id);
+    images.extend(sent.entries);
+    item["summary"] = json!(sent.summary);
+    item["files"] = sent.files;
+}
+
+fn text_files_item(id: &str, item: &mut Value, text: &str, cwd: &Path, images: &mut ImagePaths) {
+    let (files, entries) = crate::chat_refs::text_file_refs(text, cwd, id);
+    if files.is_empty() {
+        return;
+    }
+    images.extend(entries);
+    item["files"] = Value::Array(files);
+}
+
+fn event_items(id: &str, event: &SessionEvent, cwd: &Path, images: &mut ImagePaths) -> Vec<Value> {
+    let Some(mut item) = event_to_item(id, event) else { return Vec::new() };
+    if let SessionEvent::AssistantMessage { text, .. } | SessionEvent::ProposedPlan { text } = event {
+        text_files_item(id, &mut item, text.trim(), cwd, images);
+        return vec![item];
+    }
+    if let SessionEvent::ToolCall { input, .. } = event {
+        if item["name"] == crate::chat::SEND_FILE_TOOL {
+            sent_files_item(id, &mut item, input, cwd, images);
+        }
+        return vec![item];
+    }
     let SessionEvent::UserMessage { images: paths, .. } = event else { return vec![item] };
     let mut items = vec![item];
     for (n, path) in paths.iter().enumerate() {
@@ -134,11 +160,11 @@ fn event_to_item(id: &str, event: &SessionEvent) -> Option<Value> {
     }
 }
 
-fn items_from_stored(events: &[StoredEvent], images: &mut ImagePaths) -> Vec<Value> {
+fn items_from_stored(events: &[StoredEvent], cwd: &Path, images: &mut ImagePaths) -> Vec<Value> {
     let start = events.len().saturating_sub(INITIAL_ITEMS);
     events[start..]
         .iter()
-        .flat_map(|se| event_items(&se.seq.to_string(), &se.event, images))
+        .flat_map(|se| event_items(&se.seq.to_string(), &se.event, cwd, images))
         .collect()
 }
 
@@ -146,12 +172,12 @@ fn last_stored_seq(events: &[StoredEvent]) -> u64 {
     events.iter().map(|se| se.seq).last().unwrap_or(0)
 }
 
-fn items_from_wire(events: &[WireEvent], images: &mut ImagePaths) -> Vec<Value> {
+fn items_from_wire(events: &[WireEvent], cwd: &Path, images: &mut ImagePaths) -> Vec<Value> {
     let start = events.len().saturating_sub(INITIAL_ITEMS);
     events[start..]
         .iter()
         .filter_map(|we| we.seq.map(|seq| (seq, &we.event)))
-        .flat_map(|(seq, event)| event_items(&seq.to_string(), event, images))
+        .flat_map(|(seq, event)| event_items(&seq.to_string(), event, cwd, images))
         .collect()
 }
 
@@ -305,7 +331,7 @@ pub(super) fn subscribe(
 
     let last_seq = last_stored_seq(events);
     let mut images = ImagePaths::new();
-    let items = items_from_stored(events, &mut images);
+    let items = items_from_stored(events, &cwd_path, &mut images);
     let status = status_value(&session.status);
     let compacting = derive_compacting(events.iter().map(|se| &se.event));
     let model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
@@ -386,7 +412,8 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     };
     sub.rx = outcome.rx;
     sub.last_seq = last_stored_seq(&outcome.events);
-    sub.items = items_from_stored(&outcome.events, &mut sub.images);
+    let cwd = sub.cwd.clone();
+    sub.items = items_from_stored(&outcome.events, &cwd, &mut sub.images);
     sub.queue = queue_value(&outcome.queue);
     sub.status = status_value(&outcome.session.status);
     sub.compacting = derive_compacting(outcome.events.iter().map(|se| &se.event));
@@ -419,7 +446,8 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
     match frame {
         Frame::Snapshot { session, events, queue, .. } => {
             sub.last_seq = last_wire_seq(&events);
-            sub.items = items_from_wire(&events, &mut sub.images);
+            let cwd = sub.cwd.clone();
+            sub.items = items_from_wire(&events, &cwd, &mut sub.images);
             sub.queue = queue_value(&queue);
             sub.status = status_value(&session.status);
             sub.compacting = derive_compacting(events.iter().map(|we| &we.event));
@@ -527,7 +555,8 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                     }
                     ref event => {
                         if let Some(s) = seq {
-                            for item in event_items(&s.to_string(), event, &mut sub.images) {
+                            let cwd = sub.cwd.clone();
+                            for item in event_items(&s.to_string(), event, &cwd, &mut sub.images) {
                                 push_item(sub, item);
                                 sub.last_seq = s;
                             }
@@ -683,6 +712,32 @@ mod tests {
 
     fn asked() -> Value {
         json!({ "type": "question_requested", "request_id": "q1", "questions": [{ "question": "Pick?" }] })
+    }
+
+    #[test]
+    fn send_user_file_tool_carries_files_and_registers_refs() {
+        let list = events(json!([{
+            "type": "tool_call", "call_id": "c1", "kind": { "other": "SendUserFile" }, "title": "SendUserFile",
+            "input": { "files": ["/abs/x.png", "rel/y.pdf"], "caption": "done" }
+        }]));
+        let mut images = ImagePaths::new();
+        let items = event_items("7", &list[0], Path::new("/work"), &mut images);
+        assert_eq!(items[0]["summary"], "done");
+        assert_eq!(items[0]["files"][0], json!({ "ref": "7:f0", "name": "x.png", "image": true }));
+        assert_eq!(items[0]["files"][1], json!({ "ref": "7:f1", "name": "y.pdf", "image": false }));
+        assert_eq!(images["7:f1"], Path::new("/work").join("rel/y.pdf"));
+    }
+
+    #[test]
+    fn assistant_text_carries_files_and_registers_refs() {
+        let list = events(json!([{ "type": "assistant_message", "message_id": "m1", "text": "see ![s](C:\\a\\s.png) and [r](C:\\a\\r.pdf)" }]));
+        let mut images = ImagePaths::new();
+        let items = event_items("9", &list[0], Path::new("/work"), &mut images);
+        assert_eq!(items[0]["files"][0], json!({ "target": "C:\\a\\s.png", "ref": "9:f0", "name": "s.png", "image": true }));
+        assert_eq!(items[0]["files"][1]["ref"], "9:f1");
+        assert_eq!(images["9:f1"], PathBuf::from("C:\\a\\r.pdf"));
+        let plain = events(json!([{ "type": "assistant_message", "message_id": "m2", "text": "no files" }]));
+        assert!(event_items("10", &plain[0], Path::new("/work"), &mut images)[0].get("files").is_none());
     }
 
     #[test]

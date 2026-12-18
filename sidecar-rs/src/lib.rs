@@ -23,6 +23,7 @@ mod service_bridge;
 mod ui;
 mod host;
 mod chat;
+mod chat_refs;
 mod mobile;
 mod reflow;
 mod history;
