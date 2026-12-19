@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::{host_handle, send_to_tile, sessions};
 
 const MAX_IMAGE_BYTES: usize = 700 * 1024;
-const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = 200 * 1024 * 1024;
 const IMAGE_WAIT: Duration = Duration::from_millis(2500);
 const IMAGE_POLL: Duration = Duration::from_millis(100);
 const IMAGE_TAG: &str = "[Image #";
@@ -73,7 +73,7 @@ pub fn save(p: &Value) -> Result<Value, String> {
         if existing + bytes.len() > MAX_FILE_BYTES {
             let _ = std::fs::remove_file(&path);
             in_progress().remove(&path);
-            return Err("file exceeds 20 MB limit".into());
+            return Err("file exceeds 200 MB limit".into());
         }
         let mut file = std::fs::OpenOptions::new()
             .append(true)
@@ -280,7 +280,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         let path = dir.join(format!("phone_{stamp}_captest.bin"));
-        std::fs::write(&path, vec![0u8; MAX_FILE_BYTES - 1]).unwrap();
+        std::fs::File::create(&path).unwrap().set_len(MAX_FILE_BYTES as u64 - 1).unwrap();
         in_progress().insert(path.clone());
 
         let two = base64::engine::general_purpose::STANDARD.encode([0u8, 0u8]);
