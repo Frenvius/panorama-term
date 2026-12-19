@@ -6769,7 +6769,7 @@ async fn handle_conn(mut stream: TcpStream) {
     let body = if path_only == "/kill" {
         let q = parse_query(query);
         if let Some(tid) = q.get("tileId") {
-            let s = sessions().lock().unwrap().get(tid).cloned();
+            let s = sessions().lock().unwrap().remove(tid);
             if let Some(s) = s {
                 kill_session(&s);
             }
