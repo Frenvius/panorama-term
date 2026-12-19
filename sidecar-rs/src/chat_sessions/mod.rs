@@ -110,6 +110,8 @@ enum ClientFrame {
         selection: SelectionWire,
     },
     Interrupt,
+    #[serde(rename = "take_back")]
+    TakeBack,
     Permission {
         #[serde(rename = "requestId")]
         request_id: String,
@@ -346,6 +348,19 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             continue;
                         };
                         if let Err(message) = mgr.interrupt(session_id) {
+                            send_error(&mut tx, message).await;
+                        }
+                    }
+                    ClientFrame::TakeBack => {
+                        let Some(session_id) = attached else {
+                            send_error(&mut tx, "no session attached".to_string()).await;
+                            continue;
+                        };
+                        let Some(mgr) = manager() else {
+                            send_error(&mut tx, "chat sessions unavailable".to_string()).await;
+                            continue;
+                        };
+                        if let Err(message) = mgr.take_back(session_id) {
                             send_error(&mut tx, message).await;
                         }
                     }
@@ -944,6 +959,7 @@ mod tests {
             parse(json!({"type": "answer", "requestId": "q", "answers": {"Which?": ["A", "B"]}})),
             ClientFrame::Answer { request_id, answers } if request_id == "q" && answers["Which?"] == ["A", "B"]
         ));
+        assert!(matches!(parse(json!({"type": "take_back"})), ClientFrame::TakeBack));
         assert!(matches!(parse(json!({"type": "queue_remove", "id": "q1"})), ClientFrame::QueueRemove { id } if id == "q1"));
         assert!(matches!(
             parse(json!({"type": "queue_edit", "id": "q1", "text": "t"})),

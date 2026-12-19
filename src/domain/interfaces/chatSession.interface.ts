@@ -191,6 +191,10 @@ export interface ChatInterruptFrame {
   type: 'interrupt';
 }
 
+export interface ChatTakeBackFrame {
+  type: 'take_back';
+}
+
 export interface ChatPermissionFrame {
   type: 'permission';
   requestId: string;
@@ -255,6 +259,7 @@ export type ChatClientFrame =
   | ChatOpenFrame
   | ChatSendFrame
   | ChatInterruptFrame
+  | ChatTakeBackFrame
   | ChatPermissionFrame
   | ChatAnswerFrame
   | ChatQueueRemoveFrame

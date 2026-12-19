@@ -404,13 +404,17 @@ impl ChatSessions {
     pub fn interrupt(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.cancel_idle_timer(&mut inner, session_id);
+        self.interrupt_locked(&mut inner, session_id);
+        Ok(())
+    }
+
+    fn interrupt_locked(&self, inner: &mut State, session_id: SessionId) {
         let Some(running) = inner.drivers.get(&session_id) else {
-            return Ok(());
+            return;
         };
         if let Err(DriverError::Disconnected) = running.driver.interrupt() {
             inner.drivers.remove(&session_id);
         }
-        Ok(())
     }
 
     pub fn resolve_permission(
@@ -556,14 +560,59 @@ impl ChatSessions {
         let session = inner
             .sessions
             .get(&session_id)
-            .cloned()
             .ok_or_else(|| format!("session not found: {session_id}"))?;
-        if matches!(
-            session.status,
-            SessionStatus::Running | SessionStatus::AwaitingPermission
-        ) {
+        if matches!(session.status, SessionStatus::Running | SessionStatus::AwaitingPermission) {
             return Err("Cannot revert while a turn is running.".to_string());
         }
+        self.revert_locked(&mut inner, session_id, turn, target)
+    }
+
+    pub fn take_back(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancel_idle_timer(&mut inner, session_id);
+        let rows = self.load_stored_rows_blocking(session_id)?;
+        let Some(last_prompt) = rows
+            .iter()
+            .rposition(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+        else {
+            self.interrupt_locked(&mut inner, session_id);
+            return Ok(());
+        };
+        let answered = turn_has_output(rows[last_prompt + 1..].iter().map(|row| &row.event));
+        if answered || !queued_prompts(&inner, session_id).is_empty() {
+            self.interrupt_locked(&mut inner, session_id);
+            return Ok(());
+        }
+        let turn = rows[..last_prompt]
+            .iter()
+            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
+            .count();
+        Self::stop_driver(&mut inner, session_id);
+        inner.in_flight.remove(&session_id);
+        inner.pending_inputs.remove(&session_id);
+        if let Some(session) = inner.sessions.get_mut(&session_id) {
+            if matches!(
+                session.status,
+                SessionStatus::Running | SessionStatus::AwaitingPermission
+            ) {
+                session.status = SessionStatus::Idle;
+            }
+        }
+        self.revert_locked(&mut inner, session_id, turn, RevertTarget::Conversation)
+    }
+
+    fn revert_locked(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        turn: usize,
+        target: RevertTarget,
+    ) -> Result<(), String> {
+        let session = inner
+            .sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
         let rows = self.load_stored_rows_blocking(session_id)?;
         let prompts: Vec<&StoredEvent> = rows
             .iter()
@@ -600,7 +649,7 @@ impl ChatSessions {
                     .is_some_and(|running| running.driver.rollback_conversation(native_turn).is_ok())
             });
             if !rolled_back {
-                Self::stop_driver(&mut inner, session_id);
+                Self::stop_driver(inner, session_id);
                 session.provider_session_id = None;
                 session
                     .parked_threads
@@ -2772,6 +2821,17 @@ fn checkpoint_recorded(rows: &[StoredEvent], turn: usize) -> bool {
         .any(|row| matches!(row.event, SessionEvent::Checkpoint { turn: recorded, .. } if recorded == turn))
 }
 
+fn turn_has_output<'a>(mut events: impl Iterator<Item = &'a SessionEvent>) -> bool {
+    events.any(|event| match event {
+        SessionEvent::AssistantMessage { text, .. } => !text.trim().is_empty(),
+        SessionEvent::UserMessage { .. }
+        | SessionEvent::ToolCall { .. }
+        | SessionEvent::PermissionRequested { .. }
+        | SessionEvent::SubagentEvent { .. } => true,
+        _ => false,
+    })
+}
+
 fn queued_prompts(inner: &State, session_id: SessionId) -> Vec<QueuedPrompt> {
     inner
         .turn_queue
@@ -2798,6 +2858,28 @@ fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn take_back_only_while_the_turn_has_no_answer() {
+        let silent = [
+            SessionEvent::TurnStarted,
+            SessionEvent::Reasoning { message_id: "m".into(), text: Some("hmm".into()), tokens: None },
+            SessionEvent::AssistantMessage { message_id: "m".into(), text: "  ".into() },
+            SessionEvent::TurnInterrupted,
+        ];
+        assert!(!turn_has_output(silent.iter()));
+        let spoke = [SessionEvent::AssistantMessage { message_id: "m".into(), text: "Hi".into() }];
+        assert!(turn_has_output(spoke.iter()));
+        let tool = [SessionEvent::ToolCall {
+            call_id: "c".into(),
+            kind: chat_session::ToolKind::Command,
+            title: "ls".into(),
+            input: serde_json::Value::Null,
+        }];
+        assert!(turn_has_output(tool.iter()));
+        let steered = [SessionEvent::UserMessage { text: "more".into(), images: Vec::new() }];
+        assert!(turn_has_output(steered.iter()));
+    }
 
     #[test]
     fn notes_prefix_is_stripped_alone_and_after_a_handoff() {

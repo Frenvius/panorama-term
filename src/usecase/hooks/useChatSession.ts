@@ -53,6 +53,7 @@ export interface UseChatSessionResult {
   queueEdit: (id: string, text: string) => boolean;
   queueSteer: (id: string) => boolean;
   interrupt: () => void;
+  takeBack: () => void;
   resolvePermission: (requestId: string, decision: 'allow' | 'allowForSession' | 'deny', mode?: ChatPermissionMode, message?: string) => void;
   sendAnswer: (requestId: string, answers: Record<string, string[]>) => void;
   revert: (turn: number, restore: 'files' | 'conversation' | 'both') => void;
@@ -338,6 +339,12 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     sendChatFrame(ws, { type: 'interrupt' });
   }, []);
 
+  const takeBack = React.useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws) return;
+    sendChatFrame(ws, { type: 'take_back' });
+  }, []);
+
   const resolvePermission = React.useCallback(
     (requestId: string, decision: 'allow' | 'allowForSession' | 'deny', mode?: ChatPermissionMode, message?: string) => {
       const ws = wsRef.current;
@@ -441,6 +448,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     queueEdit,
     queueSteer,
     interrupt,
+    takeBack,
     resolvePermission,
     sendAnswer,
     revert,

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Square } from 'lucide-react';
 
 import { spinnerGlyph, spinnerVerb } from '~/usecase/util/chatFormat';
 
@@ -7,9 +8,10 @@ import styles from './styles.module.scss';
 interface ChatSpinnerProps {
   runningSince: number | null;
   compacting?: boolean;
+  onStop?: () => void;
 }
 
-const ChatSpinner = ({ runningSince, compacting }: ChatSpinnerProps) => {
+const ChatSpinner = ({ runningSince, compacting, onStop }: ChatSpinnerProps) => {
   const [tick, setTick] = React.useState(0);
 
   React.useEffect(() => {
@@ -26,6 +28,11 @@ const ChatSpinner = ({ runningSince, compacting }: ChatSpinnerProps) => {
         {compacting ? 'Compacting' : spinnerVerb(tick)}
         {'…'} ({elapsedSecs}s)
       </span>
+      {onStop ? (
+        <button type="button" className={styles.stop} onClick={onStop} aria-label="Stop" title="Stop (Esc)">
+          <Square size={10} strokeWidth={2.5} fill="currentColor" />
+        </button>
+      ) : null}
     </div>
   );
 };
