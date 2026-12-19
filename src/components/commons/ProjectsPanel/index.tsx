@@ -551,7 +551,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
       : allTiles;
 
     if (sort === 'recent') {
-      return [...filtered].sort((a, b) => {
+      return filtered.filter((t) => t.type !== 'note').sort((a, b) => {
         const at = activity.get(a.id)?.at;
         const bt = activity.get(b.id)?.at;
         if (!at && !bt) return 0;
