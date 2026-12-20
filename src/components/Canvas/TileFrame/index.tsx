@@ -105,8 +105,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const onClaudeStatus = (s: string) => setAgentBusy(s === 'busy');
   const agentLive = agentType !== null;
   React.useEffect(() => {
-    if (live) onAgentState(tile.id, agentLive, agentBusy);
-  }, [tile.id, live, agentLive, agentBusy, onAgentState]);
+    if (live && tile.type === 'term') onAgentState(tile.id, agentLive, agentBusy);
+  }, [tile.id, tile.type, live, agentLive, agentBusy, onAgentState]);
   React.useEffect(() => reportAgent(tile.id, agentType, agentBusy), [tile.id, agentType, agentBusy]);
   const onClaudeDiff = (a: number, r: number) => setDiff(a || r ? { a, r } : null);
   const onProgress = (state: number, pct: number) => setProgress(state === 0 || state === 3 ? null : { state, pct });

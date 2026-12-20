@@ -18,6 +18,7 @@ import { useChatSession } from '~/usecase/hooks/useChatSession';
 import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
 import { chatNotification } from '~/usecase/util/chatNotify';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
+import { chatAgentStatus, setAgentStatus } from '~/usecase/util/agentStatus';
 import { reportChatEvent, reportModel } from '~/usecase/util/tileActivity';
 import { chatDiffStat, lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
 import { getBinding, matchCombo } from '~/usecase/util/keybindings';
@@ -93,6 +94,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, takeBack, resolvePermission, sendAnswer, revert, sendCompact, sendMcp, authenticateMcp, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
     useChatSession({ onForked, onNewChat, onEvents: onChatEvents });
   sessionRef.current = session;
+  const agentStatus = session ? chatAgentStatus(session.status) : undefined;
+  React.useEffect(() => {
+    if (agentStatus !== undefined) setAgentStatus(tile.id, agentStatus);
+  }, [tile.id, agentStatus]);
   const mcpServers = chatState.mcpServers ?? session?.mcp_servers ?? NO_MCP_SERVERS;
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);

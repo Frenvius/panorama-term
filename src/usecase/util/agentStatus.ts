@@ -1,3 +1,5 @@
+import type { ChatSessionStatus } from '~/domain/interfaces/chatSession.interface';
+
 export type AgentStatus = 'idle' | 'busy';
 
 const listeners = new Set<() => void>();
@@ -6,6 +8,12 @@ let statuses = new Map<string, AgentStatus>();
 export const toAgentStatus = (raw: string): AgentStatus | null => {
   if (raw === 'exited') return null;
   return raw === 'busy' ? 'busy' : 'idle';
+};
+
+export const chatAgentStatus = (status: ChatSessionStatus): AgentStatus | null => {
+  if (status === 'running') return 'busy';
+  if (status === 'idle' || status === 'awaiting_permission') return 'idle';
+  return null;
 };
 
 export const getAgentStatuses = (): Map<string, AgentStatus> => statuses;

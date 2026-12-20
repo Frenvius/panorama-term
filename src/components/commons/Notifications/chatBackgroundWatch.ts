@@ -3,6 +3,7 @@ import React from 'react';
 import { lastAssistantText } from '~/usecase/util/chatFormat';
 import { chatNotification } from '~/usecase/util/chatNotify';
 import { reportChatEvent } from '~/usecase/util/tileActivity';
+import { chatAgentStatus, setAgentStatus } from '~/usecase/util/agentStatus';
 import { backgroundChatTargets } from '~/usecase/util/backgroundTargets';
 import { notifyBackground } from '~/components/commons/Notifications/bridge';
 import { spacesService, getSpacesVersion, subscribeSpaces } from '~/usecase/service/spaces.service';
@@ -19,6 +20,7 @@ const openChatWatch = (target: ChatWatchTarget): WebSocket => {
   let turnEvents: ChatSessionEvent[] = [];
 
   const onFrame = (frame: ChatServerFrame) => {
+    if (frame.type === 'snapshot' || frame.type === 'session') setAgentStatus(target.tileId, chatAgentStatus(frame.session.status));
     if (frame.type === 'snapshot') {
       lastSeq = frame.events.reduce((max, wire) => Math.max(max, wire.seq ?? 0), lastSeq);
       return;
