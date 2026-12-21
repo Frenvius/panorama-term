@@ -136,9 +136,20 @@ pub fn capture(
 fn capture_inner(cwd: PathBuf, session_id: SessionId, turn: usize, phase: CheckpointPhase) -> Result<(), String> {
     let top = repo_root(&cwd)?;
     let index = temp_index_path(phase.as_str());
+    seed_index_from_repo(&top, &index);
     let result = capture_with_index(&top, &session_id, turn, phase, &index);
     let _ = std::fs::remove_file(&index);
     result
+}
+
+fn seed_index_from_repo(top: &Path, index: &Path) {
+    let Ok(raw) = git_run(top, &["rev-parse", "--path-format=absolute", "--git-path", "index"], &[]) else {
+        return;
+    };
+    let repo_index = PathBuf::from(String::from_utf8_lossy(&raw).trim());
+    if repo_index.is_file() {
+        let _ = std::fs::copy(repo_index, index);
+    }
 }
 
 fn capture_with_index(

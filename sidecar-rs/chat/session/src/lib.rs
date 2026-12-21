@@ -429,6 +429,28 @@ pub enum SessionEvent {
     },
 }
 
+impl SessionEvent {
+    pub fn absorb_reasoning(&mut self, next: &SessionEvent) -> bool {
+        let (
+            SessionEvent::Reasoning { message_id, text, tokens },
+            SessionEvent::Reasoning { message_id: next_id, text: next_text, tokens: next_tokens },
+        ) = (self, next)
+        else {
+            return false;
+        };
+        if message_id != next_id {
+            return false;
+        }
+        if let Some(next_text) = next_text {
+            text.get_or_insert_with(String::new).push_str(next_text);
+        }
+        if next_tokens.is_some() {
+            *tokens = *next_tokens;
+        }
+        true
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
@@ -707,6 +729,27 @@ impl DriverSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reasoning(id: &str, text: Option<&str>, tokens: Option<u64>) -> SessionEvent {
+        SessionEvent::Reasoning { message_id: id.into(), text: text.map(Into::into), tokens }
+    }
+
+    #[test]
+    fn absorb_reasoning_concatenates_text_and_keeps_latest_tokens() {
+        let mut event = reasoning("m", None, Some(5));
+        assert!(event.absorb_reasoning(&reasoning("m", Some("ab"), None)));
+        assert!(event.absorb_reasoning(&reasoning("m", Some("c"), Some(9))));
+        assert!(event.absorb_reasoning(&reasoning("m", None, None)));
+        assert_eq!(event, reasoning("m", Some("abc"), Some(9)));
+    }
+
+    #[test]
+    fn absorb_reasoning_rejects_other_messages_and_event_kinds() {
+        let mut event = reasoning("m", Some("a"), None);
+        assert!(!event.absorb_reasoning(&reasoning("n", Some("b"), None)));
+        assert!(!event.absorb_reasoning(&SessionEvent::TurnStarted));
+        assert_eq!(event, reasoning("m", Some("a"), None));
+    }
 
     #[test]
     fn custom_endpoint_is_its_own_account() {

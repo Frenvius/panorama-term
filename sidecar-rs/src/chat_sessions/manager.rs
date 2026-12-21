@@ -174,6 +174,15 @@ enum StoreCommand {
         session_id: SessionId,
         reply: Sender<Result<Vec<StoredEvent>, StoreError>>,
     },
+    CountUserMessages {
+        session_id: SessionId,
+        reply: Sender<Result<usize, StoreError>>,
+    },
+    HasCheckpoint {
+        session_id: SessionId,
+        turn: usize,
+        reply: Sender<Result<bool, StoreError>>,
+    },
     TruncateEvents {
         session_id: SessionId,
         from_seq: u64,
@@ -207,7 +216,7 @@ struct PumpArgs {
     session_id: SessionId,
     events_rx: Receiver<SessionEvent>,
     store_tx: Sender<StoreCommand>,
-    batch_tx: tokio::sync::mpsc::Sender<(Vec<SessionEvent>, Option<Vec<Option<StoredEvent>>>)>,
+    batch_tx: EventBatchSender,
     drain_tx: Sender<()>,
 }
 
@@ -1913,13 +1922,9 @@ impl ChatSessions {
         let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
             return;
         };
-        let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
+        let Ok(turn) = self.count_user_messages_blocking(session_id) else {
             return;
         };
-        let turn = rows
-            .iter()
-            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
-            .count();
         if checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start).is_ok() {
             inner.open_checkpoints.insert(session_id, turn);
         }
@@ -1929,13 +1934,9 @@ impl ChatSessions {
         let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
             return;
         };
-        let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
+        let Ok(total) = self.count_user_messages_blocking(session_id) else {
             return;
         };
-        let total = rows
-            .iter()
-            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
-            .count();
         for turn in total.saturating_sub(new_messages)..total {
             if !checkpoint::has_ref(&cwd, &session_id, turn, CheckpointPhase::Start) {
                 let _ = checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start);
@@ -1948,19 +1949,14 @@ impl ChatSessions {
             return;
         };
         let opened = inner.open_checkpoints.remove(&session_id);
-        let Ok(rows) = self.load_stored_rows_blocking(session_id) else {
+        let Some(last) = self
+            .count_user_messages_blocking(session_id)
+            .ok()
+            .and_then(|count| count.checked_sub(1))
+        else {
             return;
         };
-        let last = match rows
-            .iter()
-            .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
-            .count()
-            .checked_sub(1)
-        {
-            Some(turn) => turn,
-            None => return,
-        };
-        if opened.is_none() && checkpoint_recorded(&rows, last) {
+        if opened.is_none() && self.has_checkpoint_blocking(session_id, last) {
             return;
         }
         let turn = opened.map_or(last, |first| first.min(last));
@@ -2054,6 +2050,21 @@ impl ChatSessions {
             .recv()
             .map_err(|_| "store worker unavailable".to_string())?
             .map_err(|error| error.to_string())
+    }
+
+    fn count_user_messages_blocking(&self, session_id: SessionId) -> Result<usize, String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::CountUserMessages { session_id, reply: reply_tx });
+        reply_rx
+            .recv()
+            .map_err(|_| "store worker unavailable".to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    fn has_checkpoint_blocking(&self, session_id: SessionId, turn: usize) -> bool {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send_store(StoreCommand::HasCheckpoint { session_id, turn, reply: reply_tx });
+        matches!(reply_rx.recv(), Ok(Ok(true)))
     }
 
     fn load_stored_blocking(&self, session_id: SessionId) -> Result<Vec<SessionEvent>, String> {
@@ -2396,7 +2407,9 @@ impl DeltaCoalescer {
     fn push(&mut self, event: SessionEvent) -> Vec<SessionEvent> {
         if matches!(
             event,
-            SessionEvent::AssistantTextDelta { .. } | SessionEvent::ToolOutputDelta { .. }
+            SessionEvent::AssistantTextDelta { .. }
+                | SessionEvent::ToolOutputDelta { .. }
+                | SessionEvent::Reasoning { .. }
         ) {
             if !Self::merge_last_delta(&mut self.pending, &event) {
                 self.pending.push(event);
@@ -2416,6 +2429,9 @@ impl DeltaCoalescer {
         let Some(last) = pending.last_mut() else {
             return false;
         };
+        if last.absorb_reasoning(event) {
+            return true;
+        }
         match (last, event) {
             (
                 SessionEvent::AssistantTextDelta { message_id: last_id, text: last_text },
@@ -2451,41 +2467,85 @@ fn select_replay_events(events: Vec<StoredEvent>, after_seq: Option<u64>) -> (Ve
     )
 }
 
-fn send_flush(
+type EventBatchSender = tokio::sync::mpsc::Sender<(Vec<SessionEvent>, Option<Vec<Option<StoredEvent>>>)>;
+
+struct EventSink {
     session_id: SessionId,
-    store_tx: &Sender<StoreCommand>,
-    batch_tx: &tokio::sync::mpsc::Sender<(Vec<SessionEvent>, Option<Vec<Option<StoredEvent>>>)>,
-    batch: Vec<SessionEvent>,
-) -> bool {
-    let deltas = batch
-        .iter()
-        .filter(|event| !is_persisted_event(event))
-        .cloned()
-        .collect::<Vec<SessionEvent>>();
-    let persisted = batch
-        .iter()
-        .filter(|event| is_persisted_event(event))
-        .cloned()
-        .collect::<Vec<SessionEvent>>();
-    if !deltas.is_empty() && batch_tx.blocking_send((deltas, None)).is_err() {
-        return false;
-    }
-    if persisted.is_empty() {
-        return true;
-    }
-    let (reply_tx, reply_rx) = mpsc::channel();
-    let rows = match store_tx.send(StoreCommand::AppendEvents {
-        session_id,
-        events: persisted.clone(),
-        reply: Some(reply_tx),
-    }) {
-        Ok(()) => reply_rx.recv().ok().and_then(|result| result.ok()),
-        Err(error) => {
-            eprintln!("panorama: failed to queue session events for {session_id}: {error}");
-            None
+    store_tx: Sender<StoreCommand>,
+    batch_tx: EventBatchSender,
+    held_reasoning: Option<SessionEvent>,
+}
+
+impl EventSink {
+    fn flush(&mut self, batch: Vec<SessionEvent>) -> bool {
+        let mut live = Vec::new();
+        let mut persisted = Vec::new();
+        for event in batch {
+            let is_reasoning = matches!(event, SessionEvent::Reasoning { .. });
+            if is_reasoning || !is_persisted_event(&event) {
+                if !persisted.is_empty() && !self.send_persisted(std::mem::take(&mut persisted)) {
+                    return false;
+                }
+                if is_reasoning {
+                    self.hold_reasoning(&event);
+                }
+                live.push(event);
+                continue;
+            }
+            if !live.is_empty() && !self.send_live(std::mem::take(&mut live)) {
+                return false;
+            }
+            self.store_held_reasoning();
+            persisted.push(event);
         }
-    };
-    batch_tx.blocking_send((persisted, rows)).is_ok()
+        (live.is_empty() || self.send_live(live)) && (persisted.is_empty() || self.send_persisted(persisted))
+    }
+
+    fn finish(&mut self) {
+        self.store_held_reasoning();
+    }
+
+    fn hold_reasoning(&mut self, event: &SessionEvent) {
+        if self.held_reasoning.as_mut().is_some_and(|held| held.absorb_reasoning(event)) {
+            return;
+        }
+        self.store_held_reasoning();
+        self.held_reasoning = Some(event.clone());
+    }
+
+    fn store_held_reasoning(&mut self) {
+        let Some(event) = self.held_reasoning.take() else {
+            return;
+        };
+        let command = StoreCommand::AppendEvents {
+            session_id: self.session_id,
+            events: vec![event],
+            reply: None,
+        };
+        if let Err(error) = self.store_tx.send(command) {
+            eprintln!("panorama: failed to queue reasoning for {}: {error}", self.session_id);
+        }
+    }
+
+    fn send_live(&self, events: Vec<SessionEvent>) -> bool {
+        self.batch_tx.blocking_send((events, None)).is_ok()
+    }
+
+    fn send_persisted(&self, events: Vec<SessionEvent>) -> bool {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let rows = match self.store_tx.send(StoreCommand::AppendEvents {
+            session_id: self.session_id,
+            events: events.clone(),
+            reply: Some(reply_tx),
+        }) {
+            Ok(()) => reply_rx.recv().ok().and_then(|result| result.ok()),
+            Err(error) => {
+                eprintln!("panorama: failed to queue session events for {}: {error}", self.session_id);
+                None
+            }
+        };
+        self.batch_tx.blocking_send((events, rows)).is_ok()
+    }
 }
 
 fn pump_driver_events(args: PumpArgs) {
@@ -2496,6 +2556,7 @@ fn pump_driver_events(args: PumpArgs) {
         batch_tx,
         drain_tx,
     } = args;
+    let mut sink = EventSink { session_id, store_tx, batch_tx, held_reasoning: None };
     let mut coalescer = DeltaCoalescer::new();
     let mut disconnected = false;
     while !disconnected {
@@ -2532,10 +2593,11 @@ fn pump_driver_events(args: PumpArgs) {
         if ready.is_empty() {
             continue;
         }
-        if !send_flush(session_id, &store_tx, &batch_tx, ready) {
+        if !sink.flush(ready) {
             break;
         }
     }
+    sink.finish();
     let _ = drain_tx.send(());
 }
 
@@ -2579,6 +2641,12 @@ fn spawn_store_worker(mut store: EventStore) -> Sender<StoreCommand> {
                     StoreCommand::LoadStored { session_id, reply } => {
                         let result = store.load_stored_events(session_id);
                         let _ = reply.send(result);
+                    }
+                    StoreCommand::CountUserMessages { session_id, reply } => {
+                        let _ = reply.send(store.count_user_messages(session_id));
+                    }
+                    StoreCommand::HasCheckpoint { session_id, turn, reply } => {
+                        let _ = reply.send(store.has_checkpoint(session_id, turn));
                     }
                     StoreCommand::TruncateEvents {
                         session_id,
@@ -2826,11 +2894,6 @@ fn fork_turn_count(rows: &[StoredEvent], cut_seq: u64) -> usize {
     turn_count
 }
 
-fn checkpoint_recorded(rows: &[StoredEvent], turn: usize) -> bool {
-    rows.iter()
-        .any(|row| matches!(row.event, SessionEvent::Checkpoint { turn: recorded, .. } if recorded == turn))
-}
-
 fn turn_has_output<'a>(mut events: impl Iterator<Item = &'a SessionEvent>) -> bool {
     events.any(|event| match event {
         SessionEvent::AssistantMessage { text, .. } => !text.trim().is_empty(),
@@ -2938,6 +3001,20 @@ mod tests {
             coalescer.flush(),
             vec![text_delta("m1", "a"), text_delta("m2", "b")]
         );
+    }
+
+    #[test]
+    fn coalescer_merges_reasoning_deltas_of_same_message() {
+        let mut coalescer = DeltaCoalescer::new();
+        let reasoning = |id: &str, text: &str| SessionEvent::Reasoning {
+            message_id: id.into(),
+            text: Some(text.into()),
+            tokens: None,
+        };
+        assert!(coalescer.push(reasoning("m1", "th")).is_empty());
+        assert!(coalescer.push(reasoning("m1", "ink")).is_empty());
+        assert!(coalescer.push(reasoning("m2", "x")).is_empty());
+        assert_eq!(coalescer.flush(), vec![reasoning("m1", "think"), reasoning("m2", "x")]);
     }
 
     #[test]
@@ -3313,20 +3390,6 @@ mod tests {
         let queue = queued_prompts(&inner, id);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].text, "/compact");
-    }
-
-    #[test]
-    fn checkpoint_recorded_matches_only_the_same_turn() {
-        let rows: Vec<StoredEvent> = vec![
-            SessionEvent::UserMessage { text: "a".into(), images: Vec::new() },
-            SessionEvent::Checkpoint { turn: 0, files: 1, added: 1, removed: 0 },
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, event)| stored(index as u64 + 1, event))
-        .collect();
-        assert!(checkpoint_recorded(&rows, 0));
-        assert!(!checkpoint_recorded(&rows, 1));
     }
 
     #[test]

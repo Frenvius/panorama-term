@@ -5,7 +5,10 @@ use serde::Serialize;
 
 use crate::{Session, SessionEvent, SessionId};
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
+const USER_MESSAGE_PREFIX: &str = r#"{"type":"user_message","#;
+const CHECKPOINT_PREFIX: &str = r#"{"type":"checkpoint","#;
+const REASONING_PREFIX: &str = r#"{"type":"reasoning","#;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -198,6 +201,26 @@ impl EventStore {
             });
         }
         Ok(stored)
+    }
+
+    pub fn count_user_messages(&self, session_id: SessionId) -> Result<usize, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM events
+             WHERE session_id = ?1 AND substr(payload, 1, ?2) = ?3",
+            params![session_id.to_string(), USER_MESSAGE_PREFIX.len() as i64, USER_MESSAGE_PREFIX],
+            |row| row.get(0),
+        )?;
+        Ok(count as usize)
+    }
+
+    pub fn has_checkpoint(&self, session_id: SessionId, turn: usize) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events
+             WHERE session_id = ?1 AND substr(payload, 1, ?2) = ?3
+               AND json_extract(payload, '$.turn') = ?4)",
+            params![session_id.to_string(), CHECKPOINT_PREFIX.len() as i64, CHECKPOINT_PREFIX, turn as i64],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn load_events(&self, session_id: SessionId) -> Result<Vec<SessionEvent>, StoreError> {
@@ -416,9 +439,66 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
              WHERE json_extract(payload, '$.type') IN ('user_message', 'assistant_message');"
         )?;
     }
+    let compacted = if version < 5 { compact_reasoning_runs(&tx)? } else { 0 };
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
+    if compacted > 0 {
+        conn.execute_batch("VACUUM")?;
+    }
     Ok(())
+}
+
+struct ReasoningRun {
+    rowid: i64,
+    session_id: String,
+    event: SessionEvent,
+    absorbed: bool,
+}
+
+fn finish_run(run: Option<ReasoningRun>, merged: &mut Vec<(i64, String)>) -> Result<(), StoreError> {
+    if let Some(run) = run.filter(|run| run.absorbed) {
+        merged.push((run.rowid, serde_json::to_string(&run.event)?));
+    }
+    Ok(())
+}
+
+fn compact_reasoning_runs(conn: &Connection) -> Result<usize, StoreError> {
+    let mut merged: Vec<(i64, String)> = Vec::new();
+    let mut absorbed_rowids: Vec<i64> = Vec::new();
+    {
+        let mut select =
+            conn.prepare("SELECT rowid, session_id, payload FROM events ORDER BY session_id, seq")?;
+        let mut rows = select.query([])?;
+        let mut run: Option<ReasoningRun> = None;
+        while let Some(row) = rows.next()? {
+            let rowid: i64 = row.get(0)?;
+            let session_id: String = row.get(1)?;
+            let payload: String = row.get(2)?;
+            let event = match payload.starts_with(REASONING_PREFIX) {
+                true => serde_json::from_str::<SessionEvent>(&payload).ok(),
+                false => None,
+            };
+            if let (Some(event), Some(head)) = (&event, run.as_mut()) {
+                if head.session_id == session_id && head.event.absorb_reasoning(event) {
+                    head.absorbed = true;
+                    absorbed_rowids.push(rowid);
+                    continue;
+                }
+            }
+            finish_run(run.take(), &mut merged)?;
+            run = event.map(|event| ReasoningRun { rowid, session_id, event, absorbed: false });
+        }
+        finish_run(run, &mut merged)?;
+    }
+    let mut update = conn.prepare("UPDATE events SET payload = ?2 WHERE rowid = ?1")?;
+    for (rowid, payload) in &merged {
+        update.execute(params![rowid, payload])?;
+    }
+    let mut delete = conn.prepare("DELETE FROM events WHERE rowid = ?1")?;
+    for rowid in &absorbed_rowids {
+        delete.execute([rowid])?;
+    }
+    Ok(absorbed_rowids.len())
 }
 
 #[cfg(test)]
@@ -819,6 +899,82 @@ mod tests {
         assert_eq!(
             remaining,
             vec![events[0].clone(), events[1].clone()]
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn reasoning(id: &str, text: &str) -> SessionEvent {
+        SessionEvent::Reasoning { message_id: id.into(), text: Some(text.into()), tokens: None }
+    }
+
+    #[test]
+    fn counts_user_messages_and_finds_checkpoints_per_turn() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let session = make_session(Provider::Custom, "D:/proj", "count");
+        store.create_session(&session).unwrap();
+        store
+            .append_events(
+                session.id,
+                &[
+                    SessionEvent::UserMessage { text: "one".into(), images: vec![] },
+                    SessionEvent::AssistantMessage { message_id: "m".into(), text: "user_message".into() },
+                    SessionEvent::Checkpoint { turn: 0, files: 1, added: 1, removed: 0 },
+                    SessionEvent::UserMessage { text: "two".into(), images: vec![] },
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.count_user_messages(session.id).unwrap(), 2);
+        assert!(store.has_checkpoint(session.id, 0).unwrap());
+        assert!(!store.has_checkpoint(session.id, 1).unwrap());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn migration_compacts_adjacent_reasoning_deltas_per_message() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let first = make_session(Provider::Custom, "D:/proj", "first");
+        let second = make_session(Provider::Custom, "D:/proj", "second");
+        store.create_session(&first).unwrap();
+        store.create_session(&second).unwrap();
+        store
+            .append_events(
+                first.id,
+                &[
+                    reasoning("m1", "th"),
+                    reasoning("m1", "in"),
+                    reasoning("m1", "k"),
+                    reasoning("m2", "x"),
+                    SessionEvent::AssistantMessage { message_id: "m2".into(), text: "done".into() },
+                    reasoning("m2", "y"),
+                ],
+            )
+            .unwrap();
+        store.append_events(second.id, &[reasoning("m1", "a"), reasoning("m1", "b")]).unwrap();
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        drop(conn);
+
+        let store = EventStore::open(&path).unwrap();
+        assert_eq!(
+            store.load_events(first.id).unwrap(),
+            vec![
+                reasoning("m1", "think"),
+                reasoning("m2", "x"),
+                SessionEvent::AssistantMessage { message_id: "m2".into(), text: "done".into() },
+                reasoning("m2", "y"),
+            ]
+        );
+        assert_eq!(store.load_events(second.id).unwrap(), vec![reasoning("m1", "ab")]);
+        assert_eq!(
+            store.load_stored_events(first.id).unwrap().iter().map(|row| row.seq).collect::<Vec<u64>>(),
+            vec![1, 4, 5, 6]
         );
         drop(store);
         std::fs::remove_file(path).unwrap();
