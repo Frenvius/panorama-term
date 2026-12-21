@@ -7,34 +7,6 @@
   border-bottom: 1px solid var(--border-1);
 }
 
-.headerTitleWrap {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-}
-
-.headerTitle {
-  color: var(--text-strong);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.countBadge {
-  display: inline-flex;
-  height: 18px;
-  min-width: 18px;
-  align-items: center;
-  justify-content: center;
-  padding: 0 6px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  border-radius: 9999px;
-  background: var(--hover-soft);
-}
-
 .headerActions {
   display: flex;
   flex: none;
@@ -162,6 +134,8 @@
 }
 
 .filter {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -197,7 +171,7 @@
   min-height: 0;
   flex-direction: column;
   gap: 4px;
-  padding: 0 8px 8px;
+  padding: 8px;
   scrollbar-width: thin;
   scrollbar-color: var(--border-2) transparent;
 }

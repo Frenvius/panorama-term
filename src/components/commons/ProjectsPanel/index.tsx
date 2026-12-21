@@ -586,8 +586,6 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     { value: 'attention', label: 'Attention', count: attentionCount }
   ];
 
-  const totalGroups = groups.length;
-
   const reorderable = sort === 'projects' && !needle;
 
   const reorderGroup = (from: ProjectGroup, to: ProjectGroup, place: DropPlace) => {
@@ -835,16 +833,15 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
 
   const orphanRuns = liveBoards(actions.orphanRuns ?? [], now).filter((s) => !needle || `${s.run.title} ${s.run.repo}`.toLowerCase().includes(needle));
   const otherBoardsOpen = Boolean(needle) || collapsed.has('other-boards:expanded');
-  const agentsOpen = Boolean(needle) || !collapsed.has('agents:collapsed');
   const isEmpty = groups.length === 0 && orphanRuns.length === 0;
   const terminateCount = terminateGroup ? terminateGroup.tiles.filter((t) => t.type === 'term').length : 0;
 
   return (
     <>
       <div className={styles.header}>
-        <div className={styles.headerTitleWrap}>
-          <span className={styles.headerTitle}>Projects</span>
-          <span className={styles.countBadge}>{totalGroups}</span>
+        <div className={styles.filter}>
+          <Search size={12} strokeWidth={2} />
+          <input value={query} onChange={handleQueryChange} placeholder="Filter projects" aria-label="Filter projects and tiles" />
         </div>
         <div className={styles.headerActions}>
           <button
@@ -923,21 +920,10 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
       )}
 
       <div className={styles.toolbarWrap}>
-        <div className={styles.filter}>
-          <Search size={12} strokeWidth={2} />
-          <input value={query} onChange={handleQueryChange} placeholder="Filter projects & tiles" />
-        </div>
         <PillTabs value={sort} options={sortOptions} onChange={pickSort} />
       </div>
 
       <div className={styles.body} {...bodyHandlers}>
-        <AgentsGroup
-          isOpen={agentsOpen}
-          onToggle={() => toggleCollapsed('agents:collapsed')}
-          activeProject={groups.find((g) => g.key === activeGroupKey)?.path ?? null}
-          onNewAgent={(cwd) => actions.onNewAgent?.(cwd)}
-          onEditAgent={(agent) => actions.onEditAgent?.(agent)}
-        />
         {orphanRuns.length > 0 && (
           <div className={styles.groupBlock}>
             <div className={styles.groupRow} onClick={() => toggleCollapsed('other-boards:expanded')}>
@@ -1068,6 +1054,14 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           })
         )}
       </div>
+
+      <AgentsGroup
+        isOpen={collapsed.has('agents:expanded')}
+        onToggle={() => toggleCollapsed('agents:expanded')}
+        activeProject={groups.find((g) => g.key === activeGroupKey)?.path ?? null}
+        onNewAgent={(cwd) => actions.onNewAgent?.(cwd)}
+        onEditAgent={(agent) => actions.onEditAgent?.(agent)}
+      />
 
       {groupMenu && (
         <ContextMenu

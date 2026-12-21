@@ -52,7 +52,6 @@
   z-index: 70;
   display: flex;
   flex-direction: column;
-  max-height: 320px;
   min-width: 200px;
   border: 1px solid var(--border-2);
   border-radius: 8px;
@@ -110,6 +109,9 @@
 .list {
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
 }
 
 .option {

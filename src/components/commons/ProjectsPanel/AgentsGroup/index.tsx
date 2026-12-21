@@ -1,7 +1,7 @@
 import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 
 import React from 'react';
-import { Plus, ChevronDown, ChevronRight, TriangleAlert } from 'lucide-react';
+import { Plus, ChevronUp, ChevronDown, TriangleAlert } from 'lucide-react';
 
 import AgentRow from './AgentRow';
 import UserInboxRow from './UserInboxRow';
@@ -9,6 +9,7 @@ import styles from './styles.module.scss';
 import { sortAgents } from '~/usecase/util/agents';
 import { deleteAgent } from '~/adapter/agents/agents.client';
 import { useAgents, agentActions } from '~/usecase/hooks/useAgents';
+import { useAgentMessages } from '~/usecase/hooks/useAgentMessages';
 import ConfirmDialog from '~/components/commons/Settings/ConfirmDialog';
 
 interface AgentsGroupProps {
@@ -21,6 +22,7 @@ interface AgentsGroupProps {
 
 const AgentsGroup = ({ isOpen, onToggle, activeProject, onNewAgent, onEditAgent }: AgentsGroupProps) => {
   const { agents, restartNeededIds } = useAgents();
+  const { userUnread } = useAgentMessages('user');
   const [confirmDelete, setConfirmDelete] = React.useState<string | null>(null);
 
   const sorted = sortAgents(agents);
@@ -48,21 +50,24 @@ const AgentsGroup = ({ isOpen, onToggle, activeProject, onNewAgent, onEditAgent 
       <div className={styles.group}>
         <div className={styles.header} onClick={onToggle}>
           <div className={styles.headerMain}>
+            <span className={styles.title}>Agents</span>
+            {showWarning && <TriangleAlert size={12} strokeWidth={2} className={styles.warning} />}
+            {!isOpen && userUnread > 0 && (
+              <span className={styles.unread} aria-label={`${userUnread} unread messages`}>{userUnread}</span>
+            )}
+          </div>
+          <div className={styles.headerActions}>
+            <button type="button" className={styles.addBtn} onClick={handleNewAgent} aria-label="New agent">
+              <Plus size={12} strokeWidth={2.25} />
+            </button>
+            <span className={styles.count}>{agents.length}</span>
             <button
               type="button"
               className={styles.caret}
               aria-label={isOpen ? 'Collapse Agents' : 'Expand Agents'}
               aria-expanded={isOpen}
             >
-              {isOpen ? <ChevronDown size={12} strokeWidth={2.25} /> : <ChevronRight size={12} strokeWidth={2.25} />}
-            </button>
-            <span className={styles.title}>Agents</span>
-            {showWarning && <TriangleAlert size={12} strokeWidth={2} className={styles.warning} />}
-          </div>
-          <div className={styles.headerActions}>
-            <span className={styles.count}>{agents.length}</span>
-            <button type="button" className={styles.addBtn} onClick={handleNewAgent} aria-label="New agent">
-              <Plus size={12} strokeWidth={2.25} />
+              {isOpen ? <ChevronDown size={12} strokeWidth={2.25} /> : <ChevronUp size={12} strokeWidth={2.25} />}
             </button>
           </div>
         </div>

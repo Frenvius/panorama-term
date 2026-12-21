@@ -1,12 +1,16 @@
 import type { OrchAgent } from '~/domain/interfaces/orch.interface';
 
 import React from 'react';
+import ReactDOM from 'react-dom';
 import { X, ChevronDown } from 'lucide-react';
 
 import { orchSettingsActions } from '~/usecase/hooks/useOrchSettings';
 import styles from './styles.module.scss';
 
 const MAX_VISIBLE = 50;
+const POPOVER_GAP = 2;
+const VIEWPORT_MARGIN = 8;
+const POPOVER_MAX_HEIGHT = 320;
 
 interface OptionMeta {
   value: string;
@@ -82,6 +86,7 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
   const [open, setOpen] = React.useState(false);
   const [cursor, setCursor] = React.useState(0);
   const rootRef = React.useRef<HTMLDivElement>(null);
+  const popoverRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
   const [popoverStyle, setPopoverStyle] = React.useState<React.CSSProperties>({});
@@ -106,14 +111,17 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
     const trigger = rootRef.current?.querySelector('button');
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const popoverH = Math.min(300, rows.length * 32 + 48);
-    const above = spaceBelow < popoverH + 8 && rect.top > popoverH + 8;
+    const spaceAbove = rect.top - POPOVER_GAP - VIEWPORT_MARGIN;
+    const spaceBelow = window.innerHeight - rect.bottom - POPOVER_GAP - VIEWPORT_MARGIN;
+    const wantedHeight = Math.min(POPOVER_MAX_HEIGHT, rows.length * 32 + 48);
+    const above = spaceBelow < wantedHeight && spaceAbove > spaceBelow;
     setPopoverStyle({
-      top: above ? undefined : rect.bottom + 2,
-      bottom: above ? window.innerHeight - rect.top + 2 : undefined,
+      top: above ? undefined : rect.bottom + POPOVER_GAP,
+      bottom: above ? window.innerHeight - rect.top + POPOVER_GAP : undefined,
       left: rect.left,
-      minWidth: rect.width
+      minWidth: rect.width,
+      maxWidth: window.innerWidth - rect.left - VIEWPORT_MARGIN,
+      maxHeight: Math.min(POPOVER_MAX_HEIGHT, above ? spaceAbove : spaceBelow)
     });
     setOpen(true);
     setCursor(0);
@@ -139,7 +147,8 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
   React.useEffect(() => {
     if (!open) return;
     const handleOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) closePopover();
+      const target = e.target as Node;
+      if (!rootRef.current?.contains(target) && !popoverRef.current?.contains(target)) closePopover();
     };
     document.addEventListener('mousedown', handleOutside, true);
     return () => document.removeEventListener('mousedown', handleOutside, true);
@@ -168,8 +177,8 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
         }
       }
     };
-    document.addEventListener('keydown', handleKey, true);
-    return () => document.removeEventListener('keydown', handleKey, true);
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
   }, [open, cursor, rows]);
 
   React.useEffect(() => {
@@ -205,8 +214,8 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
         <span className={value ? undefined : styles.placeholder}>{value || (placeholder ?? 'Add model...')}</span>
         <ChevronDown size={14} strokeWidth={1.75} className={styles.chevron} />
       </button>
-      {open && (
-        <div className={styles.popover} style={popoverStyle}>
+      {open && ReactDOM.createPortal(
+        <div ref={popoverRef} className={styles.popover} style={popoverStyle}>
           <div className={styles.searchRow}>
             <input
               ref={inputRef}
@@ -274,7 +283,8 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
               })
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
