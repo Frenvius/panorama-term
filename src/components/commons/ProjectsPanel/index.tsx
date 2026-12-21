@@ -373,7 +373,7 @@ const GroupRow = ({
             type="button"
             className={styles.caretBtn}
             onClick={handleToggle}
-            aria-label={expanded ? 'Collapse group' : 'Expand group'}
+            aria-label={expanded ? 'Collapse' : 'Expand'}
           >
             {expanded ? <ChevronDown size={12} strokeWidth={2.25} /> : <ChevronRight size={12} strokeWidth={2.25} />}
           </button>
@@ -413,7 +413,7 @@ const GroupRow = ({
                 type="button"
                 onClick={handleQuickAdd}
                 className={styles.miniBtn}
-                aria-label={`${quickAdd.label} in group`}
+                aria-label={`${quickAdd.label} in ${group.title}`}
                 data-tooltip={quickAdd.label}
                 data-tooltip-place="bottom"
               >
@@ -691,7 +691,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     if (group.kind === 'frame' && group.frameId) {
       items.push('separator');
       items.push({
-        label: group.path ? 'Rename project' : 'Rename group',
+        label: 'Rename project',
         icon: <SquareDashed size={15} strokeWidth={1.75} />,
         onSelect: () => { if (group.frameId) actions.onRenameFrame(group.frameId, group.title); }
       });
@@ -735,7 +735,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     } else if (group.kind === 'frame' && group.frameId && !group.path) {
       items.push('separator');
       items.push({
-        label: 'Delete group',
+        label: 'Delete project',
         icon: <Trash2 size={15} strokeWidth={1.75} />,
         danger: true,
         onSelect: () => { if (group.frameId) actions.onDeleteFrame(group.frameId); }
@@ -907,7 +907,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
             {tidy.preview.projectsReordered > 0
               ? `${tidy.preview.projectsReordered} projects reordered, `
               : ''}
-            {tidy.preview.framesTotal} frame{tidy.preview.framesTotal !== 1 ? 's' : ''}
+            {tidy.preview.framesTotal} project{tidy.preview.framesTotal !== 1 ? 's' : ''}
             {tidy.preview.framesNew > 0 ? ` (${tidy.preview.framesNew} new)` : ''}
           </span>
           <div className={styles.tidyConfirmActions}>

@@ -82,7 +82,8 @@ export const useTidyAI = (opts: UseTidyAIOpts): TidyState => {
       (rawPlan) => {
         const plan = sanitizeTidyPlan(rawPlan, { projectPaths: projects, tiles, frames });
         const knownFrameIds = new Set(frames.map((f) => f.id));
-        const framesNew = plan.frames.filter((f) => !f.frameId || !knownFrameIds.has(f.frameId)).length;
+        const projectFrames = plan.frames.filter((f) => f.frameId || f.path);
+        const framesNew = projectFrames.filter((f) => !f.frameId || !knownFrameIds.has(f.frameId)).length;
 
         const newOrder = plan.projectOrder;
         const currentOrder = projects;
@@ -91,7 +92,7 @@ export const useTidyAI = (opts: UseTidyAIOpts): TidyState => {
           if (newOrder[i] !== currentOrder[i]) projectsReordered++;
         }
 
-        setPreview({ plan, projectsReordered, framesTotal: plan.frames.length, framesNew });
+        setPreview({ plan, projectsReordered, framesTotal: projectFrames.length, framesNew });
         setStatus('preview');
       },
       (err: unknown) => {

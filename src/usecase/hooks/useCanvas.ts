@@ -36,7 +36,7 @@ import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { createId } from '~/usecase/util/id';
 import { moveFrameOrder } from '~/usecase/util/projectOrder';
 import { deriveProjects, applyDeleteProject, reorderFramesByPaths } from '~/usecase/util/projects';
-import { projectRootPath } from '~/usecase/util/projectLayout';
+import { projectName, projectRootPath, tileMatchesProject } from '~/usecase/util/projectLayout';
 import {
   CELL,
   SNAP_PX,
@@ -48,13 +48,11 @@ import {
   NOTE_WIDTH,
   CHAT_WIDTH,
   FRAME_COLOR,
-  FRAME_WIDTH,
   NOTE_HEIGHT,
   CHAT_HEIGHT,
   MAX_ZOOM_KEY,
   MAX_ZOOM_FLOOR,
   TILE_HEIGHT,
-  FRAME_HEIGHT,
   INDICATOR_MS,
   TILE_MIN_WIDTH,
   TOOLBAR_HEIGHT,
@@ -1021,21 +1019,6 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
 
   const clearSelection = React.useCallback(() => setSelected((prev) => (prev.size ? new Set() : prev)), []);
 
-  const addFrame = React.useCallback((x: number, y: number) => {
-    setFrames((prev) => [
-      ...prev,
-      {
-        id: createId(),
-        x: Math.round(x / CELL) * CELL,
-        y: Math.round(y / CELL) * CELL,
-        width: FRAME_WIDTH,
-        height: FRAME_HEIGHT,
-        title: 'Group',
-        color: FRAME_COLOR
-      }
-    ]);
-  }, []);
-
   const framePosRef = React.useRef<{ id: string; x: number; y: number } | null>(null);
 
   const dragFrame = React.useCallback((id: string, x: number, y: number, members: FrameMember[]) => {
@@ -1218,12 +1201,12 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     setFrames(nextFrames);
   }, []);
 
-  const frameSelection = React.useCallback(() => {
-    const sel = selectedRef.current;
-    const members = tilesRef.current.filter((t) => sel.has(t.id));
+  const frameTiles = React.useCallback((ids: string[], path: string) => {
+    const members = tilesRef.current.filter((t) => ids.includes(t.id));
     if (!members.length) return;
     const box = frameBounds(members, currentLayoutSpacing().pad);
-    setFrames((prev) => [...prev, { id: createId(), ...box, title: 'Group', color: FRAME_COLOR }]);
+    setFrames((prev) => [...prev, { id: createId(), ...box, title: projectName(path), color: FRAME_COLOR, path }]);
+    setTiles((prev) => prev.map((t) => (ids.includes(t.id) && !tileMatchesProject(t, path) ? { ...t, workspacePath: path } : t)));
     setSelected((prev) => (prev.size ? new Set() : prev));
   }, []);
 
@@ -1329,7 +1312,6 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     addEditor,
     addRunView,
     patchTile,
-    addFrame,
     createFrame,
     patchFrame,
     placeTiles,
@@ -1368,7 +1350,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     reorderFrameGroups,
     undoLayout: history.undo,
     redoLayout: history.redo,
-    frameSelection,
+    frameTiles,
     activateTile,
     indicatorRef,
     onBgPointerMove,

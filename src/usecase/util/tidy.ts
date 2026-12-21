@@ -136,7 +136,9 @@ export const sanitizeTidyPlan = (plan: TidyPlan, known: TidyKnown): TidyPlan => 
     for (const id of validTileIds) assignedTileIds.add(id);
     const members = validTileIds.map((id) => tileById.get(id)!);
     const { frameId, path } = resolveFrame(frame, members);
-    const tileIds = byProject(members, known.projectPaths).map((t) => t.id);
+    const placed = frameId || path ? members : members.filter((t) => !frameOf(known.frames, t));
+    if (!placed.length) continue;
+    const tileIds = byProject(placed, known.projectPaths).map((t) => t.id);
     frames.push({ title: frame.title, tileIds, ...(frameId && { frameId }), ...(path && { path }) });
   }
 
@@ -238,10 +240,11 @@ export const computeTidyLayout = (plan: TidyPlan, tiles: Tile[], frames: Frame[]
     if (!plannedTiles.length) continue;
 
     const existingFrame = pf.frameId ? frameMap.get(pf.frameId) : undefined;
-    const title = pf.title.trim() || (pf.path ? projectName(pf.path) : 'Group');
+    const title = pf.title.trim() || (pf.path ? projectName(pf.path) : existingFrame?.title || 'Project');
 
     if (!existingFrame) {
-      newFrameList.push({ ...placeRight(plannedTiles), title, color: FRAME_COLOR, ...(pf.path && { path: pf.path }) });
+      const box = placeRight(plannedTiles);
+      if (pf.path) newFrameList.push({ ...box, title, color: FRAME_COLOR, path: pf.path });
       continue;
     }
 

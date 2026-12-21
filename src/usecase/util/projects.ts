@@ -12,6 +12,7 @@ import {
   projectName,
   tileProject,
   projectRootPath,
+  tileCandidatePath,
   normalizeProjectPath
 } from '~/usecase/util/projectLayout';
 
@@ -23,6 +24,18 @@ const rectsOverlap = (
 const DEFAULT_FRAME_TITLES = new Set(['Frame', 'Group', 'Project']);
 
 export const isDefaultFrameTitle = (title: string): boolean => DEFAULT_FRAME_TITLES.has(title);
+
+export const sharedProjectPath = (tiles: Tile[], projects: string[]): string | null => {
+  let shared: string | null = null;
+  for (const tile of tiles) {
+    if (!tileCandidatePath(tile)) continue;
+    const path = tileProject(tile, projects) ?? projectRootPath(tile.workspacePath ?? tile.folderPath ?? tile.cwd ?? '');
+    if (!path || path === DEFAULT_PROJECT) return null;
+    if (shared && shared.toLowerCase() !== path.toLowerCase()) return null;
+    shared ??= path;
+  }
+  return shared;
+};
 
 export const projectPaths = (frames: Frame[]): string[] => {
   const seen = new Set<string>();

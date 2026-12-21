@@ -39,12 +39,12 @@ import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
-import { TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT, FRAME_COLOR } from '~/usecase/util/constants';
+import { CELL, TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT, FRAME_COLOR } from '~/usecase/util/constants';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { showToast } from '~/usecase/util/toasts';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
 import { buildProjectGroups } from '~/usecase/util/projectGroups';
-import { deriveProjects, findProjectFrame, planProjectFrame } from '~/usecase/util/projects';
+import { deriveProjects, findProjectFrame, planProjectFrame, sharedProjectPath } from '~/usecase/util/projects';
 import { spawnInGroup } from '~/usecase/util/projectGroupActions';
 import { projectName, projectRootPath, normalizeProjectPath } from '~/usecase/util/projectLayout';
 import { useProjectsPanelActions } from '~/usecase/hooks/useProjectsPanelActions';
@@ -125,7 +125,6 @@ const Canvas = () => {
     addEditor,
     addRunView,
     patchTile,
-    addFrame,
     gridRef,
     duplicateTile,
     focusTile,
@@ -167,7 +166,7 @@ const Canvas = () => {
     reorderFrameGroups,
     undoLayout,
     redoLayout,
-    frameSelection,
+    frameTiles,
     activateTile,
     setTileCwd,
     setTileOscTitle,
@@ -757,10 +756,6 @@ const Canvas = () => {
   const activeNote = tiles.find((t) => t.id === activeTile && t.type === 'note') ?? null;
   const activeNoteEditor = activeNote ? noteEditors[activeNote.id] : null;
 
-  const newFrame = () => {
-    if (menu) addFrame(menu.wx, menu.wy);
-  };
-
   const sleepAllTerminals = () => void sleepIdleTerminals(tiles, sleepTile);
 
   const alertKinds = React.useMemo(
@@ -1055,7 +1050,7 @@ const Canvas = () => {
     resolve?.(null);
   };
 
-  const canvasOnAddProject = React.useCallback(() => {
+  const addProjectNear = React.useCallback((point?: { x: number; y: number }) => {
     void openFolderPicker().then((path) => {
       if (!path) return;
       const norm = normalizeProjectPath(path);
@@ -1065,13 +1060,34 @@ const Canvas = () => {
         addTile(undefined, norm);
         return;
       }
-      const near = getCanvasCenter();
+      const near = point ?? getCanvasCenter();
       const rect = planProjectFrame({ frames: framesR.current, tiles: tilesR.current, path: norm, near, spacing: currentLayoutSpacing() });
       const frameId = createFrame({ ...rect, title: projectName(norm), color: FRAME_COLOR, path: norm });
       focusFrame(frameId);
       addTile(undefined, norm);
     });
   }, [openFolderPicker, getCanvasCenter, focusFrame, addTile, createFrame]);
+
+  const canvasOnAddProject = React.useCallback(() => addProjectNear(), [addProjectNear]);
+
+  const newProject = () => {
+    if (menu) addProjectNear({ x: Math.round(menu.wx / CELL) * CELL, y: Math.round(menu.wy / CELL) * CELL });
+  };
+
+  const projectFromSelection = async () => {
+    const members = tiles.filter((tile) => selected.has(tile.id));
+    if (!members.length) return;
+    const path = sharedProjectPath(members, canvasProjects) ?? (await openFolderPicker());
+    if (!path) return;
+    const norm = projectRootPath(path);
+    const existing = findProjectFrame(framesR.current, norm);
+    if (existing) {
+      focusFrame(existing.id);
+      showToast({ kind: 'info', message: `${existing.title} already uses this folder` });
+      return;
+    }
+    frameTiles(members.map((tile) => tile.id), norm);
+  };
 
   const canvasSpawnTerminal = React.useCallback((group: ProjectGroup | null) => {
     if (group?.kind === 'frame' && group.frameId) {
@@ -1566,7 +1582,7 @@ const Canvas = () => {
           items={[
             { label: 'New terminal', icon: <SquareTerminal size={15} strokeWidth={1.75} />, onSelect: newTerminal },
             { label: 'New note', icon: <StickyNote size={15} strokeWidth={1.75} />, onSelect: newNote },
-            { label: 'New group', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newFrame },
+            { label: 'New project', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newProject },
             { label: 'Stop all terminals', icon: <Power size={15} strokeWidth={1.75} />, onSelect: sleepAllTerminals },
             {
               label: 'Reorder',
@@ -1577,7 +1593,7 @@ const Canvas = () => {
               ]
             },
             ...(selected.size
-              ? [{ label: 'Group selection', icon: <Group size={15} strokeWidth={1.75} />, onSelect: frameSelection }]
+              ? [{ label: 'Project from selection', icon: <Group size={15} strokeWidth={1.75} />, onSelect: () => void projectFromSelection() }]
               : [])
           ]}
         />

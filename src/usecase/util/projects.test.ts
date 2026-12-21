@@ -8,6 +8,7 @@ import {
   findProjectFrame,
   deriveProjects,
   planProjectFrame,
+  sharedProjectPath,
   ensureProjectFrame,
   migrateProjectFrames,
   reorderFramesByPaths,
@@ -195,6 +196,18 @@ test('reorderFramesByPaths puts path frames into slots by order, leaves pathless
   expect(reordered[3]!.path).toBe('/work/a');
 });
 
+test('sharedProjectPath returns the folder every tile shares, ignoring tiles without one', () => {
+  const tiles = [makeTile('t1', { cwd: '/work/a' }), makeTile('t2', { workspacePath: '/work/a' }), makeTile('n1', { type: 'note' })];
+  expect(sharedProjectPath(tiles, [])).toBe('/work/a');
+  expect(sharedProjectPath([makeTile('t1', { cwd: '/work/a/src' }), makeTile('t2', { cwd: '/work/a' })], ['/work/a'])).toBe('/work/a');
+});
+
+test('sharedProjectPath returns null when folders differ or are unknown', () => {
+  expect(sharedProjectPath([makeTile('t1', { cwd: '/work/a' }), makeTile('t2', { cwd: '/work/b' })], [])).toBeNull();
+  expect(sharedProjectPath([makeTile('t1', { cwd: '~' })], ['~'])).toBeNull();
+  expect(sharedProjectPath([makeTile('n1', { type: 'note' })], ['/work/a'])).toBeNull();
+});
+
 test('applySetProjectFolder sets path and retitles when title matches old path name', () => {
   const frames = [makeFrame('f1', { title: 'a', path: '/work/a' })];
   const result = applySetProjectFolder({ frames, tiles: [], projectView: emptyPv(), frameId: 'f1', path: '/work/b' });
@@ -203,7 +216,7 @@ test('applySetProjectFolder sets path and retitles when title matches old path n
   expect(result.frames.find((f) => f.id === 'f1')?.title).toBe('b');
 });
 
-test('applySetProjectFolder names a default-titled group after its folder', () => {
+test('applySetProjectFolder names a default-titled frame after its folder', () => {
   const frames = [makeFrame('f1', { title: 'Group' })];
   const result = applySetProjectFolder({ frames, tiles: [], projectView: emptyPv(), frameId: 'f1', path: '/work/b' });
   expect(result.frames[0]?.title).toBe('b');

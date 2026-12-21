@@ -196,6 +196,13 @@ describe('computeTidyLayout', () => {
     expect(newFrames[0]).toMatchObject({ path: '/a/foo', title: 'foo' });
   });
 
+  it('moves tiles without a known project but creates no frame for them', () => {
+    const plan: TidyPlan = { projectOrder: [], frames: [{ title: 'Misc', tileIds: ['t1'] }] };
+    const { newFrames, tileMoves } = computeTidyLayout(plan, [makeTile('t1')], []);
+    expect(newFrames).toHaveLength(0);
+    expect(tileMoves.map((m) => m.id)).toEqual(['t1']);
+  });
+
   it('completes path and title on frames the plan did not touch', () => {
     const frames = [makeFrame('f1', { title: '', width: 2000, height: 1000 })];
     const tiles = [makeTile('t1', { x: 40, y: 40, cwd: '/a/foo/src' })];
@@ -378,6 +385,14 @@ describe('sanitizeTidyPlan nested projects', () => {
 });
 
 describe('sanitizeTidyPlan context frames', () => {
+  it('does not pull framed tiles out for a plan frame without a known project', () => {
+    const projectPaths = ['/a/foo', '/b/bar'];
+    const frames = [makeFrame('f1', { path: '/a/foo' })];
+    const tiles = [makeTile('t1', { x: 20, y: 20, cwd: '/a/foo' }), makeTile('t2', { x: 3000, cwd: '/b/bar' })];
+    const plan: TidyPlan = { projectOrder: [], frames: [{ title: 'Mix', tileIds: ['t1', 't2'] }] };
+    expect(sanitizeTidyPlan(plan, { projectPaths, tiles, frames }).frames).toEqual([{ title: 'Mix', tileIds: ['t2'] }]);
+  });
+
   it('leaves a multi-project frame without a path and keeps each project together', () => {
     const projectPaths = ['D:/game/client', 'D:/game/server'];
     const tiles = [
