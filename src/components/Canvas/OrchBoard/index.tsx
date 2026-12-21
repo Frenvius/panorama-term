@@ -8,6 +8,7 @@ import TaskForm from './TaskForm';
 import GateBlock from './GateBlock';
 import BoardHeader from './BoardHeader';
 import styles from './styles.module.scss';
+import { createResponseOrder } from '~/usecase/util/responseOrder';
 import { archivedProjectBoards, projectBoards } from '~/usecase/util/boardProject';
 import { projectRootPath } from '~/usecase/util/projectLayout';
 import { watchOrchEvents } from '~/adapter/ui/ui.client';
@@ -44,6 +45,10 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
     : (projectRuns.find((s) => s.run.id === getProjectLastBoard(repo)) ??
         [...projectRuns].sort((a, b) => b.run.updatedAt - a.run.updatedAt)[0])?.run.id ?? '';
 
+  const runIdRef = React.useRef(runId);
+  runIdRef.current = runId;
+  const [issueRequest] = React.useState(createResponseOrder);
+
   const patchTileRef = React.useRef(onPatchOrchTile);
   patchTileRef.current = onPatchOrchTile;
 
@@ -55,19 +60,23 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
 
   const fetchDetail = React.useCallback(() => {
     if (!runId) return;
+    const accept = issueRequest();
+    const isCurrent = () => runIdRef.current === runId && accept();
     showRun(runId)
       .then(({ ok: _ok, ...d }) => {
+        if (!isCurrent()) return;
         setDetail(d as RunDetail);
         setError(null);
       })
       .catch((err) => {
+        if (!isCurrent()) return;
         if (isRunNotFound(err)) {
           clearMissingBoard();
           return;
         }
         setError(err instanceof Error ? err.message : String(err));
       });
-  }, [runId, clearMissingBoard]);
+  }, [runId, issueRequest, clearMissingBoard]);
 
   React.useEffect(() => {
     if (!runId) {

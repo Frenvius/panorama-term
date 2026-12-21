@@ -65,6 +65,16 @@ fn starting() -> &'static Mutex<HashSet<String>> {
     STARTING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+fn set_starting(run_id: &str, dispatch_id: &str, active: bool) {
+    let changed = {
+        let mut set = starting().lock().unwrap_or_else(|e| e.into_inner());
+        if active { set.insert(dispatch_id.to_string()) } else { set.remove(dispatch_id) }
+    };
+    if changed {
+        crate::ui::broadcast_orch_changed(run_id);
+    }
+}
+
 fn coordinators_path(base: &std::path::Path) -> std::path::PathBuf {
     base.join("orch").join("coordinators.json")
 }
@@ -4479,7 +4489,7 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
         extra_env,
     };
     if !cfg!(test) {
-        starting().lock().unwrap_or_else(|e| e.into_inner()).insert(dispatch_id.clone());
+        set_starting(&run_id, &dispatch_id, true);
         tokio::spawn(async move {
             start_dispatch(sd_input).await;
         });
@@ -4998,9 +5008,7 @@ async fn start_dispatch(input: StartDispatchInput) {
         run_title, task_clone, dispatch_clone, deps_results, extra_env,
     } = input;
 
-    let remove_starting = || {
-        starting().lock().unwrap_or_else(|e| e.into_inner()).remove(&dispatch_id);
-    };
+    let remove_starting = || set_starting(&run_id, &dispatch_id, false);
 
     macro_rules! bail_fail {
         ($summary:expr, $msg_type:expr, $body:expr) => {{
@@ -6593,6 +6601,20 @@ pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicU32};
     use crate::orch::model::Limits;
+
+    #[test]
+    fn starting_changes_reach_the_board() {
+        let mut events = crate::ui::subscribe_events();
+        set_starting("r-starting", "d1", true);
+        set_starting("r-starting", "d1", true);
+        set_starting("r-starting", "d1", false);
+        set_starting("r-starting", "d1", false);
+        let mut seen = 0;
+        while let Ok(event) = events.try_recv() {
+            seen += usize::from(event.contains("r-starting"));
+        }
+        assert_eq!(seen, 2);
+    }
 
     #[test]
     fn transcript_cap_preserves_utf8_tail() {

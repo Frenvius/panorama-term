@@ -4409,6 +4409,7 @@ fn run_consumer_loop(
                 flush_session(&s);
                 if s.run.is_none() {
                     forget_session(&s);
+                    ui::broadcast_orch_changed("");
                 }
                 agents::on_session_exit(&s.tile_id, code, s.run.is_none());
                 return;
@@ -4419,6 +4420,7 @@ fn run_consumer_loop(
                 flush_session(&s);
                 if s.run.is_none() {
                     forget_session(&s);
+                    ui::broadcast_orch_changed("");
                 }
                 agents::on_session_exit(&s.tile_id, None, s.run.is_none());
                 return;

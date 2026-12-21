@@ -17,11 +17,12 @@ const AGENT_COMMANDS: &[(&str, &str, &str)] =
     &[("claude", "claude", "claude --resume"), ("codex", "codex", "codex resume")];
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(20);
 const SHELL_SETTLE: Duration = Duration::from_millis(800);
+const EVENT_CAPACITY: usize = 256;
 const ID_ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
 fn channel() -> &'static broadcast::Sender<String> {
     static UI: OnceLock<broadcast::Sender<String>> = OnceLock::new();
-    UI.get_or_init(|| broadcast::channel(16).0)
+    UI.get_or_init(|| broadcast::channel(EVENT_CAPACITY).0)
 }
 
 #[cfg(test)]
@@ -142,6 +143,14 @@ pub(crate) fn capability_message(origin: Option<&str>) -> Option<String> {
     trusted.then(|| json!({ "t": "ui.capability", "token": crate::agents::ui_user_cap() }).to_string())
 }
 
+fn outgoing(received: Result<String, broadcast::error::RecvError>) -> Option<String> {
+    match received {
+        Ok(text) => Some(text),
+        Err(broadcast::error::RecvError::Lagged(_)) => Some(json!({ "t": "ui.resync" }).to_string()),
+        Err(broadcast::error::RecvError::Closed) => None,
+    }
+}
+
 pub async fn serve(ws: WebSocketStream<TcpStream>, origin: Option<String>) {
     let mut events = channel().subscribe();
     let (mut tx, mut rx) = ws.split();
@@ -152,14 +161,11 @@ pub async fn serve(ws: WebSocketStream<TcpStream>, origin: Option<String>) {
     }
     loop {
         tokio::select! {
-            evt = events.recv() => match evt {
-                Ok(text) => {
-                    if tx.send(Message::Text(text)).await.is_err() {
-                        break;
-                    }
+            evt = events.recv() => {
+                let Some(text) = outgoing(evt) else { break };
+                if tx.send(Message::Text(text)).await.is_err() {
+                    break;
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => break,
             },
             msg = rx.next() => match msg {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
@@ -320,6 +326,17 @@ pub fn close_tile(tile_id: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn lagged_socket_is_told_to_resync() {
+        let (tx, mut rx) = broadcast::channel(1);
+        tx.send("a".to_string()).unwrap();
+        tx.send("b".to_string()).unwrap();
+        assert_eq!(outgoing(rx.recv().await), Some(json!({ "t": "ui.resync" }).to_string()));
+        assert_eq!(outgoing(rx.recv().await), Some("b".into()));
+        drop(tx);
+        assert_eq!(outgoing(rx.recv().await), None);
+    }
 
     #[test]
     fn tile_change_events() {

@@ -63,6 +63,12 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 const totalSubs = (): number =>
   tileOpenSubs.size + tileChangeSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + agentSubs.size + agentMailSubs.size + accountsSubs.size;
 
+const resyncSubs = (): void => {
+  for (const sub of orchSubs) sub.onConnect();
+  for (const sub of agentSubs) sub.onConnect();
+  for (const sub of agentMailSubs) sub.onConnect();
+};
+
 const dispatch = (data: string): void => {
   let msg: { t: string; tileId?: string; cwd?: string; group?: { id: string; title: string }; runId?: string; parties?: string[] };
   try {
@@ -72,6 +78,8 @@ const dispatch = (data: string): void => {
   }
   if (msg.t === 'ui.capability') {
     userCap = (msg as { token?: string }).token ?? '';
+  } else if (msg.t === 'ui.resync') {
+    resyncSubs();
   } else if (msg.t === 'tile.open') {
     for (const fn of tileOpenSubs) fn(msg as TileOpenRequest);
   } else if (msg.t === 'tile.rename' || msg.t === 'tile.close' || msg.t === 'tile.chat') {
@@ -112,9 +120,7 @@ const connect = (): void => {
   ws = socket;
   socket.onopen = () => {
     if (ws !== socket) return;
-    for (const sub of orchSubs) sub.onConnect();
-    for (const sub of agentSubs) sub.onConnect();
-    for (const sub of agentMailSubs) sub.onConnect();
+    resyncSubs();
   };
   socket.onmessage = (e) => {
     if (ws === socket && typeof e.data === 'string') dispatch(e.data);

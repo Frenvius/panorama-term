@@ -3,6 +3,7 @@ import type { RunSummary } from '~/domain/interfaces/orch.interface';
 import React from 'react';
 
 import { watchOrchEvents } from '~/adapter/ui/ui.client';
+import { createResponseOrder } from '~/usecase/util/responseOrder';
 import { listRuns, setCoordinator, listCoordinators, setRunCoordinator } from '~/adapter/orch/orch.client';
 
 interface CoordinatorState {
@@ -20,13 +21,18 @@ const notify = (): void => {
   for (const fn of listeners) fn();
 };
 
+const issueRequest = createResponseOrder();
+
 const fetchAll = (): void => {
+  const accept = issueRequest();
   Promise.all([listCoordinators(), listRuns()])
     .then(([c, r]) => {
+      if (!accept()) return;
       state = { coordinators: c.tiles, runs: r.runs, error: null };
       notify();
     })
     .catch((err) => {
+      if (!accept()) return;
       state = { ...state, error: err instanceof Error ? err.message : String(err) };
       notify();
     });
