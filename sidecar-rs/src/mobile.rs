@@ -714,6 +714,45 @@ struct SessionView {
     status: Value,
     snippet: Option<Value>,
     last_activity: Option<u64>,
+    subagents: Value,
+    shells: Value,
+}
+
+fn state_list(state: &serde_json::Map<String, Value>, key: &str) -> Value {
+    match state.get(key) {
+        Some(Value::Array(items)) => Value::Array(items.clone()),
+        _ => json!([]),
+    }
+}
+
+fn chat_subagents_json(session: &chat_session::Session) -> Value {
+    session
+        .subagents
+        .iter()
+        .filter(|a| a.status == chat_session::SubagentStatus::Running)
+        .map(|a| json!({
+            "id": a.id,
+            "type": Value::Null,
+            "description": a.description,
+            "status": "running",
+            "tool": Value::Null,
+            "startedAt": Value::Null,
+        }))
+        .collect()
+}
+
+fn chat_shells_json(session: &chat_session::Session) -> Value {
+    session
+        .shells
+        .iter()
+        .filter(|s| s.status == chat_session::ShellStatus::Running)
+        .map(|s| json!({
+            "id": s.id,
+            "command": s.command,
+            "description": Value::Null,
+            "startedAt": Value::Null,
+        }))
+        .collect()
 }
 
 async fn read_space_index(index_name: &str, dir: &str) -> Option<Vec<CanvasTileInfo>> {
@@ -877,7 +916,16 @@ fn session_to_view(s: &Arc<Session>) -> SessionView {
         b.get("lastActivity").and_then(|t| t.as_u64()).or_else(|| transcript_mtime_ms(b))
     });
     let snippet = tile_snippet(s, agent.as_deref());
-    let model = s.agent_state.lock().unwrap_or_else(|e| e.into_inner()).get("model").cloned();
+    let alive = !s.exited.load(Ordering::Relaxed);
+    let (model, subagents, shells) = {
+        let state = s.agent_state.lock().unwrap_or_else(|e| e.into_inner());
+        let model = state.get("model").cloned();
+        if alive {
+            (model, state_list(&state, "subagents"), state_list(&state, "shells"))
+        } else {
+            (model, json!([]), json!([]))
+        }
+    };
     let cwd = s.effective_cwd().or_else(|| {
         binding.as_ref().and_then(|b| b["cwd"].as_str().map(str::to_string))
     });
@@ -887,12 +935,14 @@ fn session_to_view(s: &Arc<Session>) -> SessionView {
         title: s.title.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         cwd,
         branch: s.branch.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-        alive: !s.exited.load(Ordering::Relaxed),
+        alive,
         agent,
         model,
         status: agent_status(&s.tile_id),
         snippet,
         last_activity,
+        subagents,
+        shells,
     }
 }
 
@@ -960,6 +1010,8 @@ fn merge_tiles(
                     "model": sv.model,
                     "status": sv.status,
                     "snippet": sv.snippet,
+                    "subagents": sv.subagents,
+                    "shells": sv.shells,
                     "lastActivity": sv.last_activity,
                     "dormant": false,
                     "filePath": c.file_path,
@@ -992,6 +1044,8 @@ fn merge_tiles(
                     "model": Value::Null,
                     "status": Value::Null,
                     "snippet": Value::Null,
+                    "subagents": json!([]),
+                    "shells": json!([]),
                     "lastActivity": last_activity,
                     "dormant": true,
                     "filePath": c.file_path,
@@ -1042,6 +1096,8 @@ fn merge_tiles(
                 "model": model,
                 "status": status,
                 "snippet": Value::Null,
+                "subagents": session.map_or_else(|| json!([]), chat_subagents_json),
+                "shells": session.map_or_else(|| json!([]), chat_shells_json),
                 "lastActivity": last_activity,
                 "filePath": c.file_path,
                 "group": group,
@@ -1063,6 +1119,8 @@ fn merge_tiles(
                 "model": Value::Null,
                 "status": Value::Null,
                 "snippet": Value::Null,
+                "subagents": json!([]),
+                "shells": json!([]),
                 "lastActivity": Value::Null,
                 "dormant": false,
                 "filePath": c.file_path,
@@ -1104,6 +1162,8 @@ fn merge_tiles(
             "model": sv.model,
             "status": sv.status,
             "snippet": sv.snippet,
+            "subagents": sv.subagents,
+            "shells": sv.shells,
             "lastActivity": sv.last_activity,
             "dormant": false,
             "filePath": Value::Null,
@@ -2690,6 +2750,8 @@ mod tests {
             status: Value::Null,
             snippet: None,
             last_activity: None,
+            subagents: json!([]),
+            shells: json!([]),
         }];
         let result = merge_tiles(&sessions, &[], &workers, &[]);
         assert_eq!(result[0]["worker"]["runId"], "r1");
@@ -2750,6 +2812,8 @@ mod tests {
             status: Value::Null,
             snippet: None,
             last_activity: None,
+            subagents: json!([]),
+            shells: json!([]),
         }];
         let result = merge_tiles(&sessions, &canvas, &HashMap::new(), &[]);
         assert_eq!(result[0]["space"]["id"], "tab2");
@@ -2778,9 +2842,35 @@ mod tests {
             status: Value::Null,
             snippet: None,
             last_activity: None,
+            subagents: json!([]),
+            shells: json!([]),
         }];
         let result = merge_tiles(&sessions, &[], &workers, &[]);
         assert_eq!(result[0]["cwd"], "/worktree");
+    }
+
+    #[test]
+    fn merge_carries_background_work() {
+        let state = json!({ "subagents": [{ "id": "a1", "type": "Explore", "description": "scan", "status": "running" }], "shells": "bad" });
+        let state = state.as_object().cloned().unwrap();
+        let sessions = vec![SessionView {
+            tile_id: "tile4".into(),
+            kind: "terminal",
+            title: None,
+            cwd: None,
+            branch: None,
+            alive: true,
+            agent: Some("claude".into()),
+            model: None,
+            status: Value::Null,
+            snippet: None,
+            last_activity: None,
+            subagents: state_list(&state, "subagents"),
+            shells: state_list(&state, "shells"),
+        }];
+        let result = merge_tiles(&sessions, &[], &HashMap::new(), &[]);
+        assert_eq!(result[0]["subagents"][0]["type"], "Explore");
+        assert_eq!(result[0]["shells"], json!([]));
     }
 
     #[test]
