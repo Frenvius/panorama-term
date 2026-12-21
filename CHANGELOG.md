@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.3]
+
+### Added
+- Chat tiles: a refresh button in the model picker finds newly released models without reopening the chat.
+- Chat tiles: images and files the agent sends show up in the conversation, on the desktop and on the phone.
+- Chat tiles: stopping a prompt that has no answer yet puts it back in the input.
+- Custom chat endpoints: auto mode now judges permissions with your own model.
+- Phone: upload files up to 200 MB, and see background subagents and shells in the tile list.
+
+### Fixed
+- Chat tiles: the context meter no longer shows a full context by mistake, and compacting no longer leaves a blank chat.
+- Chat tiles: the picked model is kept when the tile reloads.
+- Projects panel: chat tiles show their working state in the recent list, and notes no longer appear in it.
+- Phone: closed terminal tiles leave the list.
+
+### Performance
+- Chat tiles: faster replies with long reasoning, and faster checkpoints in large repositories.
+
 ## [0.5.2]
 
 ### Fixed
