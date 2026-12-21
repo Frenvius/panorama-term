@@ -14,7 +14,6 @@ import {
   Bell,
   Plus,
   Clock,
-  House,
   Focus,
   Power,
   PinOff,
@@ -423,7 +422,7 @@ const GroupRow = ({
                 type="button"
                 onClick={handleNewNote}
                 className={styles.miniBtn}
-                aria-label="New note in group"
+                aria-label={`New note in ${group.title}`}
                 data-tooltip="New note"
                 data-tooltip-place="bottom"
               >
@@ -848,19 +847,6 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           <span className={styles.countBadge}>{totalGroups}</span>
         </div>
         <div className={styles.headerActions}>
-          {actions.onHome && (
-            <button
-              type="button"
-              className={styles.iconBtn}
-              onClick={actions.onHome}
-              aria-label="Home"
-              data-tooltip="Home"
-              data-shortcut={formatCombo(getBinding('view.home'))}
-              data-tooltip-place="bottom"
-            >
-              <House size={14} strokeWidth={1.75} />
-            </button>
-          )}
           <button
             type="button"
             className={styles.iconBtn}
@@ -891,9 +877,10 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           <button
             type="button"
             className={styles.iconBtn}
-            onClick={handleQuickAddHeader}
+            onClick={actions.onHome ?? handleQuickAddHeader}
             aria-label={quickAdd.label}
             data-tooltip={quickAdd.label}
+            data-shortcut={actions.onHome && formatCombo(getBinding('view.home'))}
             data-tooltip-place="bottom"
           >
             <Plus size={14} strokeWidth={2} />
@@ -938,7 +925,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
       <div className={styles.toolbarWrap}>
         <div className={styles.filter}>
           <Search size={12} strokeWidth={2} />
-          <input value={query} onChange={handleQueryChange} placeholder="Filter groups & tiles" />
+          <input value={query} onChange={handleQueryChange} placeholder="Filter projects & tiles" />
         </div>
         <PillTabs value={sort} options={sortOptions} onChange={pickSort} />
       </div>
