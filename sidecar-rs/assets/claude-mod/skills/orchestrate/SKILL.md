@@ -73,8 +73,9 @@ Costs reported at API prices are not actual subscription spend. Run:
 {cli} orch run-set-status --run-id <run> --status completed
 ```
 
-`run-set-status completed` closes worker terminals, removes worktrees, and deletes `orch/<run>/*`
-branches. The integration branch is kept until its commits are in the base branch, then deleted
+`run-set-status completed` closes worker terminals, removes worktrees, and deletes the `orch/<run>/*`
+branches that were integrated or replaced by an integrated attempt. A branch with commits that were
+never integrated is kept and listed under `kept`: tell the user. The integration branch is kept until its commits are in the base branch, then deleted
 by a brain check that runs every 5 minutes. Dirty worktrees are saved as patches under the run directory
 before removal; pass `--keep-worktrees` to skip removal entirely for a cancelled run. `worktree-clean`
 is no longer needed before completing.

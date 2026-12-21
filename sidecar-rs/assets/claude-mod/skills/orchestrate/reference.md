@@ -286,8 +286,9 @@ Show the user the report:
 Costs in the report are what each agent CLI reports at API prices. On a subscription they are not
 real spend: say so.
 
-`run-set-status completed` closes worker terminals, removes worktrees, and deletes `orch/<run>/*`
-branches. The integration branch is kept until its commits are in the base branch, then removed
+`run-set-status completed` closes worker terminals, removes worktrees, and deletes the `orch/<run>/*`
+branches that were integrated or replaced by an integrated attempt. A branch with commits that were
+never integrated is kept and listed under `kept`: tell the user. The integration branch is kept until its commits are in the base branch, then removed
 by a brain check that runs every 5 minutes. Dirty worktrees are saved as patches under the run directory
 before removal. `worktree-clean` is no longer needed before completing.
 
@@ -305,6 +306,10 @@ To clean up older completed runs whose branches and worktrees were not removed:
 `gc` removes merged and losing-attempt worktrees and branches for the given repo (defaults to the
 cwd repo). Pass `--dry-run` to preview. Pass `--force` to remove dirty worktrees after saving a
 patch. It stops any processes running in the worktrees before removing them.
+
+`integrate` answers `not integrated: the worker's changes ... are not committed` when git refused the
+worker's commit, for example because of a pre-commit hook. Fix the cause in that worktree or commit
+there, then run `integrate` again. Do not skip the hook unless the user asks.
 
 Do not force-remove what `run-set-status` keeps. List each kept path and its reason for the user.
 

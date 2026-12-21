@@ -30,6 +30,21 @@ pub struct WorktreeDispatch {
     pub task_id: String,
 }
 
+#[derive(Clone)]
+pub struct Attempt {
+    pub branch: String,
+    pub head_sha: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct TaskAttempts {
+    pub run_id: String,
+    pub title: String,
+    pub integrated_sha: Option<String>,
+    pub abandoned: bool,
+    pub attempts: Vec<Attempt>,
+}
+
 pub struct RunCleanupInput {
     pub run_id: String,
     pub repo: String,
@@ -37,6 +52,7 @@ pub struct RunCleanupInput {
     pub is_cancelled: bool,
     pub keep_worktrees: bool,
     pub dispatches: Vec<WorktreeDispatch>,
+    pub tasks: Vec<TaskAttempts>,
     pub integration_path: Option<String>,
     pub integration_branch: String,
     pub coordinator_tile: Option<String>,
@@ -137,21 +153,48 @@ fn remove_link(path: &Path) -> Result<(), String> {
     { std::fs::remove_file(path).map_err(|e| format!("remove link {}: {e}", path.display())) }
 }
 
-fn save_patch(dir: &Path, name: &str, worktree: &str) -> Option<String> {
-    let patch_data = crate::orch::git::diff_binary_head(worktree).unwrap_or_default();
-    let untracked = crate::orch::git::untracked_files(worktree).unwrap_or_default();
-    if patch_data.is_empty() && untracked.is_empty() {
-        return None;
+fn save_patch(dir: &Path, name: &str, worktree: &str) -> Result<Option<String>, String> {
+    if !crate::orch::git::has_git_link(worktree) {
+        return Ok(None);
     }
-    std::fs::create_dir_all(dir).ok()?;
+    crate::orch::git::mark_untracked_for_diff(worktree)?;
+    let patch = crate::orch::git::diff_binary_head(worktree)?;
+    if patch.is_empty() {
+        return Ok(None);
+    }
     let patch_path = dir.join(format!("{name}.patch"));
-    let mut content = patch_data;
-    if !untracked.is_empty() {
-        let untracked_line = format!("\n# untracked: {}\n", untracked.join(", "));
-        content.extend_from_slice(untracked_line.as_bytes());
+    std::fs::create_dir_all(dir)
+        .and_then(|_| std::fs::write(&patch_path, &patch))
+        .map_err(|e| format!("write {}: {e}", patch_path.display()))?;
+    Ok(Some(patch_path.to_string_lossy().into_owned()))
+}
+
+// The merge recorded by `integrate` counts only when it merged this task's own work: integrating
+// an attempt without commits records whatever the integration branch already pointed at.
+fn landed_commit(repo: &str, task: &TaskAttempts, targets: &[&str]) -> Option<String> {
+    let merge = task.integrated_sha.as_deref()?;
+    let merged = crate::orch::git::rev_parse(repo, &format!("{merge}^2")).ok()?;
+    let own = task.attempts.iter().any(|a| {
+        a.head_sha.as_deref() == Some(merged.as_str())
+            || crate::orch::git::rev_parse(repo, &a.branch).is_ok_and(|tip| tip == merged)
+    });
+    (own && targets.iter().any(|t| crate::orch::git::landed_in(repo, &merged, t))).then_some(merged)
+}
+
+fn superseded_branches(repo: &str, tasks: &[TaskAttempts], targets: &[&str]) -> std::collections::HashSet<String> {
+    let mut superseded = std::collections::HashSet::new();
+    for (idx, landed) in tasks.iter().enumerate() {
+        let Some(commit) = landed_commit(repo, landed, targets) else { continue };
+        let replaced = tasks.iter().enumerate().filter(|(other, t)| {
+            *other == idx || (t.abandoned && t.run_id == landed.run_id && !t.title.is_empty() && t.title == landed.title)
+        });
+        for attempt in replaced.flat_map(|(_, t)| &t.attempts) {
+            if !crate::orch::git::is_merged_into(repo, &commit, &attempt.branch) {
+                superseded.insert(attempt.branch.clone());
+            }
+        }
     }
-    std::fs::write(&patch_path, &content).ok()?;
-    Some(patch_path.to_string_lossy().into_owned())
+    superseded
 }
 
 fn remove_worktree(repo: &str, path: &str) -> Result<(), String> {
@@ -193,13 +236,14 @@ pub fn run_end_cleanup_sync(input: &RunCleanupInput, processes_stopped: Vec<Stri
         if !Path::new(worktree).exists() {
             continue;
         }
-        let status = crate::orch::git::status_porcelain(worktree).unwrap_or_default();
-        if !status.trim().is_empty() {
-            let name = Path::new(worktree).file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| worktree.clone());
-            if let Some(patch) = save_patch(&patches_dir, &name, worktree) {
-                summary.patches.push(patch);
+        let name = Path::new(worktree).file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| worktree.clone());
+        match save_patch(&patches_dir, &name, worktree) {
+            Ok(patch) => summary.patches.extend(patch),
+            Err(e) => {
+                summary.kept.push(KeptItem { item: worktree.clone(), reason: format!("uncommitted changes could not be saved: {e}") });
+                continue;
             }
         }
         match remove_worktree(&input.repo, worktree) {
@@ -208,22 +252,30 @@ pub fn run_end_cleanup_sync(input: &RunCleanupInput, processes_stopped: Vec<Stri
         }
     }
 
-    let all_task_branches: Vec<String> = input.dispatches.iter()
-        .filter_map(|d| d.branch.clone())
-        .collect();
+    let head_branch = crate::orch::git::symbolic_ref_short(&input.repo, "HEAD").unwrap_or_else(|_| "HEAD".into());
+    let base = input.base_ref.as_deref().unwrap_or(&head_branch);
+    let int_branch = &input.integration_branch;
 
-    for branch in &all_task_branches {
+    let mut task_branches: Vec<String> = input.dispatches.iter().filter_map(|d| d.branch.clone()).collect();
+    task_branches.sort_unstable();
+    task_branches.dedup();
+    task_branches.retain(|b| crate::orch::git::rev_parse(&input.repo, &format!("refs/heads/{b}")).is_ok());
+
+    let targets = [int_branch.as_str(), base];
+    let superseded = superseded_branches(&input.repo, &input.tasks, &targets);
+
+    for branch in &task_branches {
+        if !superseded.contains(branch) && !targets.iter().any(|t| crate::orch::git::landed_in(&input.repo, branch, t)) {
+            summary.kept.push(KeptItem { item: branch.clone(), reason: "has commits that were never integrated".into() });
+            continue;
+        }
         match crate::orch::git::delete_branch(&input.repo, branch) {
             Ok(()) => summary.branches_deleted.push(branch.clone()),
             Err(e) => summary.kept.push(KeptItem { item: branch.clone(), reason: format!("branch delete failed: {e}") }),
         }
     }
 
-    let head_branch = crate::orch::git::symbolic_ref_short(&input.repo, "HEAD").unwrap_or_else(|_| "HEAD".into());
-    let base = input.base_ref.as_deref().unwrap_or(&head_branch);
-    let int_branch = &input.integration_branch;
-    let int_in_base = crate::orch::git::is_merged_into(&input.repo, int_branch, base)
-        || crate::orch::git::cherry_equivalent(&input.repo, base, int_branch);
+    let int_in_base = crate::orch::git::landed_in(&input.repo, int_branch, base);
 
     if int_in_base {
         match crate::orch::git::delete_branch(&input.repo, int_branch) {
@@ -368,7 +420,7 @@ pub struct GcCandidates {
     pub worktrees: Vec<GcWorktree>,
     pub orphan_dirs: Vec<String>,
     pub branches: Vec<String>,
-    pub task_title_map: std::collections::HashMap<String, String>,
+    pub tasks: Vec<TaskAttempts>,
 }
 
 pub struct GcWorktree {
@@ -406,16 +458,15 @@ pub fn gc_cleanup_sync(input: &GcInput, candidates: GcCandidates, processes_stop
         }
         if !Path::new(&wt.path).exists() { continue }
 
-        let status = crate::orch::git::status_porcelain(&wt.path).unwrap_or_default();
-
         if !input.dry_run {
-            if !status.trim().is_empty() {
-                let name = Path::new(&wt.path).file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| wt.path.clone());
-                let gc_patch_dir = input.gc_dir.join("patches");
-                if let Some(patch) = save_patch(&gc_patch_dir, &name, &wt.path) {
-                    summary.patches.push(patch);
+            let name = Path::new(&wt.path).file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| wt.path.clone());
+            match save_patch(&input.gc_dir.join("patches"), &name, &wt.path) {
+                Ok(patch) => summary.patches.extend(patch),
+                Err(e) => {
+                    summary.kept.push(KeptItem { item: wt.path.clone(), reason: format!("uncommitted changes could not be saved: {e}") });
+                    continue;
                 }
             }
             match remove_tree_no_follow(Path::new(&wt.path)) {
@@ -452,55 +503,26 @@ pub fn gc_cleanup_sync(input: &GcInput, candidates: GcCandidates, processes_stop
         .collect();
 
     let base = &input.base;
-    let (qualifies, not_qualified): (Vec<_>, Vec<_>) = candidates.branches.iter()
-        .partition(|b| {
-            crate::orch::git::is_merged_into(repo, b, base)
-                || crate::orch::git::cherry_equivalent(repo, base, b)
-        });
-
-    let qualified_set: std::collections::HashSet<&str> = qualifies.iter().map(|s| s.as_str()).collect();
-
-    let run_task_of = |branch: &str| -> Option<(String, String, String)> {
-        let parts: Vec<&str> = branch.splitn(4, '/').collect();
-        if parts.len() == 3 && parts[0] == "orch" {
-            let run_id = parts[1];
-            let task_part = parts[2];
-            let task_id = task_part.rsplitn(2, '-').last().unwrap_or(task_part);
-            Some((run_id.to_string(), task_id.to_string(), task_part.to_string()))
-        } else {
-            None
-        }
-    };
-
-    let title_of = |run_id: &str, task_id: &str| -> Option<String> {
-        let key = format!("{run_id}/{task_id}");
-        candidates.task_title_map.get(&key).filter(|t| !t.is_empty()).cloned()
-    };
-
-    let losing_attempt_of_landed: std::collections::HashSet<String> = not_qualified.iter()
-        .filter_map(|b| {
-            let (run_id, task_id, _) = run_task_of(b)?;
-            let b_title = title_of(&run_id, &task_id);
-            let landed = qualifies.iter().any(|q| {
-                let Some((r, t, _)) = run_task_of(q) else { return false };
-                if r != run_id { return false }
-                if t == task_id { return true }
-                if let (Some(bt), Some(qt)) = (b_title.as_deref(), title_of(&r, &t)) {
-                    bt == qt
-                } else {
-                    false
-                }
-            });
-            if landed { Some((*b).clone()) } else { None }
-        })
+    let merged: std::collections::HashSet<&str> = candidates.branches.iter()
+        .map(String::as_str)
+        .filter(|b| crate::orch::git::landed_in(repo, b, base))
         .collect();
+    let unmerged_runs: std::collections::HashSet<&str> = candidates.branches.iter()
+        .filter(|b| !merged.contains(b.as_str()))
+        .filter_map(|b| b.split('/').nth(1))
+        .collect();
+    let tasks: Vec<TaskAttempts> = candidates.tasks.iter()
+        .filter(|t| unmerged_runs.contains(t.run_id.as_str()))
+        .cloned()
+        .collect();
+    let superseded = superseded_branches(repo, &tasks, &[base.as_str()]);
 
     for branch in &candidates.branches {
         if branches_in_kept.contains(branch) {
             summary.kept.push(KeptItem { item: branch.clone(), reason: "checked out in kept worktree".into() });
             continue;
         }
-        if qualified_set.contains(branch.as_str()) || losing_attempt_of_landed.contains(branch) {
+        if merged.contains(branch.as_str()) || superseded.contains(branch) {
             if !input.dry_run {
                 match crate::orch::git::delete_branch(repo, branch) {
                     Ok(()) => summary.branches_deleted.push(branch.clone()),
@@ -577,6 +599,167 @@ mod tests {
         std::fs::write(dir.join(file), content).unwrap();
         git_cmd(dir, &["add", file]);
         git_cmd(dir, &["commit", "-m", &format!("add {file}")]);
+    }
+
+    fn head_of(repo: &Path, rev: &str) -> String {
+        crate::orch::git::rev_parse(repo.to_str().unwrap(), rev).unwrap()
+    }
+
+    fn task(title: &str, integrated_sha: Option<&str>, attempts: &[(&str, Option<&str>)]) -> TaskAttempts {
+        TaskAttempts {
+            run_id: "r1".into(),
+            title: title.into(),
+            integrated_sha: integrated_sha.map(str::to_string),
+            abandoned: false,
+            attempts: attempts.iter()
+                .map(|(branch, head)| Attempt { branch: branch.to_string(), head_sha: head.map(str::to_string) })
+                .collect(),
+        }
+    }
+
+    fn end_run(repo: &Path, label: &str, worktrees: &[(&Path, &str)], tasks: Vec<TaskAttempts>) -> CleanupSummary {
+        run_end_cleanup_sync(&RunCleanupInput {
+            run_id: "r1".into(),
+            repo: repo.to_str().unwrap().into(),
+            base_ref: Some("master".into()),
+            is_cancelled: false,
+            keep_worktrees: false,
+            dispatches: worktrees.iter().map(|(path, branch)| WorktreeDispatch {
+                dispatch_id: branch.to_string(),
+                tile_id: None,
+                worktree: Some(path.to_str().unwrap().into()),
+                branch: Some(branch.to_string()),
+                task_id: "t".into(),
+            }).collect(),
+            tasks,
+            integration_path: None,
+            integration_branch: "orch/r1/integration".into(),
+            coordinator_tile: None,
+            run_dir: tmp_dir(&format!("{label}-rundir")),
+        }, vec![])
+    }
+
+    fn repo_with_worktrees(label: &str, branches: &[&str]) -> (PathBuf, Vec<PathBuf>) {
+        let repo = tmp_dir(label);
+        init_repo(&repo);
+        write_commit(&repo, "a.txt", "base");
+        let paths = branches.iter().map(|branch| {
+            let path = sibling(&repo, &branch.replace('/', "-"));
+            crate::orch::git::worktree_add(repo.to_str().unwrap(), path.to_str().unwrap(), branch, "HEAD").unwrap();
+            path
+        }).collect();
+        (repo, paths)
+    }
+
+    #[test]
+    fn run_end_keeps_only_branches_with_commits_that_never_landed() {
+        let branches = ["orch/r1/t1-1", "orch/r1/t2-1", "orch/r1/t2-2", "orch/r1/t3-1"];
+        let (repo, wts) = repo_with_worktrees("rend-unlanded", &branches);
+        write_commit(&wts[0], "one.txt", "completed, never integrated");
+        write_commit(&wts[1], "two.txt", "losing attempt");
+        write_commit(&wts[2], "two.txt", "integrated attempt");
+        git_cmd(&repo, &["checkout", "-b", "orch/r1/integration"]);
+        git_cmd(&repo, &["merge", "--no-ff", "--no-edit", "orch/r1/t2-2"]);
+        let merge = head_of(&repo, "HEAD");
+        git_cmd(&repo, &["checkout", "master"]);
+
+        let tasks = vec![
+            task("one", None, &[(branches[0], None)]),
+            task("two", Some(&merge), &[(branches[1], None), (branches[2], None)]),
+            task("three", None, &[(branches[3], None)]),
+        ];
+        let input: Vec<(&Path, &str)> = wts.iter().map(PathBuf::as_path).zip(branches).collect();
+        let summary = end_run(&repo, "rend-unlanded", &input, tasks);
+
+        assert_eq!(summary.branches_deleted, branches[1..], "kept={:?}", summary.kept);
+        assert!(summary.kept.iter().any(|k| k.item == branches[0] && k.reason.contains("never integrated")));
+        assert!(wts.iter().all(|w| !w.exists()), "worktrees are removed either way");
+        assert!(crate::orch::git::rev_parse(repo.to_str().unwrap(), branches[0]).is_ok());
+    }
+
+    #[test]
+    fn run_end_patch_restores_uncommitted_and_untracked_content() {
+        let (repo, wts) = repo_with_worktrees("rend-patch", &["orch/r1/t1-1"]);
+        std::fs::write(wts[0].join("a.txt"), "edited\n").unwrap();
+        std::fs::write(wts[0].join("new.txt"), "brand new\n").unwrap();
+
+        let summary = end_run(&repo, "rend-patch", &[(&wts[0], "orch/r1/t1-1")], vec![]);
+
+        assert_eq!(summary.patches.len(), 1, "{summary:?}");
+        git_cmd(&repo, &["-c", "core.autocrlf=false", "apply", &summary.patches[0]]);
+        assert_eq!(std::fs::read_to_string(repo.join("new.txt")).unwrap(), "brand new\n");
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "edited\n");
+    }
+
+    #[test]
+    fn worktree_stays_when_its_patch_cannot_be_saved() {
+        let (repo, wts) = repo_with_worktrees("rend-nopatch", &["orch/r1/t1-1"]);
+        std::fs::write(wts[0].join("new.txt"), "brand new").unwrap();
+        let index_lock = repo.join(".git/worktrees").join(wts[0].file_name().unwrap()).join("index.lock");
+        std::fs::write(&index_lock, "").unwrap();
+
+        let summary = end_run(&repo, "rend-nopatch", &[(&wts[0], "orch/r1/t1-1")], vec![]);
+
+        assert!(wts[0].join("new.txt").exists());
+        assert!(summary.kept.iter().any(|k| k.reason.contains("could not be saved")), "{summary:?}");
+    }
+
+    fn gc_branches(repo: &Path, branches: &[&str], tasks: Vec<TaskAttempts>) -> CleanupSummary {
+        let input = GcInput {
+            repo: repo.to_str().unwrap().into(), base: "master".into(), force: false, dry_run: false,
+            gc_dir: tmp_dir("gc-branches-out"),
+        };
+        let candidates = GcCandidates {
+            worktrees: vec![], orphan_dirs: vec![], branches: branches.iter().map(|b| b.to_string()).collect(), tasks,
+        };
+        gc_cleanup_sync(&input, candidates, vec![]).summary
+    }
+
+    #[test]
+    fn gc_keeps_work_whose_sibling_attempt_is_empty() {
+        let repo = tmp_dir("gc-empty-sibling");
+        init_repo(&repo);
+        write_commit(&repo, "a.txt", "base");
+        git_cmd(&repo, &["checkout", "-b", "orch/r1/t1-1"]);
+        write_commit(&repo, "real.txt", "real work");
+        git_cmd(&repo, &["checkout", "master"]);
+        git_cmd(&repo, &["checkout", "-b", "orch/r1/t9-1"]);
+        write_commit(&repo, "other.txt", "another task");
+        git_cmd(&repo, &["checkout", "master"]);
+        git_cmd(&repo, &["merge", "--no-ff", "--no-edit", "orch/r1/t9-1"]);
+        git_cmd(&repo, &["branch", "orch/r1/t1-2"]);
+        let head = head_of(&repo, "master");
+
+        let attempts = [("orch/r1/t1-1", None), ("orch/r1/t1-2", Some(head.as_str()))];
+        for integrated in [None, Some(head.as_str())] {
+            git_cmd(&repo, &["branch", "-f", "orch/r1/t1-2", "master"]);
+            let summary = gc_branches(&repo, &["orch/r1/t1-1", "orch/r1/t1-2"], vec![task("t", integrated, &attempts)]);
+            assert_eq!(summary.branches_deleted, ["orch/r1/t1-2"], "integrated={integrated:?}");
+        }
+    }
+
+    #[test]
+    fn gc_keeps_later_work_built_on_the_landed_attempt_and_other_completed_tasks() {
+        let repo = tmp_dir("gc-later");
+        init_repo(&repo);
+        write_commit(&repo, "a.txt", "base");
+        git_cmd(&repo, &["checkout", "-b", "orch/r1/t2-1"]);
+        write_commit(&repo, "same-title.txt", "own work");
+        git_cmd(&repo, &["checkout", "master"]);
+        git_cmd(&repo, &["checkout", "-b", "orch/r1/t1-1"]);
+        write_commit(&repo, "one.txt", "landed");
+        git_cmd(&repo, &["checkout", "-b", "orch/r1/t1-2"]);
+        write_commit(&repo, "two.txt", "follow-up");
+        git_cmd(&repo, &["checkout", "master"]);
+        git_cmd(&repo, &["merge", "--no-ff", "--no-edit", "orch/r1/t1-1"]);
+        let merge = head_of(&repo, "master");
+
+        let tasks = vec![
+            task("fix", Some(&merge), &[("orch/r1/t1-1", None), ("orch/r1/t1-2", None)]),
+            task("fix", None, &[("orch/r1/t2-1", None)]),
+        ];
+        let summary = gc_branches(&repo, &["orch/r1/t1-1", "orch/r1/t1-2", "orch/r1/t2-1"], tasks);
+        assert_eq!(summary.branches_deleted, ["orch/r1/t1-1"]);
     }
 
     #[test]
@@ -661,7 +844,7 @@ mod tests {
             worktrees: vec![],
             orphan_dirs: vec![],
             branches: vec!["orch/r1/t1-1".to_string()],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -698,7 +881,7 @@ mod tests {
             worktrees: vec![],
             orphan_dirs: vec![],
             branches: vec!["orch/r1/t1-1".to_string()],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -725,19 +908,21 @@ mod tests {
         git_cmd(&repo, &["checkout", "master"]);
         git_cmd(&repo, &["merge", "--no-ff", "orch/r1/t1-1"]);
 
-        git_cmd(&repo, &["checkout", "HEAD~1", "-b", "orch/r1/t1-9"]);
+        git_cmd(&repo, &["checkout", "HEAD~1", "-b", "orch/r1/t2-1"]);
         write_commit(&repo, "work9.txt", "attempt9 same title");
         git_cmd(&repo, &["checkout", "master"]);
 
-        let mut title_map = std::collections::HashMap::new();
-        title_map.insert("r1/t1".to_string(), "implement auth".to_string());
-        title_map.insert("r1/t1-9".to_string(), "implement auth".to_string());
+        let landed = head_of(&repo, "orch/r1/t1-1");
+        let merge = head_of(&repo, "master");
+        let mut replaced = task("implement auth", None, &[("orch/r1/t2-1", None)]);
+        replaced.abandoned = true;
+        let tasks = vec![task("implement auth", Some(&merge), &[("orch/r1/t1-1", Some(&landed))]), replaced];
 
         let candidates = GcCandidates {
             worktrees: vec![],
             orphan_dirs: vec![],
-            branches: vec!["orch/r1/t1-1".to_string(), "orch/r1/t1-9".to_string()],
-            task_title_map: title_map,
+            branches: vec!["orch/r1/t1-1".to_string(), "orch/r1/t2-1".to_string()],
+            tasks,
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -747,7 +932,7 @@ mod tests {
             gc_dir: tmp_dir("gc-title-out"),
         };
         let result = gc_cleanup_sync(&input, candidates, vec![]);
-        assert!(result.summary.branches_deleted.contains(&"orch/r1/t1-9".to_string()),
+        assert!(result.summary.branches_deleted.contains(&"orch/r1/t2-1".to_string()),
             "losing attempt with same title must be deleted; kept={:?}", result.summary.kept);
         std::fs::remove_dir_all(&repo).ok();
     }
@@ -768,11 +953,14 @@ mod tests {
         write_commit(&repo, "work2.txt", "attempt2 different");
         git_cmd(&repo, &["checkout", "master"]);
 
+        let merge = head_of(&repo, "master");
+        let tasks = vec![task("t", Some(&merge), &[("orch/r1/t1-1", None), ("orch/r1/t1-2", None)])];
+
         let candidates = GcCandidates {
             worktrees: vec![],
             orphan_dirs: vec![],
             branches: vec!["orch/r1/t1-1".to_string(), "orch/r1/t1-2".to_string()],
-            task_title_map: Default::default(),
+            tasks,
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -803,7 +991,7 @@ mod tests {
             worktrees: vec![],
             orphan_dirs: vec![],
             branches: vec!["orch/r2/t3-1".to_string()],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -839,7 +1027,7 @@ mod tests {
             }],
             orphan_dirs: vec![],
             branches: vec![],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let dirty = gc_dirty_scan(&candidates);
         assert!(!dirty.is_empty(), "dirty list must be populated");
@@ -870,7 +1058,7 @@ mod tests {
             ],
             orphan_dirs: vec![],
             branches: vec!["orch/r1/t1-1".to_string(), "orch/r1/t2-1".to_string()],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let dirty = gc_dirty_scan(&candidates);
         assert!(!dirty.is_empty(), "dirty scan must find dirty worktree");
@@ -902,7 +1090,7 @@ mod tests {
             }],
             orphan_dirs: vec![],
             branches: vec![],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -942,7 +1130,7 @@ mod tests {
             }],
             orphan_dirs: vec![],
             branches: vec!["orch/r1/t1-1".to_string()],
-            task_title_map: Default::default(),
+            tasks: vec![],
         };
         let input = GcInput {
             repo: repo_s.to_string(),
@@ -982,6 +1170,7 @@ mod tests {
             is_cancelled: false,
             keep_worktrees: false,
             dispatches: vec![],
+            tasks: vec![],
             integration_path: Some(int_path.to_str().unwrap().to_string()),
             integration_branch: "orch/r1/integration".to_string(),
             coordinator_tile: None,
@@ -1013,6 +1202,7 @@ mod tests {
             is_cancelled: false,
             keep_worktrees: false,
             dispatches: vec![],
+            tasks: vec![],
             integration_path: Some(int_path.to_str().unwrap().to_string()),
             integration_branch: "orch/r1/integration".to_string(),
             coordinator_tile: None,
@@ -1050,6 +1240,7 @@ mod tests {
                 branch: Some("orch/r1/t1-1".to_string()),
                 task_id: "t1".to_string(),
             }],
+            tasks: vec![],
             integration_path: None,
             integration_branch: "orch/r1/integration".to_string(),
             coordinator_tile: None,

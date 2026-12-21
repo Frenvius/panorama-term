@@ -111,6 +111,19 @@ pub(crate) fn stage_all(path: &str) -> Result<(), String> {
     git(path, &["add", "-A"]).map(|_| ())
 }
 
+pub(crate) fn has_staged_changes(path: &str) -> Result<bool, String> {
+    Ok(!git(path, &["diff", "--cached", "--name-only"])?.is_empty())
+}
+
+pub(crate) fn is_merging(path: &str) -> bool {
+    git(path, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok()
+}
+
+// Without its .git file, git run inside the folder acts on the repository that contains it.
+pub(crate) fn has_git_link(path: &str) -> bool {
+    std::path::Path::new(path).join(".git").exists()
+}
+
 pub(crate) fn commit_leftovers(path: &str, message: &str) -> Result<(), String> {
     stage_all(path)?;
     git_committing(path, &["commit", "-m", message]).map(|_| ())
@@ -207,6 +220,14 @@ pub(crate) fn has_commits_beyond(path: &str, base_sha: &str) -> Result<bool, Str
     let raw = git(path, &["rev-list", "--count", &range])?;
     let count: u64 = String::from_utf8_lossy(&raw).trim().parse().unwrap_or(0);
     Ok(count > 0)
+}
+
+pub(crate) fn landed_in(repo: &str, commit: &str, target: &str) -> bool {
+    is_merged_into(repo, commit, target) || cherry_equivalent(repo, target, commit)
+}
+
+pub(crate) fn mark_untracked_for_diff(path: &str) -> Result<(), String> {
+    git(path, &["add", "--all", "--intent-to-add"]).map(|_| ())
 }
 
 pub(crate) fn diff_binary_head(repo: &str) -> Result<Vec<u8>, String> {

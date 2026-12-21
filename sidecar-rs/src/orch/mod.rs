@@ -1410,6 +1410,7 @@ async fn run_cleanup_for(run_id: &str, is_cancelled: bool, keep_worktrees: bool)
                 task_id: d.task_id.clone(),
             }
         }).collect();
+        let tasks = task_attempts(entry);
         let dispatch_tiles: Vec<(String, String)> = entry.dispatches.values()
             .filter_map(|d| d.tile_id.clone().map(|t| (d.id.clone(), t)))
             .collect();
@@ -1428,6 +1429,7 @@ async fn run_cleanup_for(run_id: &str, is_cancelled: bool, keep_worktrees: bool)
             is_cancelled,
             keep_worktrees: effective_keep,
             dispatches,
+            tasks,
             integration_path: int_path,
             integration_branch: crate::orch::git::integration_branch(run_id),
             coordinator_tile: entry.run.coordinator_tile.clone(),
@@ -1499,6 +1501,43 @@ async fn run_cleanup_for(run_id: &str, is_cancelled: bool, keep_worktrees: bool)
         .unwrap_or_default()
 }
 
+fn task_attempts(entry: &RunEntry) -> Vec<cleanup::TaskAttempts> {
+    entry.tasks.values().map(|t| cleanup::TaskAttempts {
+        run_id: entry.run.id.clone(),
+        title: t.title.clone(),
+        integrated_sha: t.integrated_sha.clone(),
+        abandoned: matches!(t.status, TaskStatus::Failed | TaskStatus::Cancelled),
+        attempts: entry.dispatches.values()
+            .filter(|d| d.task_id == t.id)
+            .filter_map(|d| Some(cleanup::Attempt { branch: d.branch.clone()?, head_sha: d.head_sha.clone() }))
+            .collect(),
+    }).collect()
+}
+
+struct ActiveRuns {
+    ids: std::collections::HashSet<String>,
+    dirs: Vec<String>,
+}
+
+impl ActiveRuns {
+    fn of(state: &State) -> Self {
+        let active: Vec<&RunEntry> = state.runs.values()
+            .filter(|e| matches!(e.run.status, RunStatus::Active | RunStatus::Paused))
+            .collect();
+        ActiveRuns {
+            ids: active.iter().map(|e| e.run.id.clone()).collect(),
+            dirs: active.iter()
+                .flat_map(|e| std::iter::once(&e.run.repo).chain(e.dispatches.values().filter_map(|d| d.worktree.as_ref())))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    fn uses_dir(&self, path: &str) -> bool {
+        cleanup::cwd_in_worktree_dirs(&self.dirs, &[path.to_string()])
+    }
+}
+
 async fn handle_gc(body: &[u8]) -> String {
     let v = match parse_body(body) { Ok(v) => v, Err(e) => return e };
     let repo = v["repo"].as_str().unwrap_or("").to_string();
@@ -1527,25 +1566,13 @@ async fn handle_gc(body: &[u8]) -> String {
         })
         .unwrap_or_else(|| std::path::PathBuf::from("."));
 
-    let (active_run_ids, task_title_map) = {
+    let (active, tasks) = {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
-        let ids: std::collections::HashSet<String> = guard.runs.values()
-            .filter(|e| matches!(e.run.status, RunStatus::Active | RunStatus::Paused))
-            .filter(|e| normalize_path_lc(&e.run.repo) == normalize_path_lc(&repo))
-            .map(|e| e.run.id.clone())
-            .collect();
-        let titles: std::collections::HashMap<String, String> = guard.runs.values()
-            .filter(|e| normalize_path_lc(&e.run.repo) == normalize_path_lc(&repo))
-            .flat_map(|e| {
-                e.tasks.values().map(|t| (format!("{}/{}", e.run.id, t.id), t.title.clone()))
-            })
-            .collect();
-        (ids, titles)
+        (ActiveRuns::of(&guard), guard.runs.values().flat_map(task_attempts).collect())
     };
 
     let (candidates_wt, orphan_dirs, branches) = tokio::task::spawn_blocking({
         let repo_c = repo.clone();
-        let active = active_run_ids.clone();
         move || collect_gc_candidates(&repo_c, &active)
     }).await.unwrap_or_default();
 
@@ -1553,7 +1580,7 @@ async fn handle_gc(body: &[u8]) -> String {
         worktrees: candidates_wt,
         orphan_dirs,
         branches,
-        task_title_map,
+        tasks,
     };
 
     let dirty = cleanup::gc_dirty_scan(&candidates);
@@ -1614,7 +1641,7 @@ async fn handle_gc(body: &[u8]) -> String {
     ok_resp(serde_json::json!({"base": base_branch, "dryRun": dry_run, "summary": serde_json::to_value(&result.summary).unwrap_or_default()}))
 }
 
-fn collect_gc_candidates(repo: &str, active_run_ids: &std::collections::HashSet<String>) -> (Vec<cleanup::GcWorktree>, Vec<String>, Vec<String>) {
+fn collect_gc_candidates(repo: &str, active: &ActiveRuns) -> (Vec<cleanup::GcWorktree>, Vec<String>, Vec<String>) {
     let worktrees_dir = std::path::Path::new(repo).join(".claude").join("worktrees");
     let mut gc_worktrees: Vec<cleanup::GcWorktree> = Vec::new();
     let mut orphan_dirs: Vec<String> = Vec::new();
@@ -1652,7 +1679,7 @@ fn collect_gc_candidates(repo: &str, active_run_ids: &std::collections::HashSet<
         if !is_orch_branch && !is_orch_name && run_id_from_head.is_none() { continue }
 
         let run_id = run_id_from_branch.or(run_id_from_name).or(run_id_from_head);
-        let is_active = run_id.as_deref().map(|r| active_run_ids.contains(r)).unwrap_or(false);
+        let is_active = run_id.as_deref().is_some_and(|r| active.ids.contains(r)) || active.uses_dir(&entry.path);
         gc_worktrees.push(cleanup::GcWorktree {
             path: entry.path.clone(),
             branch: entry.branch.clone(),
@@ -1668,8 +1695,8 @@ fn collect_gc_candidates(repo: &str, active_run_ids: &std::collections::HashSet<
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if !name.starts_with("orch-") { continue }
                 let run = name.strip_prefix("orch-").and_then(|rest| rest.split('-').next()).unwrap_or("");
-                if active_run_ids.contains(run) { continue }
                 let path_s = path.to_string_lossy().into_owned();
+                if active.ids.contains(run) || active.uses_dir(&path_s) { continue }
                 if !registered_paths.contains(&normalize_path_lc(&path_s)) {
                     orphan_dirs.push(path_s);
                 }
@@ -1682,7 +1709,7 @@ fn collect_gc_candidates(repo: &str, active_run_ids: &std::collections::HashSet<
         .filter(|b| {
             let run_id = b.strip_prefix("orch/")
                 .and_then(|r| r.splitn(2, '/').next());
-            !run_id.map(|r| active_run_ids.contains(r)).unwrap_or(false)
+            !run_id.map(|r| active.ids.contains(r)).unwrap_or(false)
         })
         .collect();
 
@@ -2524,14 +2551,45 @@ async fn commit_worker_leftovers(run_id: &str, dispatch_id: &str) {
         })
     };
     let Some((wt, title)) = target else { return };
-    let _ = tokio::task::spawn_blocking(move || {
-        let dirty = crate::orch::git::status_porcelain(&wt).map(|s| !s.trim().is_empty()).unwrap_or(false);
-        if dirty {
-            if let Err(e) = commit_task_changes(&wt, &title) {
-                eprintln!("[orch] commit_leftovers failed: {e}");
-            }
+    let marker = commit_error_path(run_id, dispatch_id);
+    let _ = tokio::task::spawn_blocking(move || commit_or_mark(&wt, &title, marker.as_deref())).await;
+}
+
+fn commit_error_path(run_id: &str, dispatch_id: &str) -> Option<std::path::PathBuf> {
+    crate::panorama_dir()
+        .map(|b| b.join("orch").join("runs").join(run_id).join("dispatch").join(dispatch_id).join("commit-error.txt"))
+}
+
+// The marker survives a brain restart, so `integrate` can tell work that failed to be committed
+// from files that verification left behind after a good commit.
+fn commit_or_mark(worktree: &str, title: &str, marker: Option<&std::path::Path>) -> Result<(), String> {
+    let result = commit_pending_changes(worktree, title);
+    let Some(marker) = marker else { return result };
+    let recorded = match &result {
+        Ok(()) if marker.exists() => std::fs::remove_file(marker),
+        Ok(()) => Ok(()),
+        Err(e) => {
+            eprintln!("[orch] commit of worker changes failed in {worktree}: {e}");
+            marker.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(marker, e))
         }
-    }).await;
+    };
+    if let Err(e) = recorded {
+        eprintln!("[orch] commit marker {}: {e}", marker.display());
+    }
+    result
+}
+
+fn commit_pending_changes(worktree: &str, title: &str) -> Result<(), String> {
+    if !std::path::Path::new(worktree).exists() {
+        return Ok(());
+    }
+    if !git::has_git_link(worktree) {
+        return Err(format!("{worktree} is no longer a git worktree"));
+    }
+    if git::status_porcelain(worktree)?.trim().is_empty() {
+        return Ok(());
+    }
+    commit_task_changes(worktree, title)
 }
 
 async fn worker_done_side_effects(run_id: String, dispatch_id: String, verification: Option<VerificationFlight>) {
@@ -2591,13 +2649,9 @@ async fn worker_done_side_effects(run_id: String, dispatch_id: String, verificat
         return;
     };
     let base = base_sha.clone();
+    let marker = commit_error_path(&run_id, &dispatch_id);
     let result = tokio::task::spawn_blocking(move || -> (Option<String>, Vec<String>) {
-        let status = crate::orch::git::status_porcelain(&wt).unwrap_or_default();
-        if !status.trim().is_empty() {
-            if let Err(e) = commit_task_changes(&wt, &task_title) {
-                eprintln!("[orch] commit_leftovers failed: {e}");
-            }
-        }
+        let _ = commit_or_mark(&wt, &task_title, marker.as_deref());
         let sha = crate::orch::git::head_sha(&wt).ok();
         let files = base
             .as_deref()
@@ -3644,7 +3698,7 @@ async fn handle_integrate(body: &[u8]) -> String {
     }
     let explicit_dispatch_id = v["dispatchId"].as_str().map(str::to_string);
 
-    let (repo, branch, dispatch_id_chosen, base_sha, task_status) = {
+    let (repo, branch, dispatch_id_chosen, base_sha, task_status, worktree, task_title) = {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
         let entry = match guard.runs.get(&run_id) {
             Some(e) => e,
@@ -3688,7 +3742,8 @@ async fn handle_integrate(body: &[u8]) -> String {
                 candidates.iter().max_by_key(|d| d.attempt).copied().unwrap()
             }
         };
-        (entry.run.repo.clone(), dispatch.branch.clone().unwrap(), dispatch.id.clone(), entry.run.base_sha.clone(), task.status.clone())
+        (entry.run.repo.clone(), dispatch.branch.clone().unwrap(), dispatch.id.clone(), entry.run.base_sha.clone(), task.status.clone(),
+            dispatch.worktree.clone(), task.title.clone())
     };
 
     if task_status != TaskStatus::Completed {
@@ -3703,6 +3758,18 @@ async fn handle_integrate(body: &[u8]) -> String {
     };
     if task_applied_in_place {
         return err_resp("conflict", "in-place task; diff is already in the working tree, nothing to integrate");
+    }
+
+    let marker = commit_error_path(&run_id, &dispatch_id_chosen).filter(|m| m.exists());
+    if let (Some(worktree), Some(marker)) = (worktree, marker) {
+        let path = worktree.clone();
+        let committed = tokio::task::spawn_blocking(move || commit_or_mark(&worktree, &task_title, Some(&marker))).await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        if let Err(e) = committed {
+            return err_resp("conflict", &format!(
+                "not integrated: the worker's changes in {path} are not committed. Fix the cause or commit them there, then integrate again. git: {e}"
+            ));
+        }
     }
 
     let int_path = git::integration_worktree_path(&repo, &run_id);
@@ -6207,6 +6274,9 @@ fn ai_commit_message(base: &std::path::Path, diff: &str) -> Result<String, Strin
 // message describes the change itself and never carries run or task ids.
 fn commit_task_changes(worktree: &str, task_title: &str) -> Result<(), String> {
     crate::orch::git::stage_all(worktree)?;
+    if !git::has_staged_changes(worktree)? && !git::is_merging(worktree) {
+        return Ok(());
+    }
     let generated = crate::panorama_dir()
         .and_then(|base| {
             let diff = build_commit_diff(worktree, &[]).ok().filter(|d| !d.trim().is_empty())?;
@@ -8980,6 +9050,90 @@ pub(crate) mod tests {
                 summary: None, now: 4,
             });
         }
+    }
+
+    fn git_ok(dir: &str, args: &[&str]) {
+        crate::git_glance::git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+    }
+
+    fn repo_with_commit(label: &str) -> String {
+        let repo = tmp_dir(label).to_string_lossy().into_owned();
+        git_ok(&repo, &["init"]);
+        git_ok(&repo, &["config", "user.name", "Test"]);
+        git_ok(&repo, &["config", "user.email", "test@test.local"]);
+        git_ok(&repo, &["commit", "--allow-empty", "-m", "initial"]);
+        repo
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn integrate_refuses_until_the_workers_changes_are_committed() {
+        f12_test_home();
+        let base = crate::panorama_dir().unwrap();
+        let repo = repo_with_commit("integrate-uncommitted");
+        let run_id = format!("r-integrate-uncommitted-{}", unix_ms());
+        let dispatch_id = format!("{run_id}.t1.1");
+        let worktree = git::worktree_path(&repo, &run_id, "t1", 1);
+        let branch = git::worktree_branch(&run_id, "t1", 1);
+        git::worktree_add(&repo, &worktree, &branch, "HEAD").unwrap();
+        replay_task_attempt(&run_id, &base, &[], true);
+        {
+            let mut guard = state().lock().unwrap();
+            let entry = guard.runs.get_mut(&run_id).unwrap();
+            entry.run.repo = repo.clone();
+            let dispatch = entry.dispatches.get_mut(&dispatch_id).unwrap();
+            dispatch.worktree = Some(worktree.clone());
+            dispatch.branch = Some(branch);
+        }
+        std::fs::write(std::path::Path::new(&worktree).join("work.txt"), "work").unwrap();
+        let marker = commit_error_path(&run_id, &dispatch_id).unwrap();
+        let index_lock = std::path::Path::new(&repo).join(".git/worktrees")
+            .join(std::path::Path::new(&worktree).file_name().unwrap()).join("index.lock");
+        std::fs::write(&index_lock, "").unwrap();
+        assert!(commit_or_mark(&worktree, "test", Some(&marker)).is_err());
+
+        let body = serde_json::json!({"runId": run_id, "taskId": "t1"}).to_string();
+        let refused = handle_integrate(body.as_bytes()).await;
+        assert!(refused.contains("not integrated") && refused.contains("index.lock"), "{refused}");
+        assert!(state().lock().unwrap().runs[&run_id].tasks["t1"].integrated_sha.is_none());
+
+        std::fs::remove_file(&index_lock).unwrap();
+        let accepted = handle_integrate(body.as_bytes()).await;
+        assert!(accepted.contains("\"integrated\":true"), "{accepted}");
+        assert!(!marker.exists());
+        git_ok(&repo, &["cat-file", "-e", &format!("{}:work.txt", git::integration_branch(&run_id))]);
+    }
+
+    #[test]
+    fn pending_changes_never_touch_the_repo_around_a_broken_worktree() {
+        let repo = repo_with_commit("broken-worktree");
+        std::fs::write(std::path::Path::new(&repo).join("user.txt"), "user work").unwrap();
+        let broken = std::path::Path::new(&repo).join(".claude/worktrees/orch-r1-t1-1");
+        std::fs::create_dir_all(&broken).unwrap();
+        let head = git::head_sha(&repo).unwrap();
+
+        assert!(commit_pending_changes(broken.to_str().unwrap(), "test").is_err());
+        assert_eq!(git::head_sha(&repo).unwrap(), head);
+        assert!(!git::has_staged_changes(&repo).unwrap());
+    }
+
+    #[test]
+    fn gc_treats_a_run_created_from_a_linked_worktree_as_active() {
+        let repo = repo_with_commit("gc-linked");
+        let linked = git::worktree_path(&repo, "user", "feat", 1).replace("orch-user", "user");
+        git::worktree_add(&repo, &linked, "feat", "HEAD").unwrap();
+        let worker = git::worktree_path(&linked, "rlinked", "t1", 1);
+        git::worktree_add(&linked, &worker, "orch/rlinked/t1-1", "HEAD").unwrap();
+        git_ok(&linked, &["checkout", "--detach"]);
+
+        let mut state = State::default();
+        let create = serde_json::json!({"id": "rlinked", "title": "t", "repo": linked, "now": 1});
+        state.replay("run-create", &create).unwrap();
+        let removable = |state: &State| {
+            let (worktrees, orphans, branches) = collect_gc_candidates(&repo, &ActiveRuns::of(state));
+            (worktrees.iter().filter(|w| !w.is_active_run).count(), orphans.len(), branches.len())
+        };
+        assert_eq!(removable(&state), (0, 0, 0));
+        assert_eq!(removable(&State::default()), (2, 0, 1), "control: unknown run is removable");
     }
 
     #[tokio::test(flavor = "multi_thread")]
