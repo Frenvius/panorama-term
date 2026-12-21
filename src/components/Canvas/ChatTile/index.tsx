@@ -1,12 +1,10 @@
-import type { ChatAgentSelection, ChatCatalog, ChatMcpServer, ChatPermissionMode, ChatProvider, ChatHistoryEntry, ChatSession, ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
+import type { ChatMcpServer, ChatPermissionMode, ChatProvider, ChatHistoryEntry, ChatSession, ChatSessionEvent } from '~/domain/interfaces/chatSession.interface';
 import type { ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
 import React from 'react';
 
-import { getChatCatalog, getChatPrefs, postChatPrefs, refreshChatCatalog } from '~/adapter/chatSession/chatSession.client';
-import { watchAccountsEvents } from '~/adapter/ui/ui.client';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { CHAT_COPY_ON_SELECT_KEY } from '~/usecase/util/constants';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
@@ -15,6 +13,8 @@ import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
 import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
 import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
+import { DEFAULT_SELECTION, useChatSelection } from '~/usecase/hooks/useChatSelection';
+import { deliverFirstPrompt } from '~/usecase/util/chatFirstPrompt';
 import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
 import { chatNotification } from '~/usecase/util/chatNotify';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
@@ -36,17 +36,6 @@ import styles from './styles.module.scss';
 const CLEAR_RESUME: ChatTilePatch = { chatResumeProvider: undefined, chatResumeId: undefined };
 
 const NO_MCP_SERVERS: ChatMcpServer[] = [];
-
-const DEFAULT_SELECTION: ChatAgentSelection = {
-  provider: 'claude',
-  account: null,
-  model: null,
-  effort: null,
-  permissionMode: 'auto'
-};
-
-const defaultAccountFor = (catalog: ChatCatalog | null, provider: ChatProvider): string | null =>
-  catalog?.providers.find((p) => p.provider === provider)?.accounts.find((a) => a.isDefault)?.id ?? null;
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
@@ -100,12 +89,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   }, [tile.id, agentStatus]);
   const mcpServers = chatState.mcpServers ?? session?.mcp_servers ?? NO_MCP_SERVERS;
 
-  const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
-  const [favorites, setFavorites] = React.useState<string[]>([]);
-  const [selection, setSelection] = React.useState<ChatAgentSelection>(tile.chatSelection ?? DEFAULT_SELECTION);
+  const { catalog, favorites, selection, prefsReady, setSelection, refreshModels, toggleFavorite, changeSelection } = useChatSelection({
+    enabled: connected,
+    initial: tile.chatSelection
+  });
   const [selectedRowId, setSelectedRowId] = React.useState<string | null>(null);
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
-  const [prefsReady, setPrefsReady] = React.useState(false);
   const [revertRowId, setRevertRowId] = React.useState<string | null>(null);
   const [findOpen, setFindOpen] = React.useState(false);
   const [findQuery, setFindQuery] = React.useState('');
@@ -117,27 +106,6 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const openedRef = React.useRef(false);
   const adoptedSessionRef = React.useRef<string | null>(null);
   const tilePickedRef = React.useRef(tile.chatSelection !== undefined);
-
-  React.useEffect(() => {
-    if (!connected) return;
-    const loadCatalog = () => {
-      getChatCatalog()
-        .then(setCatalog)
-        .catch(() => undefined);
-    };
-    loadCatalog();
-    return watchAccountsEvents(() => undefined, loadCatalog);
-  }, [connected]);
-
-  React.useEffect(() => {
-    getChatPrefs()
-      .then((prefs) => {
-        setFavorites(prefs.favorites);
-        if (prefs.lastSelection && !tilePickedRef.current) setSelection((prev) => ({ ...prev, ...prefs.lastSelection }));
-        setPrefsReady(true);
-      })
-      .catch(() => undefined);
-  }, []);
 
   React.useEffect(() => {
     if (openedRef.current) return;
@@ -194,51 +162,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (selection.model) reportModel(tile.id, selection.model);
   }, [tile.id, selection.model]);
 
-  const changeSelection = React.useCallback((patch: Partial<ChatAgentSelection>) => {
-    setSelection((prev) => {
-      const next = { ...prev, ...patch };
-      if (patch.provider && patch.provider !== prev.provider) {
-        next.account = defaultAccountFor(catalog, patch.provider);
-        if (patch.model === undefined) next.model = null;
-        if (patch.effort === undefined) next.effort = null;
-      }
-      return next;
-    });
-  }, [catalog]);
-
-  const persistPrefs = React.useCallback(
-    (nextFavorites: string[], nextSelection: ChatAgentSelection) => {
-      postChatPrefs({ favorites: nextFavorites, lastSelection: nextSelection }).catch(() => undefined);
-    },
-    []
-  );
-
-  React.useEffect(() => {
-    if (!prefsReady) return;
-    persistPrefs(favorites, selection);
-  }, [favorites, selection, persistPrefs, prefsReady]);
-
   React.useEffect(() => {
     if (!prefsReady || tileRef.current.chatSelection === selection) return;
     onPatchTile({ chatSelection: selection });
   }, [selection, prefsReady, onPatchTile]);
-
-  const refreshModels = React.useCallback(async () => {
-    const next = await refreshChatCatalog();
-    if (next.providers.length) setCatalog(next);
-    if (next.refreshError) throw new Error(next.refreshError);
-  }, []);
-
-  const toggleFavorite = React.useCallback(
-    (key: string) => {
-      setFavorites((prev) => {
-        const next = prev.includes(key) ? prev.filter((f) => f !== key) : [...prev, key];
-        persistPrefs(next, selection);
-        return next;
-      });
-    },
-    [persistPrefs, selection]
-  );
 
   const selectRow = React.useCallback(
     (delta: number) => {
@@ -423,6 +350,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     },
     [send, selection, tile.id]
   );
+
+  React.useEffect(() => {
+    if (session && connected) deliverFirstPrompt(tile.id, sendMessage);
+  }, [session, connected, tile.id, sendMessage]);
 
   const compactChat = React.useCallback(() => {
     const ok = sendCompact();

@@ -21,6 +21,7 @@ const BAR_COMMANDS = new Set<CommandId>([
   'tile.fullscreen',
   'view.resetZoom',
   'view.navigator',
+  'view.home',
   'view.toggleMode',
   'view.inspector',
   'view.resetPanels',

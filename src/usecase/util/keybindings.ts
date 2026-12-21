@@ -19,6 +19,7 @@ export type CommandId =
   | 'view.resetZoom'
   | 'view.navigator'
   | 'view.palette'
+  | 'view.home'
   | 'view.toggleMode'
   | 'view.inspector'
   | 'view.resetPanels'
@@ -82,6 +83,7 @@ export const KEYBINDINGS: Command[] = [
   { id: 'view.toggleMode', label: 'Switch space mode', group: 'View', defaultCombo: 'mod+shift+m' },
   { id: 'panel.splitRight', label: 'Split panel right', group: 'Focus', defaultCombo: 'mod+\\' },
   { id: 'panel.splitDown', label: 'Split panel down', group: 'Focus', defaultCombo: 'mod+shift+\\' },
+  { id: 'view.home', label: 'Go to home', group: 'Focus', defaultCombo: 'alt+home' },
   { id: 'view.inspector', label: 'Toggle right sidebar', group: 'Focus', defaultCombo: 'mod+alt+b' },
   { id: 'view.resetPanels', label: 'Reset panel layout', group: 'View', defaultCombo: '' },
   { id: 'diff.close', label: 'Close viewer', group: 'Diff viewer', defaultCombo: 'escape' },

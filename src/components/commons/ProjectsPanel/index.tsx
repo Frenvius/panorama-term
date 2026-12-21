@@ -14,6 +14,7 @@ import {
   Bell,
   Plus,
   Clock,
+  House,
   Focus,
   Power,
   PinOff,
@@ -51,6 +52,7 @@ import { renderTileIcon } from './tileIcon';
 import RecentRow from './RecentRow';
 import ContextMenu from '~/components/commons/ContextMenu';
 import PillTabs from '~/components/commons/PillTabs';
+import { formatCombo, getBinding } from '~/usecase/util/keybindings';
 import { tileLabel } from '~/usecase/util/title';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { cachedIdes, detectIdes, revealPath } from '~/adapter/shell/shell.client';
@@ -846,6 +848,19 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           <span className={styles.countBadge}>{totalGroups}</span>
         </div>
         <div className={styles.headerActions}>
+          {actions.onHome && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              onClick={actions.onHome}
+              aria-label="Home"
+              data-tooltip="Home"
+              data-shortcut={formatCombo(getBinding('view.home'))}
+              data-tooltip-place="bottom"
+            >
+              <House size={14} strokeWidth={1.75} />
+            </button>
+          )}
           <button
             type="button"
             className={styles.iconBtn}

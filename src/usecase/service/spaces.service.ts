@@ -217,6 +217,7 @@ const nextSpaceName = (names: string[]): string => {
 
 class Service {
   private cachedIndex: SpacesIndex | null = null;
+  private pendingIndex: Promise<SpacesIndex> | null = null;
   private cachedSpaces = new Map<string, SpaceState>();
   private loadedSpaces = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -248,7 +249,10 @@ class Service {
 
   private async loadIndex(): Promise<SpacesIndex> {
     if (this.cachedIndex) return this.cachedIndex;
-    this.cachedIndex = await this.initIndex();
+    this.pendingIndex ??= this.initIndex().finally(() => {
+      this.pendingIndex = null;
+    });
+    this.cachedIndex = await this.pendingIndex;
     return this.cachedIndex;
   }
 
@@ -272,7 +276,7 @@ class Service {
     const migratedFromWorkspaces = await migrateFromWorkspaces();
     if (migratedFromWorkspaces) return migratedFromWorkspaces;
 
-    const firstSpace = emptySpace('Space 1');
+    const firstSpace = emptySpace('Space 1', 'focus');
     const idx: SpacesIndex = { version: 1, activeSpaceId: firstSpace.id, order: [firstSpace.id] };
     await storeWriteMany([
       { name: INDEX_FILE, value: idx },

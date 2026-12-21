@@ -41,6 +41,7 @@ export interface ProjectsPanelActions {
   onNewChat: (group: ProjectGroup) => void;
   onStopTerminals: (group: ProjectGroup) => void;
   onTerminateTerminals: (group: ProjectGroup) => void;
+  onHome?: () => void;
   onAddProject: () => void;
   onNewFrame: () => void;
   onMoveTileIntoFrame: (tile: Tile, frameId: string) => void;

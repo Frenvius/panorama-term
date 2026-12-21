@@ -36,12 +36,20 @@ const resetService = (): void => {
   internals.loadedSpaces.clear();
 };
 
-test('first run creates a single space', async () => {
+test('concurrent first loads create only one space', async () => {
+  db.clear();
+  resetService();
+  await Promise.all([spacesService.load(), spacesService.allSpaces(), spacesService.load()]);
+  expect([...db.keys()].filter((name) => name.startsWith('spaces/'))).toHaveLength(1);
+});
+
+test('first run creates a single space in focus mode', async () => {
   db.clear();
   resetService();
   const res = await spacesService.load();
   expect(res.spaces).toHaveLength(1);
   expect(res.spaces[0]!.name).toBe('Space 1');
+  expect(res.spaces[0]!.mode).toBe('focus');
   expect(res.activeSpaceId).toBe(res.spaces[0]!.id);
   expect(db.has('spaces.json')).toBe(true);
   expect(db.has(`spaces/${res.spaces[0]!.id}.json`)).toBe(true);

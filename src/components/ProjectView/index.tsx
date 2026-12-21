@@ -10,11 +10,12 @@ import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
 import type { FolderPickerLabels } from './AddProjectModal';
 import type { DraggingTabState, PanelSplitTreeProps } from './types';
+import type { HomePrompt, HomeViewActions } from './HomeView';
 
 import React from 'react';
-import { FolderGit2, FolderPlus, LayoutGrid, SquareTerminal } from 'lucide-react';
 
 import styles from './styles.module.scss';
+import HomeView from './HomeView';
 import GitPanel from './GitPanel';
 import DockerPanel from './DockerPanel';
 import FilesPanel from './FilesPanel';
@@ -46,12 +47,13 @@ import { useOrchNotifications } from '~/components/commons/Notifications/orchWat
 import { setAlert, getAlerts, clearAlert, subscribeAlerts } from '~/usecase/util/alerts';
 import { buildProjectGroups, tileOwnerResolver } from '~/usecase/util/projectGroups';
 import { useProjectsPanelActions } from '~/usecase/hooks/useProjectsPanelActions';
-import { projectName, DEFAULT_PROJECT, projectRootPath } from '~/usecase/util/projectLayout';
+import { DEFAULT_PROJECT, projectRootPath } from '~/usecase/util/projectLayout';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
-import { getBinding, isCapturing, formatCombo, matchCommand } from '~/usecase/util/keybindings';
+import { getBinding, isCapturing, matchCommand } from '~/usecase/util/keybindings';
 import { setAgentStatus, getAgentStatuses, subscribeAgentStatuses } from '~/usecase/util/agentStatus';
 import { isDirty, requestFind, requestSave, dispatchSave, requestPreview } from '~/usecase/util/dirtyFiles';
 import { requestTileRestartOnMount } from '~/usecase/util/tileRestart';
+import { queueFirstPrompt } from '~/usecase/util/chatFirstPrompt';
 import { canSleep } from '~/usecase/util/dormant';
 import { PREVIEW_TABS_KEY } from '~/usecase/util/constants';
 import { getSetting } from '~/adapter/settings/settings.client';
@@ -82,7 +84,7 @@ const ProjectView = () => {
     projects,
     projectView,
     panelState,
-    activeTileId,
+    activeTileId: selectedTileId,
     activeProject,
     recentProjects,
     selectProject,
@@ -130,6 +132,11 @@ const ProjectView = () => {
   } = useProjectView({ seed: activeState, latestSeed: latestActiveState, onPersist: saveActiveState });
 
   const { layout, reset } = useDockLayout('project');
+
+  const [homeOpen, setHomeOpen] = React.useState(false);
+  const activeTileId = homeOpen ? null : selectedTileId;
+
+  React.useLayoutEffect(() => setHomeOpen(false), [projectView]);
 
   const alerts = React.useSyncExternalStore(subscribeAlerts, getAlerts);
   const agents = React.useSyncExternalStore(subscribeAgentStatuses, getAgentStatuses);
@@ -501,6 +508,14 @@ const ProjectView = () => {
       addChat(activeProject ?? undefined);
       return true;
     }
+    if (cmd === 'view.home') {
+      setHomeOpen((open) => !open);
+      return true;
+    }
+    if (cmd === 'tile.close' && homeOpen) {
+      setHomeOpen(false);
+      return true;
+    }
     if (cmd === 'tile.close') {
       const id = activeTileIdRef.current;
       if (!id) return false;
@@ -851,6 +866,7 @@ const ProjectView = () => {
 
   const projectActionsWithBoards = React.useMemo(() => ({
     ...projectActions,
+    onHome: () => setHomeOpen(true),
     quickAdd: { label: 'New chat', run: (group: ProjectGroup | null) => addChat(group?.path ?? undefined) },
     allRuns,
     orphanRuns: orphanBoards(allRuns, frames, tiles),
@@ -866,8 +882,18 @@ const ProjectView = () => {
     return projectGroups.find((g) => g.path?.toLowerCase() === norm)?.key ?? null;
   }, [projectGroups, activeProject]);
 
-  const handleTopNewTerminal = () => {
-    addTerminal();
+  const startHomeChat = ({ text, images, project, selection }: HomePrompt) => {
+    const id = addChat(project ?? undefined);
+    patchTile(id, { chatSelection: selection, chatProvider: selection.provider });
+    queueFirstPrompt(id, { text, images });
+  };
+
+  const homeActions: HomeViewActions = {
+    onStartChat: startHomeChat,
+    onPickFolder: pickChatFolder,
+    onAddProject: openAddProjectModal,
+    onSwitchToCanvas: switchToCanvasMode,
+    onNewTerminal: (project) => addTerminal(project ?? undefined)
   };
 
   const handleNoteColor = (color: string) => {
@@ -945,7 +971,7 @@ const ProjectView = () => {
     ]
   );
 
-  const hasActivePanel = Boolean(activeProject && panelState) && Object.keys(panelState?.groups ?? {}).length > 0;
+  const hasOpenTabs = Object.values(panelState?.groups ?? {}).some((group) => group.tileIds.some((id) => tileMap.has(id)));
 
   return (
     <div className={styles.root}>
@@ -965,7 +991,7 @@ const ProjectView = () => {
           {leftHasVisible && !leftOpen && <DockRail mode="project" side="left" panels={leftPanels} onOpen={handleLeftOpen} />}
 
           <main className={styles.center}>
-            {hasActivePanel && panelState ? (
+            {panelState && hasOpenTabs && !homeOpen ? (
               <PanelSplitTree
                 node={panelState.layout}
                 groups={panelState.groups}
@@ -976,90 +1002,12 @@ const ProjectView = () => {
                 handlers={splitTreeHandlers}
               />
             ) : (
-              <div className={styles.landingWrap}>
-                <div className={styles.landing}>
-                  <div className={styles.landingHeader}>
-                    <div className={styles.landingIcon}>
-                      <FolderGit2 size={20} strokeWidth={1.75} />
-                    </div>
-                    <div className={styles.landingTitles}>
-                      <h2 className={styles.landingTitle}>Focus</h2>
-                      <p className={styles.landingSubtitle}>
-                        Work by project folder with split-pane terminals, file editors, diffs, and notes.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className={styles.landingActions}>
-                    <button type="button" className={styles.primaryAction} onClick={openAddProjectModal}>
-                      <FolderPlus size={14} strokeWidth={2} />
-                      <span>Add project folder</span>
-                    </button>
-                    <button type="button" className={styles.secondaryAction} onClick={handleTopNewTerminal}>
-                      <SquareTerminal size={14} strokeWidth={1.75} />
-                      <span>New terminal</span>
-                    </button>
-                    <button type="button" className={styles.secondaryAction} onClick={switchToCanvasMode}>
-                      <LayoutGrid size={14} strokeWidth={1.75} />
-                      <span>Switch to Canvas</span>
-                    </button>
-                  </div>
-
-                  {recentProjects.length > 0 && (
-                    <div className={styles.section}>
-                      <span className={styles.sectionTitle}>Recent projects</span>
-                      <div className={styles.recentList}>
-                        {recentProjects.slice(0, 6).map((p) => {
-                          const pickProject = () => addProject(p);
-                          return (
-                            <button key={p} type="button" onClick={pickProject} className={styles.recentItem}>
-                              <span className={styles.recentMain}>
-                                <FolderGit2 size={14} strokeWidth={1.75} />
-                                <span className={styles.recentName}>{projectName(p)}</span>
-                                <span className={styles.recentPath}>{p}</span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className={styles.section}>
-                    <span className={styles.sectionTitle}>Shortcuts</span>
-                    <div className={styles.shortcutGrid}>
-                      <div className={styles.shortcutRow}>
-                        <span>New terminal</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('tile.new'))}</kbd>
-                      </div>
-                      <div className={styles.shortcutRow}>
-                        <span>Split right</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('panel.splitRight'))}</kbd>
-                      </div>
-                      <div className={styles.shortcutRow}>
-                        <span>Split down</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('panel.splitDown'))}</kbd>
-                      </div>
-                      <div className={styles.shortcutRow}>
-                        <span>Projects sidebar</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('view.navigator'))}</kbd>
-                      </div>
-                      <div className={styles.shortcutRow}>
-                        <span>Right inspector</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('view.inspector'))}</kbd>
-                      </div>
-                      <div className={styles.shortcutRow}>
-                        <span>Switch space mode</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('view.toggleMode'))}</kbd>
-                      </div>
-                      <div className={styles.shortcutRow}>
-                        <span>Command bar</span>
-                        <kbd className={styles.shortcutKbd}>{formatCombo(getBinding('view.palette'))}</kbd>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <HomeView
+                key={activeProject ?? 'none'}
+                actions={homeActions}
+                activeProject={activeProject}
+                recentProjects={recentProjects}
+              />
             )}
           </main>
 
