@@ -426,7 +426,7 @@ fn reconnect_sessions() {
             title: Mutex::new(None),
             title_dirty: AtomicU64::new(0),
             events: Mutex::new(Vec::new()),
-            agent_state: Mutex::new(serde_json::Map::new()),
+            agent_state: Mutex::new(restored_agent_state(read_binding_rec(&key), pid)),
             mod_session: Mutex::new(None),
             focused,
             focus_reporting,
@@ -2160,8 +2160,41 @@ fn merge_agent_state(cache: &mut serde_json::Map<String, serde_json::Value>, msg
 }
 
 fn remember_agent_state(session: &Session, msg: &str) {
-    let mut cache = session.agent_state.lock().unwrap_or_else(|e| e.into_inner());
-    merge_agent_state(&mut cache, msg);
+    let changed = {
+        let mut cache = session.agent_state.lock().unwrap_or_else(|e| e.into_inner());
+        let before = cache.get("lastStatus").cloned();
+        merge_agent_state(&mut cache, msg);
+        cache.get("lastStatus").filter(|now| Some(*now) != before.as_ref()).cloned()
+    };
+    if let Some(status) = changed {
+        save_agent_status(&session.tile_id, session.pid, status);
+    }
+}
+
+fn save_agent_status(tile_id: &str, pid: u32, status: serde_json::Value) {
+    let Some(path) = binding_path(tile_id) else { return };
+    let _guard = binding_lock();
+    let mut rec = read_binding_rec(tile_id)
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({ "tileId": tile_id }));
+    rec["lastStatus"] = status;
+    rec["statusPid"] = pid.into();
+    if let Err(e) = write_binding_rec(&path, &rec) {
+        eprintln!("[brain] save agent status of {tile_id}: {e}");
+    }
+}
+
+// A saved "busy" is not restored: a turn that ended while no brain was listening would look busy
+// for good and hide a stalled worker.
+fn restored_agent_state(binding: Option<serde_json::Value>, pid: u32) -> serde_json::Map<String, serde_json::Value> {
+    let mut state = serde_json::Map::new();
+    let status = binding.filter(|b| b["statusPid"] == pid)
+        .map(|b| b["lastStatus"].clone())
+        .filter(|s| matches!(s.as_str(), Some("idle" | "waiting")));
+    if let Some(status) = status {
+        state.insert("lastStatus".into(), status);
+    }
+    state
 }
 
 pub(crate) fn cached_agent_state(session: &Session) -> Option<String> {
@@ -4795,6 +4828,14 @@ pub(crate) fn run_tail_lines(kind: &str, tile: &str, n: usize) -> Vec<String> {
     log.buf.iter().rev().take(count).cloned().collect::<Vec<_>>().into_iter().rev().collect()
 }
 
+pub(crate) async fn kill_run_and_wait(run: &Arc<Session>) {
+    kill_session(run);
+    let deadline = Instant::now() + RUN_KILL_CONFIRM + Duration::from_secs(1);
+    while !run.exited.load(Ordering::Relaxed) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 async fn run_restart_json(kind: &str, tile: &str) -> String {
     let Some(old) = run_lookup_tile(kind, tile) else {
         return serde_json::json!({ "error": "no run session" }).to_string();
@@ -4803,11 +4844,7 @@ async fn run_restart_json(kind: &str, tile: &str) -> String {
         return serde_json::json!({ "error": "no run session" }).to_string();
     };
     let (cmd, cwd) = (run.cmd.clone(), run.cwd.clone());
-    kill_session(&old);
-    let deadline = Instant::now() + RUN_KILL_CONFIRM + Duration::from_secs(1);
-    while !old.exited.load(Ordering::Relaxed) && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    kill_run_and_wait(&old).await;
     run_start_json(kind, tile, &cwd, &cmd).await
 }
 
@@ -6502,7 +6539,16 @@ async fn handle_conn(mut stream: TcpStream) {
         if len > 0 {
             let _ = stream.read_exact(&mut req_body).await;
         }
-        let resp_body = orch::handle(cmd, &req_body).await;
+        let resp_body = if cmd == "check" {
+            // check marks messages as read, so it must stop when nobody is left to read them
+            tokio::select! {
+                biased;
+                _ = client_gone(&mut stream) => return,
+                body = orch::handle(cmd, &req_body) => body,
+            }
+        } else {
+            orch::handle(cmd, &req_body).await
+        };
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             mobile::cors_origin(origin),
@@ -6534,6 +6580,11 @@ async fn handle_conn(mut stream: TcpStream) {
         body
     );
     let _ = stream.write_all(resp.as_bytes()).await;
+}
+
+async fn client_gone(stream: &mut TcpStream) {
+    let mut discard = [0u8; 256];
+    while matches!(stream.read(&mut discard).await, Ok(n) if n > 0) {}
 }
 
 #[cfg(windows)]
@@ -7042,6 +7093,32 @@ mod tests {
         let mut parser = vt100::Parser::new_with_callbacks(dim(24), dim(80), 0, CwdSink::default());
         parser.process(b"\x1b[c\x1b[0c\x1b[>c\x1b[5c");
         assert_eq!(parser.callbacks_mut().take_responses(), vec![DA1_RESPONSE.to_vec(), DA1_RESPONSE.to_vec()]);
+    }
+
+    #[test]
+    fn agent_status_is_restored_only_for_the_same_process_and_never_as_busy() {
+        let status = |saved: &str, pid: u32| {
+            let binding = serde_json::json!({"lastStatus": saved, "statusPid": 7});
+            super::restored_agent_state(Some(binding), pid).get("lastStatus").and_then(|s| s.as_str()).map(str::to_string)
+        };
+        assert_eq!(status("idle", 7).as_deref(), Some("idle"));
+        assert_eq!(status("waiting", 7).as_deref(), Some("waiting"));
+        assert_eq!(status("busy", 7), None);
+        assert_eq!(status("idle", 8), None);
+        assert!(super::restored_agent_state(None, 7).is_empty());
+    }
+
+    #[tokio::test]
+    async fn client_gone_resolves_only_on_disconnect() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        client.write_all(b"extra").await.unwrap();
+        let wait = std::time::Duration::from_millis(200);
+        assert!(tokio::time::timeout(wait, super::client_gone(&mut server)).await.is_err());
+        drop(client);
+        assert!(tokio::time::timeout(wait * 10, super::client_gone(&mut server)).await.is_ok());
     }
 
     #[test]

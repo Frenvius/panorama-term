@@ -95,6 +95,10 @@ impl ExecBackend for LiveRunner {
         let cmd = cmd.to_string();
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
+                // a command started by the previous brain outlives it, and its result belongs to nobody
+                if let Some(leftover) = crate::run_lookup_tile("build", &tile) {
+                    crate::kill_run_and_wait(&leftover).await;
+                }
                 let res = crate::run_start_spec_json(crate::RunSpec {
                     kind: "build",
                     tile: &tile,

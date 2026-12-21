@@ -26,8 +26,20 @@ const ARGV_EARLY_EXIT_WATCH_S: u64 = 15;
 pub(crate) const WORKER_COLS: u16 = 120;
 pub(crate) const WORKER_ROWS: u16 = 30;
 
-fn nudge_times() -> &'static Mutex<HashMap<String, Instant>> {
-    static MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct NudgeKey {
+    tile: String,
+    about: String,
+}
+
+impl NudgeKey {
+    fn new(tile: &str, about: &str) -> Self {
+        Self { tile: tile.to_string(), about: about.to_string() }
+    }
+}
+
+fn nudge_times() -> &'static Mutex<HashMap<NudgeKey, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<NudgeKey, Instant>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -638,38 +650,48 @@ fn nudge_decision(idle: bool, unacked: usize, elapsed: Option<Duration>, replayi
     }
 }
 
-pub(super) fn maybe_nudge_tile(tile_id: &str, run_id: &str, reason: super::WakeReason, n: usize, detached: bool) {
+fn is_tile_idle(tile_id: &str) -> bool {
     let session = sessions().lock().unwrap().get(tile_id).cloned();
-    let idle = !is_tile_waiting(tile_id) && session.as_ref().and_then(|s| cached_agent_state(s))
+    session.as_ref().and_then(|s| cached_agent_state(s))
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v["lastStatus"].as_str().map(|s| s == "idle")).unwrap_or(false);
-    nudge_coordinator(tile_id, run_id, reason, n, detached, idle);
+        .is_some_and(|v| v["lastStatus"] == "idle")
+}
+
+// The cooldown is per tile and subject: one board must not silence another on the same tile.
+fn reserve_nudge(key: NudgeKey, idle: bool, unacked: usize, recheck: impl FnOnce() + Send + 'static) -> bool {
+    static PENDING: OnceLock<Mutex<std::collections::HashSet<NudgeKey>>> = OnceLock::new();
+    let mut times = nudge_times().lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    match nudge_decision(idle, unacked, times.get(&key).map(|t| now.duration_since(*t)), false) {
+        NudgeDecision::Skip => false,
+        NudgeDecision::Now => {
+            times.insert(key, now);
+            true
+        }
+        NudgeDecision::Defer(delay) => {
+            let Ok(handle) = tokio::runtime::Handle::try_current() else { return false };
+            let pending = PENDING.get_or_init(Default::default);
+            if pending.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
+                handle.spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    recheck();
+                });
+            }
+            false
+        }
+    }
+}
+
+pub(super) fn maybe_nudge_tile(tile_id: &str, run_id: &str, reason: super::WakeReason, n: usize, detached: bool) {
+    nudge_coordinator(tile_id, run_id, reason, n, detached, is_tile_idle(tile_id));
 }
 
 fn nudge_coordinator(tile_id: &str, run_id: &str, reason: super::WakeReason, n: usize, detached: bool, idle: bool) {
-    static PENDING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-    let mut times = nudge_times().lock().unwrap_or_else(|e| e.into_inner());
-    let now = Instant::now();
-    match nudge_decision(idle, n, times.get(tile_id).map(|t| now.duration_since(*t)), false) {
-        NudgeDecision::Skip => return,
-        NudgeDecision::Now => { times.insert(tile_id.to_string(), now); }
-        NudgeDecision::Defer(delay) => {
-            let pending = PENDING.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
-            if pending.lock().unwrap_or_else(|e| e.into_inner()).insert(tile_id.to_string()) {
-                let tile = tile_id.to_string();
-                let run = run_id.to_string();
-                if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move {
-                        tokio::time::sleep(delay).await;
-                        pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&tile);
-                        crate::orch::recheck_coordinator(&run, &tile);
-                    });
-                } else { pending.lock().unwrap_or_else(|e| e.into_inner()).remove(tile_id); }
-            }
-            return;
-        }
+    let (run, tile) = (run_id.to_string(), tile_id.to_string());
+    if !reserve_nudge(NudgeKey::new(tile_id, run_id), idle, n, move || crate::orch::recheck_coordinator(&run, &tile)) {
+        return;
     }
-    drop(times);
     let cli_path = crate::panorama_cli_path();
     let msg = if detached {
         format!("[panorama] {n} decision(s) needed in run {run_id}. Read them with: {cli_path} orch check --run-id {run_id} --decisions")
@@ -681,19 +703,13 @@ fn nudge_coordinator(tile_id: &str, run_id: &str, reason: super::WakeReason, n: 
     }
 }
 
-pub fn maybe_nudge_worker(tile_id: &str, cli_path: &str) {
-    let now = Instant::now();
-    {
-        let mut map = nudge_times().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(last) = map.get(tile_id) {
-            if now.duration_since(*last) < Duration::from_secs(NUDGE_COOLDOWN_S) {
-                return;
-            }
-        }
-        map.insert(tile_id.to_string(), now);
+pub(super) fn maybe_nudge_worker(tile_id: &str, run_id: &str, dispatch_id: &str, n: usize) {
+    let (run, dispatch) = (run_id.to_string(), dispatch_id.to_string());
+    let recheck = move || crate::orch::recheck_worker(&run, &dispatch);
+    if reserve_nudge(NudgeKey::new(tile_id, dispatch_id), is_tile_idle(tile_id), n, recheck) {
+        let cli_path = crate::panorama_cli_path();
+        let _ = send_to_tile(tile_id, &format!("[panorama] new orchestration message(s). Read them with: {cli_path} orch check"));
     }
-    let msg = format!("[panorama] new orchestration message(s). Read them with: {cli_path} orch check");
-    let _ = send_to_tile(tile_id, &msg);
 }
 
 pub fn is_tile_waiting(tile_id: &str) -> bool {
@@ -734,12 +750,12 @@ mod tests {
         let mut entry = crate::orch::tests::mk_run_entry(&run_id);
         entry.run.coordinator_tile = Some(tile.clone());
         state().lock().unwrap().runs.insert(run_id.clone(), entry);
-        nudge_times().lock().unwrap().insert(tile.clone(), Instant::now());
+        nudge_times().lock().unwrap().insert(NudgeKey::new(&tile, &run_id), Instant::now());
 
         nudge_coordinator(&tile, &run_id, WakeReason::Messages(vec!["worker_done".into()]), 1, false, true);
 
         let entry = state().lock().unwrap().runs.remove(&run_id).unwrap();
-        nudge_times().lock().unwrap().remove(&tile);
+        nudge_times().lock().unwrap().remove(&NudgeKey::new(&tile, &run_id));
         assert!(entry.coordinator_wakes.is_empty());
         assert!(!crate::orch::run_events_path(&crate::panorama_dir().unwrap(), &run_id).exists());
         tokio::task::yield_now().await;
@@ -991,33 +1007,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    #[test]
-    fn nudge_rate_limiting() {
-        let tile = format!("tile-nudge-{}", std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
-        {
-            let mut map = nudge_times().lock().unwrap();
-            map.remove(&tile);
-        }
-        let now = Instant::now();
+    #[tokio::test(start_paused = true)]
+    async fn nudge_cooldown_is_per_board_and_rechecks_once_when_it_ends() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static RECHECKS: AtomicUsize = AtomicUsize::new(0);
+        let recheck = || { RECHECKS.fetch_add(1, Ordering::SeqCst); };
+        let key = |about: &str| NudgeKey::new("tile-two-boards", about);
 
-        {
-            let mut map = nudge_times().lock().unwrap();
-            map.insert(tile.clone(), now - Duration::from_secs(NUDGE_COOLDOWN_S + 1));
-        }
-        let old_elapsed = nudge_times().lock().unwrap()
-            .get(&tile).map(|t| now.duration_since(*t)).unwrap();
-        assert!(old_elapsed > Duration::from_secs(NUDGE_COOLDOWN_S), "old entry should be past cooldown");
-
-        {
-            let mut map = nudge_times().lock().unwrap();
-            map.insert(tile.clone(), now);
-        }
-        let fresh_elapsed = nudge_times().lock().unwrap()
-            .get(&tile).map(|t| Instant::now().duration_since(*t)).unwrap();
-        assert!(fresh_elapsed < Duration::from_secs(NUDGE_COOLDOWN_S), "just nudged tile should be within cooldown");
-
-        nudge_times().lock().unwrap().remove(&tile);
+        assert!(!reserve_nudge(key("a"), false, 1, recheck), "busy tile");
+        assert!(reserve_nudge(key("a"), true, 1, recheck));
+        assert!(reserve_nudge(key("b"), true, 1, recheck), "another board on the same tile");
+        assert!(!reserve_nudge(key("a"), true, 1, recheck));
+        assert!(!reserve_nudge(key("a"), true, 1, recheck));
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(NUDGE_COOLDOWN_S + 1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(RECHECKS.load(Ordering::SeqCst), 1);
     }
 
     #[test]

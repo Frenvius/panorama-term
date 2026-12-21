@@ -435,6 +435,15 @@ pub fn gc_dirty_scan(candidates: &GcCandidates) -> Vec<DirtyWorktree> {
     for wt in &candidates.worktrees {
         if wt.is_active_run { continue }
         if !Path::new(&wt.path).exists() { continue }
+        if !crate::orch::git::has_git_link(&wt.path) {
+            dirty.push(DirtyWorktree {
+                path: wt.path.clone(),
+                status: "no longer a git worktree".into(),
+                diff_stat: "no longer a git worktree, its files cannot be saved as a patch".into(),
+                diff_preview: String::new(),
+            });
+            continue;
+        }
         let status = crate::orch::git::status_porcelain(&wt.path).unwrap_or_default();
         if status.trim().is_empty() { continue }
         let stat = crate::orch::git::diff_stat_head(&wt.path).unwrap_or_default();

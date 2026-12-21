@@ -47,7 +47,7 @@ pub(crate) fn previous_for_carry(entry: &RunEntry, next: &Dispatch) -> Option<Di
 pub(crate) fn checkpoint_previous(input: CheckpointInput) -> Result<Option<Checkpoint>, String> {
     let CheckpointInput { previous, fallback_start_ref } = input;
     let Some(worktree) = previous.worktree.as_deref() else { return Ok(None) };
-    if !std::path::Path::new(worktree).exists() {
+    if !git::has_git_link(worktree) {
         return Ok(None);
     }
     let start = previous.start_ref.as_deref().unwrap_or(fallback_start_ref);

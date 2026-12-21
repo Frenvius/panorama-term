@@ -369,6 +369,13 @@ fn wake_tile_for_messages(entry: &RunEntry, previous_messages: usize, now: i64) 
         .then(|| entry.run.coordinator_tile.clone()).flatten()
 }
 
+fn workers_with_new_messages(entry: &RunEntry, previous_messages: usize) -> std::collections::BTreeSet<String> {
+    entry.messages.iter().skip(previous_messages)
+        .filter(|m| entry.dispatches.contains_key(&m.to))
+        .map(|m| m.to.clone())
+        .collect()
+}
+
 fn commit_sync_raw<F>(make_cmd: F, run_id: &str, base: &std::path::Path) -> CommitResult
 where
     F: FnOnce(&State) -> Result<Cmd, String>,
@@ -389,9 +396,13 @@ where
             .or_else(|| (kind == "run-update" && data["detached"] == false)
                 .then(|| entry.run.coordinator_tile.clone()).flatten())
     });
+    let workers = guard.runs.get(run_id).map(|entry| workers_with_new_messages(entry, previous_messages)).unwrap_or_default();
     drop(guard);
     if let Some(tile) = wake {
         recheck_coordinator(run_id, &tile);
+    }
+    for dispatch_id in workers {
+        recheck_worker(run_id, &dispatch_id);
     }
     CommitResult::Ok(data)
 }
@@ -417,9 +428,13 @@ where
             .or_else(|| (kind == "run-update" && data["detached"] == false)
                 .then(|| entry.run.coordinator_tile.clone()).flatten())
     });
+    let workers = guard.runs.get(run_id).map(|entry| workers_with_new_messages(entry, previous_messages)).unwrap_or_default();
     drop(guard);
     if let Some(tile) = wake {
         recheck_coordinator(run_id, &tile);
+    }
+    for dispatch_id in workers {
+        recheck_worker(run_id, &dispatch_id);
     }
     CommitResult::Ok(data)
 }
@@ -615,6 +630,8 @@ pub fn init() {
         for entry in guard.runs.values().filter(|entry| !entry.run.status.is_terminal()) {
             restart_verifications(entry).for_each(drop);
         }
+        drop(guard);
+        recheck_after_restart();
     }
     tokio::runtime::Handle::current().spawn(supervision_loop());
     if let Some(base) = crate::panorama_dir() {
@@ -708,6 +725,43 @@ pub(crate) fn recheck_coordinator(run_id: &str, tile_id: &str) {
     maybe_nudge_tile(tile_id, run_id, reason, count, detached);
 }
 
+pub(crate) fn recheck_worker(run_id: &str, dispatch_id: &str) {
+    let (tile, count) = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = guard.runs.get(run_id).filter(|e| !e.run.status.is_terminal()) else { return };
+        let Some(dispatch) = entry.dispatches.get(dispatch_id).filter(|d| d.accepts_reports()) else { return };
+        let Some(tile) = dispatch.tile_id.clone() else { return };
+        (tile, entry.messages.iter().filter(|m| !m.acked && m.to == dispatch_id).count())
+    };
+    maybe_nudge_worker(&tile, run_id, dispatch_id, count);
+}
+
+// Messages that arrived while the agent was busy or in the nudge cooldown of the previous brain
+// have no other trigger left. A coordinator that was already told about them is not told again.
+fn recheck_after_restart() {
+    let now = unix_ms() as i64;
+    let mut coordinators = Vec::new();
+    let mut workers = Vec::new();
+    {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        for (run_id, entry) in guard.runs.iter().filter(|(_, e)| !e.run.status.is_terminal()) {
+            let last_wake = entry.coordinator_wakes.last().map_or(0, |w| w.at);
+            if let Some(tile) = entry.run.coordinator_tile.clone() {
+                if coordinator_unacked(entry, now).any(|m| m.at > last_wake) {
+                    coordinators.push((run_id.clone(), tile));
+                }
+            }
+            workers.extend(workers_with_new_messages(entry, 0).into_iter().map(|d| (run_id.clone(), d)));
+        }
+    }
+    for (run_id, tile) in coordinators {
+        recheck_coordinator(&run_id, &tile);
+    }
+    for (run_id, dispatch_id) in workers {
+        recheck_worker(&run_id, &dispatch_id);
+    }
+}
+
 fn record_coordinator_wake(run_id: &str, reason: WakeReason, message_count: usize, detached: bool) {
     let wake = CoordinatorWake { reason, message_count, detached, at: unix_ms() };
     let Some(base) = crate::panorama_dir() else { return };
@@ -762,37 +816,25 @@ fn coordinator_unacked(entry: &RunEntry, now: i64) -> impl Iterator<Item = &Mess
 }
 
 pub fn on_agent_idle(tile_id: &str) {
-    let cli = crate::panorama_cli_path();
-    let now = unix_ms() as i64;
-    let guard = state().lock().unwrap_or_else(|e| e.into_inner());
-    for (run_id, entry) in &guard.runs {
-        if entry.run.status.is_terminal() { continue; }
-        if let Some(ref coord_tile) = entry.run.coordinator_tile {
-            if coord_tile == tile_id {
-                if coordinator_unacked(entry, now).next().is_some() {
-                    let run_id = run_id.clone();
-                    drop(guard);
-                    recheck_coordinator(&run_id, tile_id);
-                    return;
-                }
-            }
-        }
-        for dispatch in entry.dispatches.values() {
-            if let Some(ref dtile) = dispatch.tile_id {
-                if dtile == tile_id && dispatch.accepts_reports() {
-                    let unacked: usize = entry.messages.iter()
-                        .filter(|m| !m.acked && m.to.as_str() == dispatch.id.as_str())
-                        .count();
-                    if unacked > 0 {
-                        let tile = tile_id.to_string();
-                        let cli2 = cli.clone();
-                        drop(guard);
-                        maybe_nudge_worker(&tile, &cli2);
-                        return;
-                    }
-                }
-            }
-        }
+    let (coordinated, dispatched) = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        let active = || guard.runs.iter().filter(|(_, e)| !e.run.status.is_terminal());
+        let coordinated: Vec<String> = active()
+            .filter(|(_, e)| e.run.coordinator_tile.as_deref() == Some(tile_id))
+            .map(|(run_id, _)| run_id.clone())
+            .collect();
+        let dispatched: Vec<(String, String)> = active()
+            .flat_map(|(run_id, e)| e.dispatches.values()
+                .filter(|d| d.tile_id.as_deref() == Some(tile_id))
+                .map(|d| (run_id.clone(), d.id.clone())))
+            .collect();
+        (coordinated, dispatched)
+    };
+    for run_id in coordinated {
+        recheck_coordinator(&run_id, tile_id);
+    }
+    for (run_id, dispatch_id) in dispatched {
+        recheck_worker(&run_id, &dispatch_id);
     }
 }
 
@@ -2652,6 +2694,9 @@ async fn worker_done_side_effects(run_id: String, dispatch_id: String, verificat
     let marker = commit_error_path(&run_id, &dispatch_id);
     let result = tokio::task::spawn_blocking(move || -> (Option<String>, Vec<String>) {
         let _ = commit_or_mark(&wt, &task_title, marker.as_deref());
+        if !git::has_git_link(&wt) {
+            return (None, vec![]);
+        }
         let sha = crate::orch::git::head_sha(&wt).ok();
         let files = base
             .as_deref()
@@ -3787,6 +3832,9 @@ async fn handle_integrate(body: &[u8]) -> String {
                 return Err(format!("integration worktree create failed: {e}"));
             }
         }
+        if !git::has_git_link(&int_path_c) {
+            return Err(format!("{int_path_c} is no longer a git worktree; move or remove that folder, run `git worktree prune`, then integrate again"));
+        }
         Ok(git::merge_no_ff(&int_path_c, &branch))
     }).await;
 
@@ -3989,6 +4037,9 @@ fn clean_verdict(c: &CleanCandidate, repo: &str, int_branch: &str, base_sha: Opt
     }
     if !git::is_registered_worktree(repo, &c.worktree) {
         return Ok(());
+    }
+    if !git::has_git_link(&c.worktree) {
+        return Err("folder is no longer a git worktree".into());
     }
     let status = git::status_porcelain(&c.worktree)?;
     if !status.trim().is_empty() {
@@ -9101,6 +9152,34 @@ pub(crate) mod tests {
         assert!(accepted.contains("\"integrated\":true"), "{accepted}");
         assert!(!marker.exists());
         git_ok(&repo, &["cat-file", "-e", &format!("{}:work.txt", git::integration_branch(&run_id))]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn integrate_never_merges_into_the_repo_around_a_broken_integration_worktree() {
+        f12_test_home();
+        let base = crate::panorama_dir().unwrap();
+        let repo = repo_with_commit("integrate-broken");
+        let run_id = format!("r-integrate-broken-{}", unix_ms());
+        let worktree = git::worktree_path(&repo, &run_id, "t1", 1);
+        let branch = git::worktree_branch(&run_id, "t1", 1);
+        git::worktree_add(&repo, &worktree, &branch, "HEAD").unwrap();
+        std::fs::write(std::path::Path::new(&worktree).join("work.txt"), "work").unwrap();
+        git::commit_leftovers(&worktree, "work").unwrap();
+        replay_task_attempt(&run_id, &base, &[], true);
+        {
+            let mut guard = state().lock().unwrap();
+            let entry = guard.runs.get_mut(&run_id).unwrap();
+            entry.run.repo = repo.clone();
+            entry.dispatches.get_mut(&format!("{run_id}.t1.1")).unwrap().branch = Some(branch);
+        }
+        std::fs::create_dir_all(git::integration_worktree_path(&repo, &run_id)).unwrap();
+        let head = git::head_sha(&repo).unwrap();
+
+        let body = serde_json::json!({"runId": run_id, "taskId": "t1"}).to_string();
+        let response = handle_integrate(body.as_bytes()).await;
+        assert!(response.contains("no longer a git worktree"), "{response}");
+        assert_eq!(git::head_sha(&repo).unwrap(), head);
+        assert!(state().lock().unwrap().runs[&run_id].tasks["t1"].integrated_sha.is_none());
     }
 
     #[test]
