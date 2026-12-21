@@ -5,7 +5,7 @@ import type { PromptEditorController } from '~/usecase/hooks/usePromptEditor';
 
 import React from 'react';
 
-import { getChatCatalog, getChatPrefs, postChatPrefs } from '~/adapter/chatSession/chatSession.client';
+import { getChatCatalog, getChatPrefs, postChatPrefs, refreshChatCatalog } from '~/adapter/chatSession/chatSession.client';
 import { watchAccountsEvents } from '~/adapter/ui/ui.client';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { CHAT_COPY_ON_SELECT_KEY } from '~/usecase/util/constants';
@@ -222,6 +222,12 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (!prefsReady || tileRef.current.chatSelection === selection) return;
     onPatchTile({ chatSelection: selection });
   }, [selection, prefsReady, onPatchTile]);
+
+  const refreshModels = React.useCallback(async () => {
+    const next = await refreshChatCatalog();
+    if (next.providers.length) setCatalog(next);
+    if (next.refreshError) throw new Error(next.refreshError);
+  }, []);
 
   const toggleFavorite = React.useCallback(
     (key: string) => {
@@ -488,6 +494,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     selection,
     changeSelection,
     toggleFavorite,
+    refreshModels,
     session,
     chatState,
     pendingPermissionId,

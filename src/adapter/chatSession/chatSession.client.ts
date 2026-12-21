@@ -41,6 +41,8 @@ const getJson = async <T>(path: string): Promise<T> => {
 
 export const getChatCatalog = (): Promise<ChatCatalog> => getJson('/chat-sessions/catalog');
 
+export const refreshChatCatalog = (): Promise<ChatCatalog> => getJson('/chat-sessions/catalog?refresh=1');
+
 export const getChatPrefs = (): Promise<ChatPrefs> => getJson('/chat-sessions/prefs');
 
 export const postChatPrefs = async (prefs: ChatPrefs): Promise<void> => {

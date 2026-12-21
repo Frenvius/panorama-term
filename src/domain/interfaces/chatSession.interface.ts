@@ -361,6 +361,7 @@ export interface ChatCatalogProvider {
 
 export interface ChatCatalog {
   providers: ChatCatalogProvider[];
+  refreshError?: string;
 }
 
 export interface ChatPrefs {

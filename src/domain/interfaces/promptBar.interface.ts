@@ -49,6 +49,7 @@ export interface PromptBarModelPicker {
   onToggleFast?: () => void;
   pickModel: (provider: string, modelId: string | null) => void;
   toggleFavorite: (key: string) => void;
+  refreshModels: () => Promise<void>;
 }
 
 export interface PromptBarSuggestFetchers {

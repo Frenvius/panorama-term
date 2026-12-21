@@ -1,7 +1,7 @@
 import type { PromptBarModelPicker } from '~/domain/interfaces/promptBar.interface';
 
 import React from 'react';
-import { Check, Search, Star, Zap } from 'lucide-react';
+import { Check, RefreshCw, Search, Star, Zap } from 'lucide-react';
 
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { AntigravityLogo, CodexLogo, GenericAgentLogo, KimiLogo, OpenCodeLogo, PiLogo } from '~/components/commons/AgentIcons';
@@ -45,6 +45,8 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
   const [tab, setTab] = React.useState<PickerTab>(picker.selectedProvider);
   const [search, setSearch] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState(0);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const [refreshError, setRefreshError] = React.useState<string | null>(null);
 
   const modelLabel = (provider: string, modelId: string | null): string => {
     const entry = picker.providers.find((p) => p.provider === provider);
@@ -89,6 +91,16 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
     onClose();
   };
 
+  const refresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshError(null);
+    picker
+      .refreshModels()
+      .catch((err: unknown) => setRefreshError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setRefreshing(false));
+  };
+
   const starClick = (e: React.MouseEvent, key: string) => {
     e.stopPropagation();
     picker.toggleFavorite(key);
@@ -111,7 +123,7 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
       setActiveIndex((prev) => Math.max(0, prev - 1));
       return;
     }
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
       const row = filtered[activeIndex];
       if (!row) return;
       e.preventDefault();
@@ -155,7 +167,23 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search models..."
           />
+          <button
+            type="button"
+            className={styles.refresh}
+            onClick={refresh}
+            onMouseDown={(e) => e.preventDefault()}
+            title={refreshing ? 'Refreshing models...' : 'Refresh models'}
+            aria-label="Refresh models"
+            aria-busy={refreshing}
+          >
+            <RefreshCw size={12} strokeWidth={2} className={refreshing ? styles.spin : undefined} />
+          </button>
         </div>
+        {refreshError && (
+          <div className={styles.refreshError} role="alert">
+            Refresh failed: {refreshError}
+          </div>
+        )}
         <div className={styles.rows}>
           {filtered.length === 0 && <div className={styles.empty}>No models</div>}
           {filtered.map((row, index) => {

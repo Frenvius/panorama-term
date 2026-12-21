@@ -46,6 +46,7 @@ interface UseChatPromptSourceParams {
   selection: ChatAgentSelection;
   changeSelection: (patch: Partial<ChatAgentSelection>) => void;
   toggleFavorite: (key: string) => void;
+  refreshModels: () => Promise<void>;
   session: ChatSession | null;
   chatState: ChatStateFold;
   pendingPermissionId: string | null;
@@ -81,6 +82,7 @@ export const useChatPromptSource = ({
   selection,
   changeSelection,
   toggleFavorite,
+  refreshModels,
   session,
   chatState,
   pendingPermissionId,
@@ -257,7 +259,8 @@ export const useChatPromptSource = ({
         fastAvailable: Boolean(model?.fast),
         onToggleFast: () => changeSelection({ fast: !(selection.fast ?? false) }),
         pickModel,
-        toggleFavorite
+        toggleFavorite,
+        refreshModels
       },
       permissionOptions,
       currentPermission: selection.permissionMode,

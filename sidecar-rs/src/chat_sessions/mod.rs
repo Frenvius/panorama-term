@@ -591,7 +591,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
 
 pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, String) {
     match cmd {
-        "catalog" => (200, catalog().await),
+        "catalog" => (200, catalog(query).await),
         "prefs" => (200, prefs(method, body)),
         "history" => (200, history(query).await),
         "search" => (200, search(query).await),
@@ -608,16 +608,26 @@ pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, 
     }
 }
 
-async fn catalog() -> String {
+async fn catalog(query: &str) -> String {
+    let refresh = query.split('&').any(|pair| pair == "refresh=1");
     let Some(base) = crate::panorama_dir() else {
         return json!({ "error": "panorama data directory unavailable" }).to_string();
     };
-    let providers = tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
+        let claude_refresh = refresh.then(|| {
+            std::thread::spawn(|| match crate::orch::model_catalog::user_home() {
+                Some(home) => crate::orch::model_catalog::refresh_claude_catalog(&home),
+                None => Err("no home dir".to_string()),
+            })
+        });
         let ids: Vec<String> = ["claude", "codex", "antigravity"]
             .iter()
             .map(|id| id.to_string())
             .collect();
-        crate::orch::model_catalog::prepare(ids, base.clone(), false);
+        crate::orch::model_catalog::prepare(ids, base.clone(), refresh);
+        let refresh_error = claude_refresh.and_then(|handle| {
+            handle.join().unwrap_or_else(|_| Err("model refresh panicked".into())).err()
+        });
         let mut entries: Vec<Value> = [
             (Provider::Claude, "claude"),
             (Provider::Codex, "codex"),
@@ -627,11 +637,15 @@ async fn catalog() -> String {
         .map(|(provider, profile)| provider_entry(*provider, profile, &base))
         .collect();
         entries.extend(custom_entry(&base));
-        entries
+        let mut body = json!({ "providers": entries });
+        if let Some(error) = refresh_error {
+            eprintln!("[chat] claude model refresh failed: {error}");
+            body["refreshError"] = json!(error);
+        }
+        body
     })
-    .await
-    .unwrap_or_default();
-    json!({ "providers": providers }).to_string()
+    .await;
+    result.unwrap_or_else(|_| json!({ "providers": [] })).to_string()
 }
 
 fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Vec<Value>) -> Value {

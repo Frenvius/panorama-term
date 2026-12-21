@@ -7,6 +7,7 @@ use serde_json::Value;
 
 const TTL: Duration = Duration::from_secs(600);
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(15);
+const CLAUDE_EXIT_GRACE: Duration = Duration::from_secs(3);
 
 struct Entry {
     fetched_at: Instant,
@@ -108,15 +109,89 @@ pub fn claude_config_dir(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join(".claude"))
 }
 
-fn newest_cc_catalog(config_dir: &Path) -> Option<Value> {
+fn newest_cc_catalog_path(config_dir: &Path) -> Option<PathBuf> {
     let dir = config_dir.join("cache").join("model-catalog");
-    let newest = std::fs::read_dir(&dir)
+    std::fs::read_dir(&dir)
         .ok()?
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with("-cc.json"))
-        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
-    let raw = std::fs::read_to_string(newest.path()).ok()?;
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .map(|e| e.path())
+}
+
+fn newest_cc_catalog(config_dir: &Path) -> Option<Value> {
+    let raw = std::fs::read_to_string(newest_cc_catalog_path(config_dir)?).ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+fn cc_catalog_fetched_at(config_dir: &Path) -> Option<u64> {
+    newest_cc_catalog(config_dir)?["fetchedAt"].as_u64()
+}
+
+fn expire_cc_catalog(config_dir: &Path) -> Result<(), String> {
+    let Some(path) = newest_cc_catalog_path(config_dir) else {
+        return Ok(());
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if !doc["staleAt"].is_number() {
+        return Err("unknown claude model cache format".into());
+    }
+    doc["staleAt"] = Value::from(0);
+    let tmp = path.with_extension("json.panorama-tmp");
+    std::fs::write(&tmp, doc.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+// The CLI only refetches its model cache at startup, and only once the cache is stale.
+// An initialize request with no prompt is enough to trigger that and spends no tokens.
+pub fn refresh_claude_catalog(home: &Path) -> Result<(), String> {
+    use std::io::Write;
+    if !crate::command_exists("claude") {
+        return Ok(());
+    }
+    let config_dir = claude_config_dir(home);
+    let before = cc_catalog_fetched_at(&config_dir);
+    expire_cc_catalog(&config_dir)?;
+    let args = [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--no-session-persistence", "--strict-mcp-config", "--setting-sources=",
+    ];
+    let mut child = cli_command("claude", &args)
+        .current_dir(home)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut stdin = child.stdin.take();
+    if let Some(pipe) = stdin.as_mut() {
+        let request = r#"{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}"#;
+        let _ = writeln!(pipe, "{request}");
+    }
+    let refetched = || cc_catalog_fetched_at(&config_dir).is_some_and(|at| Some(at) != before);
+    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    let mut done = refetched();
+    while !done && Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(100));
+        done = refetched();
+    }
+    drop(stdin);
+    let exit_deadline = Instant::now() + CLAUDE_EXIT_GRACE;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() >= exit_deadline {
+            crate::orch::cli_env::kill_tree(&mut child);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    match done {
+        true => Ok(()),
+        false => Err("claude did not refresh its model list".into()),
+    }
 }
 
 fn str_list(value: &Value) -> Vec<String> {
@@ -459,6 +534,36 @@ mod tests {
 
         let fallback = parse_claude_catalog(&doc, None);
         assert_eq!(fallback.default_model.as_deref(), Some("claude-sonnet-9"));
+    }
+
+    #[test]
+    fn expiring_the_claude_cache_keeps_its_models() {
+        let config = std::env::temp_dir().join(format!("panorama-cc-catalog-{}", std::process::id()));
+        let dir = config.join("cache").join("model-catalog");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("org-cc.json");
+        std::fs::write(&file, r#"{"fetchedAt":5,"staleAt":9,"catalog":{"config":{"models":[{"id":"m"}]}}}"#).unwrap();
+
+        expire_cc_catalog(&config).unwrap();
+        let doc = newest_cc_catalog(&config).unwrap();
+        assert_eq!(doc["staleAt"], 0);
+        assert_eq!(doc["fetchedAt"], 5);
+        assert_eq!(doc["catalog"]["config"]["models"][0]["id"], "m");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        std::fs::write(&file, r#"{"catalog":{}}"#).unwrap();
+        assert!(expire_cc_catalog(&config).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"catalog":{}}"#);
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    #[ignore = "launches the installed claude CLI"]
+    fn live_claude_catalog_refresh() {
+        let home = user_home().unwrap();
+        let before = cc_catalog_fetched_at(&claude_config_dir(&home));
+        refresh_claude_catalog(&home).unwrap();
+        assert_ne!(cc_catalog_fetched_at(&claude_config_dir(&home)), before);
     }
 
     #[test]
