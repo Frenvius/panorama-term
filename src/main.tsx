@@ -10,6 +10,7 @@ import { loadHackFont } from '~/usecase/util/fontUtils';
 import { initSettings } from '~/adapter/settings/settings.client';
 import { initPlugins } from '~/usecase/service/plugins.service';
 import { reportUiError } from '~/usecase/util/uiErrors';
+import { capDevPerformanceBuffer } from '~/usecase/util/devPerformanceBuffer';
 import CrashNotice from '~/components/commons/CrashNotice';
 import ErrorBoundary from '~/components/commons/ErrorBoundary';
 import NotificationOverlay from '~/components/commons/Notifications';
@@ -51,6 +52,7 @@ const isOverlay = getCurrentWindow().label === 'notif';
 const blockNativeMenu = (e: MouseEvent) => e.preventDefault();
 window.addEventListener('contextmenu', blockNativeMenu, true);
 
+capDevPerformanceBuffer();
 void loadHackFont();
 const boot = async (): Promise<void> => {
   await Promise.all([initSettings().catch(() => {}), initSidecar()]);
