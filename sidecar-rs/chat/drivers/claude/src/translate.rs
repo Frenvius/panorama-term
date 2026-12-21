@@ -303,7 +303,7 @@ impl Translator {
                 let event = &value["event"];
                 if event["type"] == "message_start" {
                     self.message_id = string(&event["message"]["id"]);
-                    self.record_call(&event["message"]);
+                    events.extend(self.record_call(&event["message"]));
                 }
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
@@ -326,7 +326,7 @@ impl Translator {
                 let parent = value["parent_tool_use_id"].as_str().map(str::to_owned);
                 let message = &value["message"];
                 if parent.is_none() {
-                    self.record_call(message);
+                    events.extend(self.record_call(message));
                 }
                 let id = message["id"].as_str().unwrap_or(&self.message_id);
                 let mut frame_events: Vec<SessionEvent> = Vec::new();
@@ -559,15 +559,17 @@ impl Translator {
         events
     }
 
-    fn record_call(&mut self, message: &Value) {
+    fn record_call(&mut self, message: &Value) -> Option<SessionEvent> {
         let used_tokens = context_tokens(&message["usage"]);
         if used_tokens == 0 {
-            return;
+            return None;
         }
+        let changed = self.last_call.as_ref().is_none_or(|call| call.used_tokens != used_tokens);
         self.last_call = Some(CallContext {
             used_tokens,
             model: message["model"].as_str().map(str::to_owned),
         });
+        changed.then_some(SessionEvent::ContextUsage { used_tokens, window_tokens: None })
     }
 
     fn apply_task_update(&mut self, value: &Value) -> (bool, bool) {
@@ -718,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn context_usage_uses_last_main_call_and_its_model_window() {
+    fn context_usage_follows_main_calls_and_ends_with_the_model_window() {
         let mut translator = Translator::default();
         let contexts: Vec<_> = include_str!("../tests/fixtures/multi-call-usage.jsonl")
             .lines()
@@ -728,7 +730,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(contexts, vec![(46558, Some(1_000_000))]);
+        assert_eq!(contexts, vec![(46389, None), (46558, None), (46558, Some(1_000_000))]);
     }
 
     #[test]

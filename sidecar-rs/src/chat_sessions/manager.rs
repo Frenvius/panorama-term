@@ -1062,10 +1062,9 @@ impl ChatSessions {
         if !armed {
             return;
         }
-        let still_idle = inner
-            .sessions
-            .get(&session_id)
-            .is_some_and(|session| matches!(session.status, SessionStatus::Idle));
+        let still_idle = inner.sessions.get(&session_id).is_some_and(|session| {
+            matches!(session.status, SessionStatus::Idle) && idle_compact::context_above_threshold(session.context.as_ref())
+        });
         let busy = inner.in_flight.contains_key(&session_id)
             || inner
                 .turn_queue
