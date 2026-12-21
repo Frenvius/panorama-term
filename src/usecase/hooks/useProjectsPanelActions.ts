@@ -6,13 +6,11 @@ import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 
 import React from 'react';
 
-import { findFreeRect } from '~/usecase/util/frameLayout';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
-import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { moveTileToGroup, moveTileIntoFrame } from '~/usecase/util/projectGroupActions';
 import type { DropPlace } from '~/usecase/util/projectOrder';
+import { isDefaultFrameTitle } from '~/usecase/util/projects';
 import { projectName, normalizeProjectPath } from '~/usecase/util/projectLayout';
-import { FRAME_COLOR, FRAME_WIDTH, FRAME_HEIGHT } from '~/usecase/util/constants';
 
 export interface UseProjectsPanelActionsOpts {
   ops: GroupOps;
@@ -27,7 +25,6 @@ export interface UseProjectsPanelActionsOpts {
   selectGroupOp: (group: ProjectGroup) => void;
   onAddProject: () => void;
   openFolderPicker: () => Promise<string | null>;
-  getViewCenter: () => { x: number; y: number };
   deleteProjectOp?: (frameId: string, withTiles: boolean) => void;
   setProjectFolderOp?: (frameId: string, path: string) => void;
   reorderProjectOp: (from: string, to: string, place: DropPlace) => void;
@@ -64,18 +61,6 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
 
   const onAddProject = React.useCallback(() => ref.current.onAddProject(), []);
 
-  const onNewFrame = React.useCallback(() => {
-    const { ops, getViewCenter } = ref.current;
-    const near = getViewCenter();
-    const obstacles = [
-      ...ops.tiles.map((t) => ({ x: t.x, y: t.y, width: t.width, height: t.height })),
-      ...ops.frames.map((f) => ({ x: f.x, y: f.y, width: f.width, height: f.height }))
-    ];
-    const gap = currentLayoutSpacing().gap;
-    const { x, y } = findFreeRect({ gap, near, obstacles, width: FRAME_WIDTH, height: FRAME_HEIGHT });
-    ops.createFrame({ x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT, title: 'Project', color: FRAME_COLOR });
-  }, []);
-
   const onMoveTileIntoFrame = React.useCallback((tile: Tile, frameId: string) => {
     moveTileIntoFrame({ ops: ref.current.ops, tile, frameId });
   }, []);
@@ -108,7 +93,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       const norm = normalizeProjectPath(path);
       const frame = ops.frames.find((f) => f.id === frameId);
       const patch: Partial<Omit<Frame, 'id'>> = { path: norm };
-      if (frame?.title === 'Project' || frame?.title === 'Frame') patch.title = projectName(norm);
+      if (frame && isDefaultFrameTitle(frame.title)) patch.title = projectName(norm);
       ops.patchFrame(frameId, patch);
     })();
   }, []);
@@ -171,7 +156,6 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onNewNote,
       onNewChat,
       onAddProject,
-      onNewFrame,
       onMoveTileIntoFrame,
       onMoveTileToGroup,
       onRenameFrame,
@@ -197,7 +181,6 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onMoveTileToGroup,
       onNewAgent,
       onNewChat,
-      onNewFrame,
       onNewNote,
       onNewTerminal,
       onRenameFrame,

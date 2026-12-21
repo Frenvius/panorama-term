@@ -43,7 +43,6 @@ export interface ProjectsPanelActions {
   onTerminateTerminals: (group: ProjectGroup) => void;
   onHome?: () => void;
   onAddProject: () => void;
-  onNewFrame: () => void;
   onMoveTileIntoFrame: (tile: Tile, frameId: string) => void;
   onMoveTileToGroup: (tile: Tile, group: ProjectGroup) => void;
   onRenameFrame: (frameId: string, title: string) => void;

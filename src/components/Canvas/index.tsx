@@ -1168,7 +1168,6 @@ const Canvas = () => {
     selectGroupOp: canvasSelectGroupOp,
     onAddProject: canvasOnAddProject,
     openFolderPicker,
-    getViewCenter: getCanvasCenter,
     reorderProjectOp: reorderProjects,
     reorderFrameOp: reorderFrameGroups,
     sleepTileOp: sleepTile,
@@ -1567,7 +1566,7 @@ const Canvas = () => {
           items={[
             { label: 'New terminal', icon: <SquareTerminal size={15} strokeWidth={1.75} />, onSelect: newTerminal },
             { label: 'New note', icon: <StickyNote size={15} strokeWidth={1.75} />, onSelect: newNote },
-            { label: 'New project', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newFrame },
+            { label: 'New group', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newFrame },
             { label: 'Stop all terminals', icon: <Power size={15} strokeWidth={1.75} />, onSelect: sleepAllTerminals },
             {
               label: 'Reorder',
@@ -1578,7 +1577,7 @@ const Canvas = () => {
               ]
             },
             ...(selected.size
-              ? [{ label: 'Project from selection', icon: <Group size={15} strokeWidth={1.75} />, onSelect: frameSelection }]
+              ? [{ label: 'Group selection', icon: <Group size={15} strokeWidth={1.75} />, onSelect: frameSelection }]
               : [])
           ]}
         />

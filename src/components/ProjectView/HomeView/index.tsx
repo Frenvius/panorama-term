@@ -135,7 +135,7 @@ const HomeView = ({ actions, activeProject, recentProjects }: HomeViewProps) => 
           </button>
           <button type="button" className={styles.shortcut} onClick={actions.onAddProject}>
             <FolderPlus size={14} strokeWidth={1.75} />
-            <span>Add project folder</span>
+            <span>Add project</span>
           </button>
           <button type="button" className={styles.shortcut} onClick={actions.onSwitchToCanvas}>
             <LayoutGrid size={14} strokeWidth={1.75} />

@@ -1030,7 +1030,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
         y: Math.round(y / CELL) * CELL,
         width: FRAME_WIDTH,
         height: FRAME_HEIGHT,
-        title: 'Project',
+        title: 'Group',
         color: FRAME_COLOR
       }
     ]);
@@ -1223,7 +1223,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     const members = tilesRef.current.filter((t) => sel.has(t.id));
     if (!members.length) return;
     const box = frameBounds(members, currentLayoutSpacing().pad);
-    setFrames((prev) => [...prev, { id: createId(), ...box, title: 'Project', color: FRAME_COLOR }]);
+    setFrames((prev) => [...prev, { id: createId(), ...box, title: 'Group', color: FRAME_COLOR }]);
     setSelected((prev) => (prev.size ? new Set() : prev));
   }, []);
 

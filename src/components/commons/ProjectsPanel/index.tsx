@@ -691,7 +691,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     if (group.kind === 'frame' && group.frameId) {
       items.push('separator');
       items.push({
-        label: 'Rename project',
+        label: group.path ? 'Rename project' : 'Rename group',
         icon: <SquareDashed size={15} strokeWidth={1.75} />,
         onSelect: () => { if (group.frameId) actions.onRenameFrame(group.frameId, group.title); }
       });
@@ -735,7 +735,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     } else if (group.kind === 'frame' && group.frameId && !group.path) {
       items.push('separator');
       items.push({
-        label: 'Delete project',
+        label: 'Delete group',
         icon: <Trash2 size={15} strokeWidth={1.75} />,
         danger: true,
         onSelect: () => { if (group.frameId) actions.onDeleteFrame(group.frameId); }
@@ -864,19 +864,9 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           <button
             type="button"
             className={styles.iconBtn}
-            onClick={actions.onNewFrame}
-            aria-label="New project"
-            data-tooltip="New project"
-            data-tooltip-place="bottom"
-          >
-            <SquareDashed size={14} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            className={styles.iconBtn}
             onClick={actions.onAddProject}
-            aria-label="Add project folder"
-            data-tooltip="Add project folder"
+            aria-label="Add project"
+            data-tooltip="Add project"
             data-tooltip-place="bottom"
           >
             <FolderPlus size={14} strokeWidth={1.75} />

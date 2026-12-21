@@ -203,6 +203,12 @@ test('applySetProjectFolder sets path and retitles when title matches old path n
   expect(result.frames.find((f) => f.id === 'f1')?.title).toBe('b');
 });
 
+test('applySetProjectFolder names a default-titled group after its folder', () => {
+  const frames = [makeFrame('f1', { title: 'Group' })];
+  const result = applySetProjectFolder({ frames, tiles: [], projectView: emptyPv(), frameId: 'f1', path: '/work/b' });
+  expect(result.frames[0]?.title).toBe('b');
+});
+
 test('applySetProjectFolder returns conflict when another frame already has the path', () => {
   const frames = [makeFrame('f1', { path: '/work/a' }), makeFrame('f2', { path: '/work/b' })];
   const result = applySetProjectFolder({ frames, tiles: [], projectView: emptyPv(), frameId: 'f1', path: '/work/b' });

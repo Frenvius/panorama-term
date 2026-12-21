@@ -121,8 +121,10 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
     drag.current = null;
     setMenu({ x: e.clientX, y: e.clientY });
   };
+  const noun = frame.path ? 'project' : 'group';
+
   const commitRename = (e: React.FocusEvent<HTMLInputElement> | React.KeyboardEvent<HTMLInputElement>) => {
-    actions.onRename(frame.id, (e.currentTarget as HTMLInputElement).value.trim() || 'Project');
+    actions.onRename(frame.id, (e.currentTarget as HTMLInputElement).value.trim() || (frame.path ? 'Project' : 'Group'));
     setEditing(false);
   };
   const onRenameKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -172,9 +174,9 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
             {frame.title}
           </span>
         )}
-        <button className={styles.colorBtn} onClick={openColor} onPointerDown={stop} aria-label="Project color" />
+        <button className={styles.colorBtn} onClick={openColor} onPointerDown={stop} aria-label={`Change ${noun} color`} />
         <input ref={colorRef} type="color" value={frame.color} className={styles.colorInput} onChange={recolor} />
-        <button className={styles.delBtn} onClick={remove} onPointerDown={stop} aria-label="Delete project">
+        <button className={styles.delBtn} onClick={remove} onPointerDown={stop} aria-label={`Delete ${noun}`}>
           <X size={14} strokeWidth={2} />
         </button>
       </div>
@@ -203,8 +205,8 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
                 ] as ContextMenuEntry[])
               : []),
             'separator',
-            { label: 'Delete project', icon: <X size={15} strokeWidth={1.75} />, onSelect: remove },
-            { label: 'Delete project and tiles', icon: <Trash2 size={15} strokeWidth={1.75} />, danger: true, onSelect: removeWithTiles }
+            { label: `Delete ${noun}`, icon: <X size={15} strokeWidth={1.75} />, onSelect: remove },
+            { label: `Delete ${noun} and tiles`, icon: <Trash2 size={15} strokeWidth={1.75} />, danger: true, onSelect: removeWithTiles }
           ] as ContextMenuEntry[]}
         />
       )}

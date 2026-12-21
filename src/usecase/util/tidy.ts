@@ -238,7 +238,7 @@ export const computeTidyLayout = (plan: TidyPlan, tiles: Tile[], frames: Frame[]
     if (!plannedTiles.length) continue;
 
     const existingFrame = pf.frameId ? frameMap.get(pf.frameId) : undefined;
-    const title = pf.title.trim() || (pf.path ? projectName(pf.path) : 'Project');
+    const title = pf.title.trim() || (pf.path ? projectName(pf.path) : 'Group');
 
     if (!existingFrame) {
       newFrameList.push({ ...placeRight(plannedTiles), title, color: FRAME_COLOR, ...(pf.path && { path: pf.path }) });

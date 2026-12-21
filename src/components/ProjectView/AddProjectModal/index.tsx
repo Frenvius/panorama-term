@@ -43,7 +43,7 @@ const resolveStartDir = (initialPath?: string | null, recentProjects: string[] =
   return '';
 };
 
-const PROJECT_LABELS: FolderPickerLabels = { title: 'Add Project Folder', submit: 'Add project', pickRow: 'Add' };
+const PROJECT_LABELS: FolderPickerLabels = { title: 'Add project', submit: 'Add project', pickRow: 'Add' };
 
 const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProjects, initialPath, onSelect, onClose }: AddProjectModalProps) => {
   const [inputPath, setInputPath] = React.useState(() => initialPath?.trim() ?? '');
@@ -172,7 +172,7 @@ const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProj
               value={inputPath}
               onChange={handleInputChange}
               className={styles.pathInput}
-              placeholder="Enter or paste project folder path..."
+              placeholder="Enter or paste a folder path..."
             />
             <button type="submit" className={styles.primaryBtn} disabled={!inputPath.trim()}>
               <FolderPlus size={14} strokeWidth={2} />

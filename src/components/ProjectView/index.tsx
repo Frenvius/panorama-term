@@ -826,8 +826,6 @@ const ProjectView = () => {
     [selectProject]
   );
 
-  const pvGetViewCenter = React.useCallback(() => ({ x: 0, y: 0 }), []);
-
   const redockMovedTile = (id: string) => {
     const tile = tileMap.get(id);
     if (!tile || tile.dormant || tile.tabClosed) return;
@@ -848,7 +846,6 @@ const ProjectView = () => {
     selectGroupOp: pvSelectGroupOp,
     onAddProject: openAddProjectModal,
     openFolderPicker,
-    getViewCenter: pvGetViewCenter,
     deleteProjectOp: (frameId: string, withTiles: boolean) => deleteProject(frameId, { withTiles }),
     setProjectFolderOp: setProjectFolder,
     reorderProjectOp: reorderProjects,

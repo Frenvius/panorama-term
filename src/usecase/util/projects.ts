@@ -20,6 +20,10 @@ const rectsOverlap = (
   b: { x: number; y: number; width: number; height: number }
 ): boolean => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
+const DEFAULT_FRAME_TITLES = new Set(['Frame', 'Group', 'Project']);
+
+export const isDefaultFrameTitle = (title: string): boolean => DEFAULT_FRAME_TITLES.has(title);
+
 export const projectPaths = (frames: Frame[]): string[] => {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -308,8 +312,7 @@ export const applySetProjectFolder = ({
   const oldPath = targetFrame.path ? projectRootPath(targetFrame.path) : null;
   const oldTitle = targetFrame.title;
   const shouldRetitle =
-    oldTitle === 'Frame' ||
-    oldTitle === 'Project' ||
+    isDefaultFrameTitle(oldTitle) ||
     (oldPath != null && oldTitle === projectName(oldPath));
   const newTitle = shouldRetitle ? projectName(norm) : oldTitle;
 

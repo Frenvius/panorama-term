@@ -52,7 +52,7 @@ export const buildProjectGroups = ({ frames, tiles, projects }: BuildProjectGrou
       }
     }
 
-    const title = frame.title || (path ? projectName(path) : '') || 'Project';
+    const title = frame.title || (path ? projectName(path) : '') || 'Group';
 
     const group: ProjectGroup = {
       key: `frame:${frame.id}`,
