@@ -25,8 +25,17 @@ export const projectBoards = (runs: RunSummary[], repo: string): RunSummary[] =>
 
 export const archivedProjectBoards = (runs: RunSummary[], repo: string): RunSummary[] => {
   const norm = normalizeRepo(repo);
-  return runs.filter((s) => normalizeRepo(s.run.repo) === norm && s.run.archivedAt != null);
+  return runs
+    .filter((s) => normalizeRepo(s.run.repo) === norm && s.run.archivedAt != null)
+    .sort((a, b) => b.run.archivedAt! - a.run.archivedAt! || b.run.updatedAt - a.run.updatedAt);
 };
+
+export const expiredArchivedBoards = (runs: RunSummary[], days: number, now: number): RunSummary[] =>
+  runs.filter(({ run, latestActivity }) =>
+    (run.status === 'completed' || run.status === 'cancelled') &&
+    run.archivedAt != null &&
+    now - Math.max(run.archivedAt, run.updatedAt, latestActivity ?? 0) > days * 24 * 60 * 60 * 1000
+  );
 
 export const frameBoards = (runs: RunSummary[], repo: string | undefined, tileIds: string[]): RunSummary[] => {
   const norm = repo ? normalizeRepo(repo) : '';

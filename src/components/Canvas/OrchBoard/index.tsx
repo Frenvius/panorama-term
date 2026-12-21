@@ -7,12 +7,13 @@ import TaskCard from './TaskCard';
 import TaskForm from './TaskForm';
 import GateBlock from './GateBlock';
 import BoardHeader from './BoardHeader';
+import ArchivedBoards from './ArchivedBoards';
 import styles from './styles.module.scss';
 import { createResponseOrder } from '~/usecase/util/responseOrder';
 import { archivedProjectBoards, projectBoards } from '~/usecase/util/boardProject';
 import { projectRootPath } from '~/usecase/util/projectLayout';
 import { watchOrchEvents } from '~/adapter/ui/ui.client';
-import { OrchError, resolveGate, showRun } from '~/adapter/orch/orch.client';
+import { OrchError, resolveGate, showRun, unarchiveRun } from '~/adapter/orch/orch.client';
 import { useOrchCoordinator } from '~/usecase/hooks/useOrchCoordinator';
 import { forgetProjectBoard, getProjectLastBoard, requestNewBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { type ColumnId, COLUMN_LABEL, COLUMNS, taskColumn } from './columns';
@@ -35,6 +36,7 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
   const [resolvingGate, setResolvingGate] = React.useState<string | null>(null);
   const [gateError, setGateError] = React.useState<string | null>(null);
   const [addingTask, setAddingTask] = React.useState(false);
+  const [restoreError, setRestoreError] = React.useState<string | null>(null);
 
   const { allRuns } = useOrchCoordinator(tileId);
   const repo = cwd ? projectRootPath(cwd) : '';
@@ -116,6 +118,15 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
       .finally(() => setResolvingGate(null));
   };
 
+  const openArchived = (id: string) => onPatchOrchTile({ runId: id });
+
+  const restoreArchived = (id: string) => {
+    setRestoreError(null);
+    unarchiveRun(id)
+      .then(() => onPatchOrchTile({ runId: id }))
+      .catch((err) => setRestoreError(err instanceof Error ? err.message : String(err)));
+  };
+
   const handleAddTaskOpen = () => setAddingTask(true);
   const handleAddTaskClose = () => setAddingTask(false);
 
@@ -127,6 +138,12 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
           <button type="button" className={styles.newBoardBtn} onClick={handleNewBoard}>
             New board...
           </button>
+          {archivedRuns.length > 0 && (
+            <div className={styles.emptyArchived}>
+              <ArchivedBoards runs={archivedRuns} onOpen={openArchived} onRestore={restoreArchived} />
+            </div>
+          )}
+          {restoreError && <div className={styles.gateError}>{restoreError}</div>}
         </div>
       </div>
     );

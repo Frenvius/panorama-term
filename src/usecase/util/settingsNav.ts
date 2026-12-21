@@ -68,6 +68,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'accounts.list', section: 'accounts', label: 'Agent accounts', keywords: ['account', 'login', 'claude', 'codex', 'antigravity', 'switch'] },
   { id: 'orchestration.workerTiles', section: 'orchestration', label: 'Open worker tiles automatically', keywords: ['worker', 'tiles'] },
   { id: 'orchestration.hint', section: 'orchestration', label: 'Orchestrate hint', keywords: ['hint', 'orchestration', 'auto', 'suggest'] },
+  { id: 'orchestration.deleteArchived', section: 'orchestration', label: 'Delete archived boards', keywords: ['board', 'archive', 'delete', 'retention', 'days', 'never'] },
   { id: 'orchestration.roles', section: 'orchestration', label: 'Role chains', keywords: ['role', 'chain', 'model'] },
   { id: 'aiActions.default', section: 'aiActions', label: 'Default provider', keywords: ['ai', 'provider', 'model', 'default'] },
   { id: 'aiActions.commitMessage', section: 'aiActions', label: 'Commit message', keywords: ['ai', 'commit', 'message'] },

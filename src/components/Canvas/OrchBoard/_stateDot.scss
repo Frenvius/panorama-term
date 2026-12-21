@@ -1,0 +1,36 @@
+@mixin stateDotColors {
+  &[data-state='running'] {
+    background: var(--accent);
+    animation: dot-pulse 2s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+
+  &[data-state='needsYou'] {
+    background: #f59e0b;
+  }
+
+  &[data-state='paused'] {
+    background: #9980c9;
+  }
+
+  &[data-state='done'] {
+    background: #6fb14e;
+  }
+
+  &[data-state='failed'] {
+    background: var(--danger);
+  }
+
+  &[data-state='cancelled'] {
+    background: var(--text-muted);
+  }
+}
+
+@keyframes dot-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}

@@ -58,7 +58,7 @@ export interface SetSettingsOpts {
   orchestrateHint?: OrchestrateHint;
   customModels?: Record<string, string[]>;
   aiActions?: Partial<AiActionsSettings>;
-  archiveRetentionDays?: number;
+  deleteArchivedAfterDays?: number | null;
 }
 
 export const setSettings = (opts: SetSettingsOpts): Promise<{ ok: boolean; settings: OrchSettings }> =>

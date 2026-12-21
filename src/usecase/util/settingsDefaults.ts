@@ -51,7 +51,7 @@ export const resetAgents = (): void => {
 };
 
 export const resetOrchestration = (): void => {
-  void orchSettingsActions.updateSettings({ showWorkerTiles: false, orchestrateHint: 'suggest', archiveRetentionDays: 14 });
+  void orchSettingsActions.updateSettings({ showWorkerTiles: false, orchestrateHint: 'suggest', deleteArchivedAfterDays: null });
 };
 
 export const resetAiActions = (): void => {

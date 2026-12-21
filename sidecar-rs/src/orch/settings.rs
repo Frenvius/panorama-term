@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 use crate::orch::model::{Effort, Role};
 
 fn default_coordinator() -> String { "claude:opus".into() }
-pub const DEFAULT_ARCHIVE_RETENTION_DAYS: u32 = 14;
-fn default_archive_retention_days() -> u32 { DEFAULT_ARCHIVE_RETENTION_DAYS }
 fn default_workers() -> Vec<String> { vec!["claude:haiku".into(), "claude:sonnet".into()] }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -78,8 +76,8 @@ pub struct OrchSettings {
     pub ai_actions: AiActions,
     #[serde(default)]
     pub keep_failed_runs: bool,
-    #[serde(default = "default_archive_retention_days")]
-    pub archive_retention_days: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_archived_after_days: Option<u32>,
 }
 
 impl Default for OrchSettings {
@@ -96,7 +94,7 @@ impl Default for OrchSettings {
             custom_models: BTreeMap::new(),
             ai_actions: AiActions::default(),
             keep_failed_runs: false,
-            archive_retention_days: DEFAULT_ARCHIVE_RETENTION_DAYS,
+            delete_archived_after_days: None,
         }
     }
 }
@@ -412,11 +410,12 @@ mod tests {
             }],
             ai_actions: AiActions::default(),
             keep_failed_runs: false,
-            archive_retention_days: DEFAULT_ARCHIVE_RETENTION_DAYS,
+            delete_archived_after_days: Some(30),
         };
         save(&dir, &settings).unwrap();
         let loaded = load(&dir);
         assert_eq!(loaded.coordinator, "claude:opus");
+        assert_eq!(loaded.delete_archived_after_days, Some(30));
         assert_eq!(loaded.roles.implement, vec!["claude:haiku"]);
         assert_eq!(loaded.orchestrate_hint, OrchestrateHint::Auto);
         assert_eq!(loaded.providers.len(), 1);
@@ -612,6 +611,19 @@ mod tests {
         let loaded = load(&dir);
         assert_eq!(loaded.providers[0].efforts, None);
         assert!(loaded.allowed_efforts("empty").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn legacy_archive_retention_never_enables_deletion() {
+        let dir = tmp_dir("archive-retention-compat");
+        let mut raw = serde_json::to_value(OrchSettings { show_worker_tiles: true, ..Default::default() }).unwrap();
+        raw["archiveRetentionDays"] = serde_json::json!(14);
+        std::fs::create_dir_all(settings_path(&dir).parent().unwrap()).unwrap();
+        std::fs::write(settings_path(&dir), raw.to_string()).unwrap();
+        let loaded = load(&dir);
+        assert!(loaded.show_worker_tiles);
+        assert_eq!(loaded.delete_archived_after_days, None);
         std::fs::remove_dir_all(&dir).ok();
     }
 

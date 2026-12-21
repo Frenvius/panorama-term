@@ -3,14 +3,18 @@ import type { Effort, Role, OrchestrateHint, RoleChains } from '~/domain/interfa
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 
+import { listRuns } from '~/adapter/orch/orch.client';
 import { ROLES, ROLE_META } from '~/usecase/util/orch';
+import { expiredArchivedBoards } from '~/usecase/util/boardProject';
 import { useOrchModelStatus } from '~/usecase/hooks/useOrchModelStatus';
 import { orchSettingsActions, useOrchSettings } from '~/usecase/hooks/useOrchSettings';
 import Group from '~/components/commons/Settings/Group';
 import Row from '~/components/commons/Settings/Row';
 import Button from '~/components/commons/Settings/Button';
 import Segmented from '~/components/commons/Settings/Segmented';
+import Select from '~/components/commons/Settings/Select';
 import Switch from '~/components/commons/Settings/Switch';
+import ConfirmDialog from '~/components/commons/Settings/ConfirmDialog';
 import ModelStatus from './ModelStatus';
 import ModelHistory from './ModelHistory';
 import RoleChainEditor from './RoleChainEditor';
@@ -28,9 +32,23 @@ const HINT_DESCRIPTIONS: Record<OrchestrateHint, string> = {
   suggest: 'Agents propose orchestrating large work and wait for your approval.'
 };
 
+const NEVER = 'never';
+const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365];
+
+interface PendingRetention {
+  days: number;
+  count: number;
+}
+
+const retentionOptions = (current: number | null) => {
+  const days = current == null || RETENTION_DAYS.includes(current) ? RETENTION_DAYS : [...RETENTION_DAYS, current].sort((a, b) => a - b);
+  return [{ value: NEVER, label: 'Never' }, ...days.map((d) => ({ value: String(d), label: `After ${d} day${d === 1 ? '' : 's'}` }))];
+};
+
 const OrchestrationSection = () => {
+  const [pendingRetention, setPendingRetention] = React.useState<PendingRetention | null>(null);
+  const [retentionError, setRetentionError] = React.useState<string | null>(null);
   const { settings, agents, loading, refreshingModels } = useOrchSettings();
-  const [retentionDraft, setRetentionDraft] = React.useState<string | null>(null);
   const { candidates, metrics, clear: clearCandidateState } = useOrchModelStatus();
 
   const saveRoleChain = (role: Role, chain: string[]) => {
@@ -51,22 +69,32 @@ const OrchestrationSection = () => {
     void orchSettingsActions.updateSettings({ showWorkerTiles: !settings.showWorkerTiles });
   };
 
-  const commitRetention = () => {
-    const draft = retentionDraft;
-    setRetentionDraft(null);
-    if (!settings || draft == null || !draft.trim()) return;
-    const days = Math.round(Number(draft));
-    if (!Number.isFinite(days)) return;
-    const clamped = Math.min(365, Math.max(1, days));
-    if (clamped !== settings.archiveRetentionDays) {
-      void orchSettingsActions.updateSettings({ archiveRetentionDays: clamped });
-    }
+  const saveRetention = (days: number | null) => {
+    void orchSettingsActions.updateSettings({ deleteArchivedAfterDays: days });
   };
 
-  const handleRetentionChange = (e: React.ChangeEvent<HTMLInputElement>) => setRetentionDraft(e.target.value);
-  const handleRetentionKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') commitRetention();
+  const chooseRetention = (value: string) => {
+    setRetentionError(null);
+    if (value === NEVER) {
+      saveRetention(null);
+      return;
+    }
+    const days = Number(value);
+    listRuns()
+      .then(({ runs }) => {
+        const count = expiredArchivedBoards(runs, days, Date.now()).length;
+        if (count > 0) setPendingRetention({ days, count });
+        else saveRetention(days);
+      })
+      .catch((err) => setRetentionError(err instanceof Error ? err.message : String(err)));
   };
+
+  const confirmRetention = () => {
+    if (pendingRetention) saveRetention(pendingRetention.days);
+    setPendingRetention(null);
+  };
+
+  const cancelRetention = () => setPendingRetention(null);
 
   if (loading && !settings) {
     return (
@@ -85,9 +113,20 @@ const OrchestrationSection = () => {
   }
 
   const hint = settings.orchestrateHint ?? 'suggest';
+  const retention = settings.deleteArchivedAfterDays ?? null;
 
   return (
     <>
+      {pendingRetention && (
+        <ConfirmDialog
+          danger
+          title="Delete archived boards"
+          confirmLabel="Delete"
+          message={`${pendingRetention.count} board${pendingRetention.count === 1 ? ' was' : 's were'} archived more than ${pendingRetention.days} days ago and will be deleted within 5 minutes. This cannot be undone.`}
+          onConfirm={confirmRetention}
+          onCancel={cancelRetention}
+        />
+      )}
       <Group label="Runs">
         <Row
           settingId="orchestration.workerTiles"
@@ -104,20 +143,11 @@ const OrchestrationSection = () => {
           <Segmented options={HINT_OPTIONS} value={hint} onChange={setOrchestrateHint} label="Orchestrate hint" />
         </Row>
         <Row
-          settingId="orchestration.archiveRetention"
-          label="Delete archived boards after"
-          description="Boards archived longer ago than this are deleted automatically."
+          settingId="orchestration.deleteArchived"
+          label="Delete archived boards"
+          description={retentionError ?? 'How long to keep a board and its history after it is archived.'}
         >
-          <input
-            className={styles.retentionInput}
-            type="number"
-            min={1}
-            max={365}
-            value={retentionDraft ?? String(settings.archiveRetentionDays ?? 14)}
-            onChange={handleRetentionChange}
-            onBlur={commitRetention}
-            onKeyDown={handleRetentionKeyDown}
-          />
+          <Select options={retentionOptions(retention)} value={retention == null ? NEVER : String(retention)} onChange={chooseRetention} />
         </Row>
       </Group>
       <Group

@@ -296,7 +296,7 @@ export interface OrchSettings {
   orchestrateHint: OrchestrateHint;
   customModels: Record<string, string[]>;
   aiActions: AiActionsSettings;
-  archiveRetentionDays?: number;
+  deleteArchivedAfterDays?: number | null;
 }
 
 export interface OrchAgent {

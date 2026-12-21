@@ -58,7 +58,10 @@ pub fn append_event(path: &Path, record: &EventRecord) -> Result<(), String> {
 pub fn load_into(state: &mut State, path: &Path, run_id: &str) {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(_) => return,
+        Err(e) => {
+            eprintln!("[orch] board {run_id} not loaded, cannot read {}: {e}", path.display());
+            return;
+        }
     };
     let mut last_seq = 0u32;
     for (i, chunk) in bytes.split(|&b| b == b'\n').enumerate() {

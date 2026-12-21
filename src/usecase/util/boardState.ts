@@ -62,3 +62,9 @@ export const sortBoardsByState = (summaries: RunSummary[]): RunSummary[] => {
     return activityOf(b) - activityOf(a);
   });
 };
+
+export const boardRowMeta = (s: RunSummary): string => {
+  const { done, total } = taskProgress(s);
+  const activity = formatRecentActivity(s.latestActivity ?? s.run.updatedAt);
+  return `${BOARD_STATE_LABELS[boardStateOf(s)]} · ${done}/${total} tasks · ${activity}`;
+};

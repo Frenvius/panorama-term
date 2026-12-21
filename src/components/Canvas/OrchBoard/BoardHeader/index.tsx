@@ -5,11 +5,12 @@ import { X, Play, Plus, Pause, Trash2, GitBranch, ChevronDown } from 'lucide-rea
 
 import styles from './styles.module.scss';
 import AutonomyToggles from './AutonomyToggles';
+import ArchivedBoards from '~/components/Canvas/OrchBoard/ArchivedBoards';
 import { formatClock } from '~/usecase/util/orchRouting';
 import { formatDuration, totalCost, integrationBranchName } from '~/usecase/util/orch';
 import { forgetProjectBoard, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { archiveRun, deleteRun, setRunCoordinator, setRunStatus, setRunAutonomy, unarchiveRun, updateRun } from '~/adapter/orch/orch.client';
-import { BOARD_STATE_LABELS, boardStateFromStatus, boardStateOf, formatRecentActivity, sortBoardsByState, taskProgress } from '~/usecase/util/boardState';
+import { boardRowMeta, boardStateFromStatus, boardStateOf, sortBoardsByState } from '~/usecase/util/boardState';
 
 interface BoardHeaderProps {
   run: Run;
@@ -27,15 +28,8 @@ interface BoardHeaderProps {
 
 const INTEGRATION_HINT = 'Finished tasks are merged here. Your main branch is never touched until you merge this branch yourself.';
 
-const boardRowMeta = (s: RunSummary): string => {
-  const { done, total } = taskProgress(s);
-  const activity = formatRecentActivity(s.latestActivity ?? s.run.updatedAt);
-  return `${BOARD_STATE_LABELS[boardStateOf(s)]} · ${done}/${total} tasks · ${activity}`;
-};
-
 const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchOrchTile, onNewBoard, onChanged, coordinatorCostUsd, costByRole, costByModel }: BoardHeaderProps) => {
   const [switcherOpen, setSwitcherOpen] = React.useState(false);
-  const [archivedOpen, setArchivedOpen] = React.useState(false);
   const [renaming, setRenaming] = React.useState(false);
   const [renameValue, setRenameValue] = React.useState('');
   const [confirming, setConfirming] = React.useState<'close' | 'delete' | null>(null);
@@ -119,8 +113,6 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchO
       .then(onChanged)
       .catch((err) => setHeaderError(err instanceof Error ? err.message : String(err)));
   };
-
-  const handleArchivedToggle = () => setArchivedOpen((v) => !v);
 
   const handleRenameStart = () => {
     setRenameValue(run.title);
@@ -255,25 +247,7 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchO
               {archivedRuns.length > 0 && (
                 <>
                   <div className={styles.switcherDivider} />
-                  <button type="button" className={styles.archivedToggle} onClick={handleArchivedToggle}>
-                    <span>Archived ({archivedRuns.length})</span>
-                    <ChevronDown size={11} strokeWidth={2} className={`${styles.archivedCaret} ${archivedOpen ? styles.caretOpen : ''}`} />
-                  </button>
-                  {archivedOpen &&
-                    archivedRuns.map((s) => (
-                      <div key={s.run.id} className={styles.archivedItem}>
-                        <button type="button" className={styles.archivedItemMain} onClick={() => handleSwitchTo(s.run.id)}>
-                          <span className={styles.switcherItemDot} data-state={boardStateOf(s)} />
-                          <span className={styles.switcherItemBody}>
-                            <span className={styles.switcherItemTitle}>{s.run.title}</span>
-                            <span className={styles.switcherItemMeta}>{boardRowMeta(s)}</span>
-                          </span>
-                        </button>
-                        <button type="button" className={styles.restoreBtn} onClick={() => handleRestore(s.run.id)}>
-                          Restore
-                        </button>
-                      </div>
-                    ))}
+                  <ArchivedBoards runs={archivedRuns} onOpen={handleSwitchTo} onRestore={handleRestore} />
                 </>
               )}
               <button type="button" className={styles.newBoardBtn} onClick={handleNewBoardNav}>

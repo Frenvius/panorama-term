@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 
-import { archivedProjectBoards, frameBoards, liveBoards, orphanBoards, projectBoards } from '~/usecase/util/boardProject';
+import { archivedProjectBoards, expiredArchivedBoards, frameBoards, liveBoards, orphanBoards, projectBoards } from '~/usecase/util/boardProject';
 
 const run = (id: string, repo: string, coordinatorTile?: string, status = 'active'): RunSummary =>
   ({ run: { id, repo, coordinatorTile, status } } as RunSummary);
@@ -46,4 +46,26 @@ test('live boards require attention and only keep recent failures, sorted by act
   const finished = { ...recent, run: { ...recent.run, id: 'finished', status: 'completed' as const } };
   expect(liveBoards([stale, running, review, gate, blocked, failed, recent, recentIdle, recentBlocked, finished], now).map((s) => s.run.id))
     .toEqual(['recent', 'recentBlocked', 'gate', 'review', 'running']);
+});
+
+test('archived boards stay listed whatever their age, newest first', () => {
+  const archived = (id: string, archivedAt: number) => ({ ...run(id, 'd:/one'), run: { ...run(id, 'd:/one').run, archivedAt } });
+  const runs = [archived('ancient', 1), archived('recent', 9), archived('middle', 5)];
+  expect(archivedProjectBoards(runs, 'd:/one').map((s) => s.run.id)).toEqual(['recent', 'middle', 'ancient']);
+});
+
+test('expired boards are archived, finished and untouched past the limit', () => {
+  const day = 24 * 60 * 60 * 1000;
+  const board = (id: string, status: 'active' | 'completed', archivedAt: number | null, latestActivity = 0) => {
+    const base = run(id, 'd:/one', undefined, status);
+    return { ...base, latestActivity, run: { ...base.run, archivedAt, updatedAt: 0 } };
+  };
+  const runs = [
+    board('old', 'completed', 10 * day),
+    board('recent', 'completed', 95 * day),
+    board('restored', 'completed', null),
+    board('active', 'active', 10 * day),
+    board('touched', 'completed', 10 * day, 99 * day)
+  ];
+  expect(expiredArchivedBoards(runs, 14, 100 * day).map((s) => s.run.id)).toEqual(['old']);
 });

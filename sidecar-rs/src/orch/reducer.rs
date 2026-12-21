@@ -95,6 +95,7 @@ pub struct RunEntry {
     pub coordinator_cost_final: Option<f64>,
     pub(super) coordinator_wakes: Vec<CoordinatorWake>,
     pub(super) worktree_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub(super) ever_archived: bool,
 }
 
 impl RunEntry {
@@ -118,6 +119,7 @@ impl RunEntry {
             coordinator_cost_final: None,
             coordinator_wakes: Vec::new(),
             worktree_lock: Default::default(),
+            ever_archived: false,
         }
     }
 
@@ -1534,6 +1536,7 @@ impl State {
         let now = u64_field(data, "now");
         let Some(entry) = self.runs.get_mut(&run_id) else { return Ok(()) };
         entry.run.archived_at = archive.then_some(now as i64);
+        entry.ever_archived |= archive;
         Ok(())
     }
 
