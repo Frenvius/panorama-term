@@ -5,11 +5,7 @@ import { X, Play, Plus, Pause, Trash2, GitBranch, ChevronDown } from 'lucide-rea
 
 import styles from './styles.module.scss';
 import AutonomyToggles from './AutonomyToggles';
-import { useAgents } from '~/usecase/hooks/useAgents';
-import { statusToDotKind } from '~/usecase/util/agents';
 import { formatClock } from '~/usecase/util/orchRouting';
-import { coordinateRun } from '~/adapter/agents/agents.client';
-import { agentForTile, coordinatorCandidates } from '~/usecase/util/agentWaits';
 import { formatDuration, totalCost, integrationBranchName } from '~/usecase/util/orch';
 import { forgetProjectBoard, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { archiveRun, deleteRun, setRunCoordinator, setRunStatus, setRunAutonomy, unarchiveRun, updateRun } from '~/adapter/orch/orch.client';
@@ -46,9 +42,6 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchO
   const [headerError, setHeaderError] = React.useState<string | null>(null);
   const [breakdownOpen, setBreakdownOpen] = React.useState(false);
 
-  const { agents } = useAgents();
-  const coordinatorAgent = agentForTile(agents, run.coordinatorTile);
-  const candidates = coordinatorCandidates(agents);
   const headerMainRef = React.useRef<HTMLDivElement>(null);
   const metaRef = React.useRef<HTMLDivElement>(null);
 
@@ -189,17 +182,7 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchO
 
   const handleDetachCoordinator = () => {
     setHeaderError(null);
-    const detach = coordinatorAgent ? coordinateRun(coordinatorAgent.name, run.id, false) : setRunCoordinator(run.id, null);
-    detach
-      .then(onChanged)
-      .catch((err) => setHeaderError(err instanceof Error ? err.message : String(err)));
-  };
-
-  const handlePickCoordinator = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const name = e.target.value;
-    if (!name) return;
-    setHeaderError(null);
-    coordinateRun(name, run.id, true)
+    setRunCoordinator(run.id, null)
       .then(onChanged)
       .catch((err) => setHeaderError(err instanceof Error ? err.message : String(err)));
   };
@@ -309,27 +292,13 @@ const BoardHeader = ({ run, cwd, dispatches, projectRuns, archivedRuns, onPatchO
 
           {run.coordinatorTile && !renaming && (
             <span className={styles.coordinatorLabel}>
-              {coordinatorAgent ? (
-                <>
-                  <span className={styles.coordinatorDot} data-kind={statusToDotKind(coordinatorAgent.status)} />
-                  {coordinatorAgent.name}
-                </>
-              ) : 'Coordinated'}
+              Coordinated
               <button type="button" title="Detach coordinator" className={styles.coordinatorDetach} onClick={handleDetachCoordinator}>
                 <X size={10} strokeWidth={2} />
               </button>
             </span>
           )}
         </div>
-
-        {!run.coordinatorTile && !renaming && canPauseResume && candidates.length > 0 && (
-          <select className={styles.coordinatorPicker} value="" aria-label="Coordinator agent" onChange={handlePickCoordinator}>
-            <option value="">Coordinator...</option>
-            {candidates.map((a) => (
-              <option key={a.id} value={a.name}>{a.name}</option>
-            ))}
-          </select>
-        )}
 
         <div className={styles.runMeta} ref={metaRef}>
           {cost != null && (

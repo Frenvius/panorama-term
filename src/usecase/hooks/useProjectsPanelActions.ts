@@ -2,7 +2,6 @@ import type { Frame, Tile } from '~/domain/interfaces/canvas.interface';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 import type { GroupOps } from '~/usecase/util/projectGroupActions';
 import type { ProjectsPanelActions, ProjectsPanelTileOps } from '~/components/commons/ProjectsPanel/types';
-import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 
 import React from 'react';
 
@@ -33,8 +32,6 @@ export interface UseProjectsPanelActionsOpts {
   patchTileOp: (id: string, patch: Partial<Tile>) => void;
   onTileMovedOp?: (id: string) => void;
   tileOps?: ProjectsPanelTileOps;
-  onNewAgent?: (cwd?: string) => void;
-  onEditAgent?: (agent: PersistentAgent) => void;
 }
 
 export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): ProjectsPanelActions => {
@@ -137,9 +134,6 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
     };
   }, [offeredKey]);
 
-  const onNewAgent = React.useCallback((cwd?: string) => ref.current.onNewAgent?.(cwd), []);
-  const onEditAgent = React.useCallback((agent: PersistentAgent) => ref.current.onEditAgent?.(agent), []);
-
   return React.useMemo(
     () => ({
       tileOps,
@@ -163,9 +157,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onSetFolder,
       onDeleteProject: hasDeleteProject ? onDeleteProject : undefined,
       onReorderProject,
-      onReorderFrame,
-      onNewAgent,
-      onEditAgent
+      onReorderFrame
     }),
     [
       tileOps,
@@ -176,10 +168,8 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onCloseTile,
       onDeleteFrame,
       onDeleteProject,
-      onEditAgent,
       onMoveTileIntoFrame,
       onMoveTileToGroup,
-      onNewAgent,
       onNewChat,
       onNewNote,
       onNewTerminal,

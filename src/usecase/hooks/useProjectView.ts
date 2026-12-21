@@ -28,7 +28,7 @@ import {
 import { moveFrameOrder } from '~/usecase/util/projectOrder';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { getSetting } from '~/adapter/settings/settings.client';
-import { isHeadlessTile } from '~/usecase/util/agents';
+import { isHeadlessTile } from '~/usecase/util/headlessTile';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
 import { toStored, toRuntime } from '~/usecase/util/spaceCanvas';
 import { keepLocalSelection } from '~/usecase/util/projectSelection';

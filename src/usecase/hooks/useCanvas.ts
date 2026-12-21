@@ -24,7 +24,7 @@ import { getPref, setPref } from '~/usecase/util/prefs';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { restTarget } from '~/usecase/util/zoomUtils';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
-import { isHeadlessTile } from '~/usecase/util/agents';
+import { isHeadlessTile } from '~/usecase/util/headlessTile';
 import { linkNote, unlinkNote, deleteNote, linkTerm, unlinkTerm } from '~/adapter/notes/notes.client';
 import { settleRect, settleOffset, computeDragSnap, computeResizeSnap } from '~/usecase/util/magneticSnap';
 import { termName, noteLinkTitle } from '~/usecase/util/noteLink';
@@ -359,7 +359,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     });
   }, [cellW]);
 
-  const placeTerm = React.useCallback((seed: Pick<Tile, 'id' | 'cwd' | 'orchWorker' | 'agentId'>, at?: { x: number; y: number }) => {
+  const placeTerm = React.useCallback((seed: Pick<Tile, 'id' | 'cwd' | 'orchWorker'>, at?: { x: number; y: number }) => {
     setView((v) => {
       const p = at ?? mouseRef.current;
       const cx = p ? p.x : (window.innerWidth / 2 - v.x) / v.k;
@@ -482,11 +482,6 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
       placeGroupedTerm(tileId, cwd, group, orchWorker);
     },
     [placeTerm, placeGroupedTerm, placeChat]
-  );
-
-  const openAgentTile = React.useCallback(
-    (id: string, cwd: string, agentId: string) => placeTerm({ id, cwd, agentId }),
-    [placeTerm]
   );
 
   const addRunView = React.useCallback((srcId: string, cwd: string, sessionId: string, cmd: string) => {
@@ -1307,7 +1302,6 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     onWheel,
     addTile,
     openRemoteTile,
-    openAgentTile,
     addCode,
     addEditor,
     addRunView,

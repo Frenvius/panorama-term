@@ -49,61 +49,6 @@ pub(crate) fn broadcast_orch_changed(run_id: &str) {
     send_event(json!({ "t": "orch.changed", "runId": run_id }));
 }
 
-pub(crate) fn has_subscribers() -> bool {
-    channel().receiver_count() > 0
-}
-
-pub(crate) fn broadcast_agents_mail(parties: &[String]) {
-    send_event(json!({ "t": "agents.mail", "parties": parties }));
-}
-
-pub(crate) fn broadcast_agents_waits(party: &str) {
-    static PENDING: OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();
-    let pending = PENDING.get_or_init(Default::default);
-    let first = {
-        let mut set = pending.lock().unwrap_or_else(|e| e.into_inner());
-        let first = set.is_empty();
-        set.insert(party.to_string());
-        first
-    };
-    if !first {
-        return;
-    }
-    crate::agents::spawn_background(async move {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        let parties: Vec<String> = std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
-        send_event(json!({ "t": "agents.waits", "parties": parties }));
-    });
-}
-
-pub(crate) fn broadcast_agents_routines() {
-    static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if PENDING.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return;
-    }
-    let sent_later = crate::agents::spawn_background_checked(async {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        PENDING.store(false, std::sync::atomic::Ordering::Release);
-        send_event(json!({ "t": "agents.routines" }));
-    });
-    if !sent_later {
-        PENDING.store(false, std::sync::atomic::Ordering::Release);
-        send_event(json!({ "t": "agents.routines" }));
-    }
-}
-
-pub(crate) fn broadcast_agents_rollover(agent_id: &str) {
-    send_event(json!({ "t": "agents.rollover", "agentId": agent_id }));
-}
-
-pub(crate) fn broadcast_agents_memory(agent_id: &str) {
-    send_event(json!({ "t": "agents.memory", "agentId": agent_id }));
-}
-
-pub(crate) fn broadcast_agents_changed(agent_id: &str) {
-    send_event(json!({ "t": "agents.changed", "agentId": agent_id }));
-}
-
 pub(crate) fn broadcast_accounts_changed() {
     send_event(json!({ "t": "accounts.changed" }));
 }
@@ -138,11 +83,6 @@ fn send_event(event: serde_json::Value) {
     }
 }
 
-pub(crate) fn capability_message(origin: Option<&str>) -> Option<String> {
-    let trusted = origin.is_some_and(|o| crate::local_origins::LOCAL_ORIGINS.contains(&o));
-    trusted.then(|| json!({ "t": "ui.capability", "token": crate::agents::ui_user_cap() }).to_string())
-}
-
 fn outgoing(received: Result<String, broadcast::error::RecvError>) -> Option<String> {
     match received {
         Ok(text) => Some(text),
@@ -151,14 +91,9 @@ fn outgoing(received: Result<String, broadcast::error::RecvError>) -> Option<Str
     }
 }
 
-pub async fn serve(ws: WebSocketStream<TcpStream>, origin: Option<String>) {
+pub async fn serve(ws: WebSocketStream<TcpStream>) {
     let mut events = channel().subscribe();
     let (mut tx, mut rx) = ws.split();
-    if let Some(cap) = capability_message(origin.as_deref()) {
-        if tx.send(Message::Text(cap)).await.is_err() {
-            return;
-        }
-    }
     loop {
         tokio::select! {
             evt = events.recv() => {

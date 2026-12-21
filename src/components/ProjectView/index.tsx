@@ -1,6 +1,5 @@
 import { orphanBoards } from '~/usecase/util/boardProject';
 import type { EditorView } from '@codemirror/view';
-import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 import type { PanelId } from '~/domain/interfaces/dock.interface';
 import type { CommandId } from '~/usecase/util/keybindings';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
@@ -60,12 +59,10 @@ import { getSetting } from '~/adapter/settings/settings.client';
 import { isTerminalBusy } from '~/adapter/pty/sidecar.client';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
-import { type ShowAgentRequest, onShowAgentRequest } from '~/usecase/util/agentRequest';
 import { OPEN_CHAT_TILE_EVENT, type OpenChatTileRequest } from '~/components/Canvas/ChatTile/types';
 import { coordinatorActions, useOrchRuns } from '~/usecase/hooks/useOrchCoordinator';
 import { useTidyAI } from '~/usecase/hooks/useTidyAI';
 import { normalizeRepo } from '~/usecase/util/orch';
-import AgentDialog from '~/components/commons/AgentDialog';
 import NewBoardDialog from '~/components/commons/NewBoardDialog';
 
 let pendingFocusTileId: string | null = null;
@@ -142,7 +139,6 @@ const ProjectView = () => {
   const agents = React.useSyncExternalStore(subscribeAgentStatuses, getAgentStatuses);
 
   const handleShowWorkerRef = React.useRef<(req: ShowWorkerRequest) => void>(() => {});
-  const handleShowAgentRef = React.useRef<(req: ShowAgentRequest) => void>(() => {});
 
   React.useEffect(() => {
     const unsubBoard = onOrchBoardRequest(({ runId }) => addOrchBoard(runId));
@@ -153,19 +149,8 @@ const ProjectView = () => {
       requestTileRestartOnMount(tileId, command);
       addTerminal(cwd || undefined, undefined, undefined, tileId);
     });
-    const unsubAgent = onShowAgentRequest((req) => handleShowAgentRef.current(req));
-    return () => { unsubBoard(); unsubWorker(); unsubDiff(); unsubNewBoard(); unsubOpenTerm(); unsubAgent(); };
+    return () => { unsubBoard(); unsubWorker(); unsubDiff(); unsubNewBoard(); unsubOpenTerm(); };
   }, [addOrchBoard, openDiff, addTerminal]);
-
-  const [agentDialog, setAgentDialog] = React.useState<{ agent?: PersistentAgent; cwd: string } | null>(null);
-
-  const handleShowAgent = ({ tileId, cwd }: ShowAgentRequest) => {
-    if (tiles.some((t) => t.id === tileId)) { activateTile(tileId); return; }
-    pendingFocusTileId = tileId;
-    addTerminal(cwd || undefined, undefined, undefined, tileId);
-    patchTile(tileId, { agentId: tileId.replace(/^agent-/, '') });
-  };
-  handleShowAgentRef.current = handleShowAgent;
 
   const [hasDocker, setHasDocker] = React.useState(false);
   const [draggingTab, setDraggingTab] = React.useState<DraggingTabState | null>(null);
@@ -856,9 +841,7 @@ const ProjectView = () => {
     tileOps: {
       duplicate: handleDuplicateTile,
       moveToSpace: (tileId: string, spaceId: string) => void moveTileToSpace(tileId, { tiles, frames, view, projectView }, spaceId)
-    },
-    onNewAgent: (cwd?: string) => setAgentDialog({ cwd: cwd ?? activeProject ?? '' }),
-    onEditAgent: (agent: PersistentAgent) => setAgentDialog({ agent, cwd: agent.cwd })
+    }
   });
 
   const projectActionsWithBoards = React.useMemo(() => ({
@@ -1049,16 +1032,6 @@ const ProjectView = () => {
           repo={newBoard.repo}
           onClose={() => setNewBoard(null)}
           onCreated={handleNewBoardCreated}
-        />
-      )}
-
-      {agentDialog && (
-        <AgentDialog
-          agent={agentDialog.agent}
-          defaultCwd={agentDialog.cwd}
-          onClose={() => setAgentDialog(null)}
-          onSaved={() => setAgentDialog(null)}
-          onFolderPick={openFolderPicker}
         />
       )}
 

@@ -69,7 +69,6 @@ import { getTileActivity, subscribeTileActivity } from '~/usecase/util/tileActiv
 import { useBrainActivity } from '~/usecase/hooks/useBrainActivity';
 import { getSeenMap, subscribeSeenMap, markSeen, markUnread, isUnread } from '~/usecase/util/tileSeen';
 import { matchesTileQuery } from '~/usecase/util/recentTile';
-import AgentsGroup from '~/components/commons/ProjectsPanel/AgentsGroup';
 
 const SORT_KEY = 'panorama:projectsSort';
 const COLLAPSED_KEY = 'panorama:projectsCollapsed';
@@ -1054,14 +1053,6 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           })
         )}
       </div>
-
-      <AgentsGroup
-        isOpen={collapsed.has('agents:expanded')}
-        onToggle={() => toggleCollapsed('agents:expanded')}
-        activeProject={groups.find((g) => g.key === activeGroupKey)?.path ?? null}
-        onNewAgent={(cwd) => actions.onNewAgent?.(cwd)}
-        onEditAgent={(agent) => actions.onEditAgent?.(agent)}
-      />
 
       {groupMenu && (
         <ContextMenu

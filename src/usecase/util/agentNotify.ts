@@ -2,7 +2,7 @@ import type { AgentEvent } from '~/domain/interfaces/pty.interface';
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 
-import { isHeadlessTile } from '~/usecase/util/agents';
+import { isHeadlessTile } from '~/usecase/util/headlessTile';
 
 export const muteWorkerNotifications = (tile: Tile | undefined): boolean =>
   tile?.type === 'term' && (isHeadlessTile(tile) || Boolean(tile.runId));

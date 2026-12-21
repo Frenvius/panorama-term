@@ -1,6 +1,5 @@
 import React from 'react';
 import type { EditorView } from '@codemirror/view';
-import type { PersistentAgent } from '~/domain/interfaces/agents.interface';
 import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
 import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import { Group, Power, LayoutGrid, StickyNote, SquareDashed, SquareTerminal, LayoutDashboard } from 'lucide-react';
@@ -57,14 +56,12 @@ import { isDirty, requestSave, requestFind, dispatchSave, subscribeDirty, reques
 import { requestTileRestart, requestTileRestartOnMount } from '~/usecase/util/tileRestart';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
-import { type ShowAgentRequest, onShowAgentRequest } from '~/usecase/util/agentRequest';
 import { coordinatorActions, useOrchRuns } from '~/usecase/hooks/useOrchCoordinator';
 import { tileBoardProject, frameBoards, orphanBoards } from '~/usecase/util/boardProject';
 import { useTidyAI } from '~/usecase/hooks/useTidyAI';
 import { normalizeRepo } from '~/usecase/util/orch';
 import { gitRoot } from '~/adapter/git/git.client';
 import { frameOf } from '~/usecase/util/frame';
-import AgentDialog from '~/components/commons/AgentDialog';
 import NewBoardDialog from '~/components/commons/NewBoardDialog';
 import { onRefDiff } from '~/usecase/util/refDiff';
 import { touchTile } from '~/usecase/util/tileRecency';
@@ -120,7 +117,6 @@ const Canvas = () => {
     addTile,
     addChatTile,
     openRemoteTile,
-    openAgentTile,
     addCode,
     addEditor,
     addRunView,
@@ -177,7 +173,6 @@ const Canvas = () => {
   } = useCanvas({ seed: activeState, latestSeed: latestActiveState, spaceId: activeSpaceId, onPersist: saveActiveState });
 
   const handleShowWorkerRef = React.useRef<(req: ShowWorkerRequest) => void>(() => {});
-  const handleShowAgentRef = React.useRef<(req: ShowAgentRequest) => void>(() => {});
 
   React.useEffect(() => {
     const unsubBoard = onOrchBoardRequest(({ runId, nearTileId }) => addOrchBoard(runId, nearTileId));
@@ -194,18 +189,8 @@ const Canvas = () => {
       requestTileRestartOnMount(tileId, command);
       openRemoteTile({ t: 'tile.open', tileId, cwd: cwd ?? '' });
     });
-    const unsubAgent = onShowAgentRequest((req) => handleShowAgentRef.current(req));
-    return () => { unsubBoard(); unsubWorker(); unsubNewBoard(); unsubOpenTerm(); unsubAgent(); };
+    return () => { unsubBoard(); unsubWorker(); unsubNewBoard(); unsubOpenTerm(); };
   }, [addOrchBoard, openRemoteTile]);
-
-  const [agentDialog, setAgentDialog] = React.useState<{ agent?: PersistentAgent; cwd: string } | null>(null);
-
-  const handleShowAgent = ({ tileId, cwd }: ShowAgentRequest) => {
-    if (tiles.some((t) => t.id === tileId)) { activateAndClear(tileId); return; }
-    pendingFocusTileId = tileId;
-    openAgentTile(tileId, cwd, tileId.replace(/^agent-/, ''));
-  };
-  handleShowAgentRef.current = handleShowAgent;
 
   const [menu, setMenu] = React.useState<Menu | null>(null);
   const alerts = React.useSyncExternalStore(subscribeAlerts, getAlerts);
@@ -1195,9 +1180,7 @@ const Canvas = () => {
       toggleFullscreen: toggleFs,
       focus: (id: string) => focusTile(id, true),
       restart: (id: string) => void requestTileRestart(id)
-    },
-    onNewAgent: (cwd?: string) => setAgentDialog({ cwd: cwd ?? '' }),
-    onEditAgent: (agent: PersistentAgent) => setAgentDialog({ agent, cwd: agent.cwd })
+    }
   });
 
   const boards = React.useMemo(() => ({
@@ -1611,15 +1594,6 @@ const Canvas = () => {
           repo={newBoard.repo}
           onClose={() => setNewBoard(null)}
           onCreated={handleNewBoardCreated}
-        />
-      )}
-      {agentDialog && (
-        <AgentDialog
-          agent={agentDialog.agent}
-          defaultCwd={agentDialog.cwd}
-          onClose={() => setAgentDialog(null)}
-          onSaved={() => setAgentDialog(null)}
-          onFolderPick={openFolderPicker}
         />
       )}
     </div>

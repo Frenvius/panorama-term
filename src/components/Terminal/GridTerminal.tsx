@@ -37,7 +37,6 @@ interface GridTerminalProps {
   tileId: string;
   sessionId?: string;
   readOnly?: boolean;
-  attachOnly?: boolean;
   cwd?: string;
   cols: number;
   rows: number;
@@ -222,7 +221,7 @@ const rowHtml = (line: string, attrs: Uint32Array, r: number, nCols: number): st
   return html;
 };
 
-const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows, active, visible, elevated, restart, onCwd, onOscTitle, onAgentActive, onClaudeStatus, onClaudeDiff, onProgress, onContextMenu }: GridTerminalProps) => {
+const GridTerminal = ({ tileId, sessionId, readOnly, cwd, cols, rows, active, visible, elevated, restart, onCwd, onOscTitle, onAgentActive, onClaudeStatus, onClaudeDiff, onProgress, onContextMenu }: GridTerminalProps) => {
   const [resume, setResume] = React.useState<ResumeTarget | null>(null);
   const [searchKey, setSearchKey] = React.useState<number | null>(null);
   const matchesRef = React.useRef<SearchMatch[]>([]);
@@ -436,7 +435,7 @@ const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows
           rows: rowsRef.current,
           target: readOnly ? undefined : target,
           elevated: elevatedRef.current,
-          attach: readOnly || attachOnly,
+          attach: readOnly,
           idleCompact
         },
         {
@@ -528,7 +527,7 @@ const GridTerminal = ({ tileId, sessionId, readOnly, attachOnly, cwd, cols, rows
       if (frameRef.current) rememberFrame(sessionKey, frameRef.current);
       frameRef.current = null;
     };
-  }, [tileId, sessionId, readOnly, attachOnly, cwd, draw]);
+  }, [tileId, sessionId, readOnly, cwd, draw]);
 
   React.useEffect(() => {
     const ws = wsRef.current;

@@ -1,7 +1,7 @@
 import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import { frameOf } from '~/usecase/util/frame';
-import { isHeadlessTile } from '~/usecase/util/agents';
+import { isHeadlessTile } from '~/usecase/util/headlessTile';
 
 export type FrameLink = { kind: 'note'; a: string; b: string } | { kind: 'term'; a: string; b: string };
 

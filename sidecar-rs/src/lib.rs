@@ -35,7 +35,6 @@ mod scroll_store;
 mod search;
 mod run_commands;
 mod orch;
-mod agents;
 mod accounts;
 pub mod chat_sessions;
 mod notes_cli;
@@ -221,14 +220,10 @@ fn brain_dispatcher(h: &'static HostHandle, mut stream: std::net::TcpStream) {
                                     let key =
                                         ev["key"].as_str().unwrap_or("").to_string();
                                     let code = ev["code"].as_u64().map(|c| c as u32);
-                                    let attached = {
-                                        let consumers =
-                                            h.consumers.lock().unwrap_or_else(|e| e.into_inner());
-                                        consumers.get(&key).map(|tx| tx.send(ConsumerMsg::Exit { code }).is_ok())
-                                    };
-                                    if attached != Some(true) {
-                                        let plain = is_plain_session_key(&key);
-                                        std::thread::spawn(move || agents::on_session_exit(&key, code, plain));
+                                    let consumers =
+                                        h.consumers.lock().unwrap_or_else(|e| e.into_inner());
+                                    if let Some(tx) = consumers.get(&key) {
+                                        let _ = tx.send(ConsumerMsg::Exit { code });
                                     }
                                 } else if ev["kind"] == "killed" {
                                     let key = ev["key"].as_str().unwrap_or("");
@@ -238,8 +233,6 @@ fn brain_dispatcher(h: &'static HostHandle, mut stream: std::net::TcpStream) {
                                         mark_killed(&s);
                                         s.kill_pending.store(false, Ordering::Release);
                                     }
-                                    let (key, plain) = (key.to_string(), is_plain_session_key(key));
-                                    std::thread::spawn(move || agents::on_session_exit(&key, None, plain));
                                 }
                             }
                         }
@@ -449,9 +442,6 @@ fn reconnect_sessions() {
             std::thread::spawn(move || run_consumer_loop(s, consumer_rx, None));
         }
 
-        if alive {
-            agents::on_tile_opened(&key);
-        }
         sessions().lock().unwrap().insert(key, session);
     }
 }
@@ -590,7 +580,6 @@ pub async fn brain_main() {
     if let Err(e) = service_bridge::init() { eprintln!("[host service] {e}"); }
     mobile::boot();
     tokio::task::block_in_place(|| orch::init());
-    tokio::task::block_in_place(|| agents::init());
     tokio::spawn(async {
         let mut tick = tokio::time::interval(Duration::from_secs(5));
         loop {
@@ -638,10 +627,6 @@ pub fn cli_main() {
     }
     if std::env::args().nth(1).as_deref() == Some("orch") {
         orch::cli::main();
-        return;
-    }
-    if std::env::args().nth(1).as_deref() == Some("agent") {
-        agents::cli::main();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("app") {
@@ -1309,10 +1294,6 @@ fn norm_cwd(cwd: &str) -> String {
     norm
 }
 
-pub(crate) fn is_plain_session_key(key: &str) -> bool {
-    !["run:", "build:"].iter().any(|p| key.starts_with(p))
-}
-
 fn run_key(kind: &str, tile: &str) -> String {
     format!("{}:{}", kind, sanitize_key(tile))
 }
@@ -1642,7 +1623,6 @@ fn bind_agent_session(tile_id: &str, body: &str) {
         let _ = write_binding_rec(&path, &rec);
     }
     orch::on_native_session_bound(tile_id, agent, session_id, v["cwd"].as_str());
-    agents::on_native_session_bound(tile_id, agent, session_id);
 }
 
 fn seed_agent_binding(tile_id: &str, agent: &str, cwd: &str) {
@@ -2303,9 +2283,6 @@ fn handle_agent_status(body: &[u8]) {
             tile_id
         }
     };
-    if v.get("status").and_then(|s| s.as_str()) == Some("busy") {
-        clear_client_pending(&tile_id);
-    }
     let from_mod = v.get("source").and_then(|s| s.as_str()) == Some("mod");
     let from_codex = v.get("source").and_then(|s| s.as_str()) == Some("codex-hook");
     let from_agy = v.get("source").and_then(|s| s.as_str()) == Some("agy-hook");
@@ -2351,17 +2328,12 @@ fn handle_agent_status(body: &[u8]) {
             let prev = prev_status.as_deref();
             if ns == "idle" && prev != Some("idle") {
                 orch::on_agent_idle(&tile_id);
-                agents::on_tile_idle(&tile_id);
             }
             if ns == "waiting" && prev != Some("waiting") {
                 orch::on_agent_waiting(&tile_id);
             }
             if ns != "waiting" && prev == Some("waiting") {
                 orch::on_agent_resumed(&tile_id);
-            }
-            if prev != Some(ns.as_str()) {
-                agents::on_status(&tile_id);
-                agents::on_tile_status(&tile_id, ns);
             }
         }
     }
@@ -3176,9 +3148,6 @@ fn handle_agent_hook(tile_id: &str, event: &str, body: &[u8]) -> String {
     let event = if event == "session-start" {
         let binding = serde_json::json!({ "agent": match evt["agent"].as_str() { Some("codex") => "codex", Some("antigravity") => "antigravity", _ => "claude" }, "sessionId": field("session_id"), "cwd": evt.get("cwd") });
         bind_agent_session(tile_id, &binding.to_string());
-        if field("source") == "compact" {
-            agents::on_compact(tile_id);
-        }
         "compact"
     } else {
         event
@@ -3195,9 +3164,6 @@ fn handle_agent_hook(tile_id: &str, event: &str, body: &[u8]) -> String {
         }
     }
     if event == "prompt-submit" {
-        if agents::is_agent_tile(tile_id) {
-            return agents::prompt_context(tile_id, &field("session_id"), orch::orch_agent_context(tile_id)).unwrap_or_default();
-        }
         return prompt_context(tile_id, &field("cwd"));
     }
     prompt_id.unwrap_or_default()
@@ -4358,9 +4324,6 @@ fn run_consumer_loop(
                         if let Some(msg) = agent_state_ws_msg(&body) {
                             remember_agent_state(&s, &msg);
                             outgoing.push(msg);
-                            if s.tile_id.starts_with("agent-") {
-                                agents::on_status(&s.tile_id);
-                            }
                         }
                     }
                     for (title, body) in p.callbacks_mut().take_notifies() {
@@ -4411,7 +4374,6 @@ fn run_consumer_loop(
                     forget_session(&s);
                     ui::broadcast_orch_changed("");
                 }
-                agents::on_session_exit(&s.tile_id, code, s.run.is_none());
                 return;
             }
             Err(_) => {
@@ -4422,7 +4384,6 @@ fn run_consumer_loop(
                     forget_session(&s);
                     ui::broadcast_orch_changed("");
                 }
-                agents::on_session_exit(&s.tile_id, None, s.run.is_none());
                 return;
             }
         }
@@ -4437,25 +4398,6 @@ fn spawn_sem() -> Arc<tokio::sync::Semaphore> {
         .clone()
 }
 
-#[cfg(test)]
-pub(crate) fn insert_test_session(tile_id: &str) -> Arc<Session> {
-    let session = Arc::new(Session {
-        tile_id: tile_id.into(), shell: String::new(), pid: 0,
-        parser: Mutex::new(vt100::Parser::new_with_callbacks(dim(24), dim(80), 0, CwdSink::default())),
-        dirty: AtomicU64::new(0), parsed_total: AtomicU64::new(0), flushed_total: AtomicU64::new(0),
-        main_dirty: AtomicBool::new(false), main_history: Mutex::new(Vec::new()), exited: AtomicBool::new(false),
-        kill_pending: AtomicBool::new(false),
-        visible: AtomicBool::new(false), clients: Mutex::new(Vec::new()),
-        size_ownership: Mutex::new(SizeOwnership::default()), cols: AtomicU16::new(80), rows: AtomicU16::new(24),
-        scrollback: AtomicUsize::new(0), grow_pad: AtomicUsize::new(0), cwd: Mutex::new(None), agent_cwd: Mutex::new(None), cwd_dirty: AtomicU64::new(0),
-        branch: Mutex::new(None), cmd: Mutex::new(None), clipboard: Mutex::new(None), clipboard_dirty: AtomicU64::new(0),
-        title: Mutex::new(None), title_dirty: AtomicU64::new(0), events: Mutex::new(Vec::new()),
-        agent_state: Mutex::new(serde_json::Map::new()), mod_session: Mutex::new(None),
-        focused: Arc::new(AtomicBool::new(false)), focus_reporting: Arc::new(AtomicBool::new(false)), kimi: AtomicBool::new(false), run: None,
-    });
-    sessions().lock().unwrap().insert(tile_id.to_string(), session.clone());
-    session
-}
 pub(crate) fn lookup_live(tile_id: &str) -> Option<Arc<Session>> {
     let map = sessions().lock().unwrap();
     map.get(tile_id)
@@ -4484,7 +4426,6 @@ pub(crate) async fn get_or_create(p: &Params) -> Result<(Arc<Session>, bool), St
     let s = tokio::task::spawn_blocking(move || spawn_session(&params, permit))
         .await
         .map_err(|e| format!("spawn task: {e}"))??;
-    agents::on_tile_opened(&p.tile_id);
     sessions().lock().unwrap().insert(p.tile_id.clone(), s.clone());
     Ok((s, false))
 }
@@ -4757,67 +4698,10 @@ pub(crate) fn run_stop(s: &Arc<Session>) {
     });
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ProbeSession {
-    Running { ready: Option<String> },
-    Exited { code: Option<u32>, stopped_by_user: bool, last_line: String, cmd: String },
-    Gone,
-    Unknown,
-}
-
-pub(crate) fn wait_session_resolve(kind: Option<&str>, tile_or_cwd: &str) -> Option<(String, u32)> {
-    let session = match kind {
-        Some(kind) => run_lookup(kind, None, Some(tile_or_cwd))?,
-        None => sessions().lock().unwrap().get(tile_or_cwd).cloned()?,
-    };
-    Some((session.tile_id.clone(), session.pid))
-}
-
-pub(crate) fn wait_session_probe(key: &str, pid: Option<u32>, ask_host: bool) -> ProbeSession {
-    let session = sessions().lock().unwrap().get(key).cloned();
-    match session {
-        Some(s) if pid.is_none_or(|p| p == s.pid) => {
-            let Some(run) = &s.run else {
-                return if s.exited.load(Ordering::Relaxed) {
-                    ProbeSession::Exited { code: None, stopped_by_user: false, last_line: String::new(), cmd: String::new() }
-                } else {
-                    ProbeSession::Running { ready: None }
-                };
-            };
-            let (last_line, ready) = {
-                let log = run.log.lock().unwrap_or_else(|e| e.into_inner());
-                (log.last_line.clone(), log.ready_reason(run.started))
-            };
-            if s.exited.load(Ordering::Relaxed) {
-                ProbeSession::Exited {
-                    code: *run.exit.lock().unwrap_or_else(|e| e.into_inner()),
-                    stopped_by_user: run.stopped_by_user.load(Ordering::Relaxed),
-                    last_line,
-                    cmd: run.cmd.clone(),
-                }
-            } else {
-                ProbeSession::Running { ready }
-            }
-        }
-        Some(_) => ProbeSession::Gone,
-        None if !ask_host => ProbeSession::Unknown,
-        None => match host_session_alive(key) {
-            Some(true) => ProbeSession::Running { ready: None },
-            Some(false) => ProbeSession::Gone,
-            None => ProbeSession::Unknown,
-        },
-    }
-}
-
 pub(crate) fn host_session_alive(key: &str) -> Option<bool> {
     let reply = host_handle().rpc_raw(serde_json::json!({ "op": "list" })).ok()?;
     let sessions = reply["sessions"].as_array()?;
     Some(sessions.iter().any(|s| s["key"].as_str() == Some(key) && s["alive"].as_bool() == Some(true)))
-}
-
-pub(crate) fn run_logs_hint(kind: &str, cwd: &str) -> String {
-    let kq = if kind == "build" { "&kind=build" } else { "" };
-    format!("curl \"http://127.0.0.1:{}/run/logs?cwd={}{kq}&tail=50\"", port(), urlenc(cwd))
 }
 
 pub(crate) fn run_status_json(target: Option<Arc<Session>>) -> String {
@@ -5215,15 +5099,6 @@ fn input_contains(screen: &str, text: &str) -> bool {
 
 #[cfg(test)]
 #[test]
-fn run_sessions_are_not_plain_tiles() {
-    assert!(is_plain_session_key("plainf16"));
-    assert!(is_plain_session_key("agent-a1"));
-    assert!(!is_plain_session_key(&run_key("build", "t1")));
-    assert!(!is_plain_session_key(&run_key("run", "t1")));
-}
-
-#[cfg(test)]
-#[test]
 fn submission_screen_markers() {
     assert!(queue_hint("working · Tab to queue message"));
     assert!(!queue_hint("ready"));
@@ -5257,7 +5132,6 @@ impl PasteTarget for TileTarget {
             .and_then(|s| cached_agent_state(s))
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .is_some_and(|v| v["lastStatus"] == "busy")
-            || agents::quiet_busy(&self.tile_id)
     }
 
     fn screen(&self) -> String {
@@ -5278,10 +5152,6 @@ impl PasteTarget for TileTarget {
         }
         Ok(())
     }
-}
-
-pub(crate) fn is_format_char(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
 }
 
 fn strip_escape_sequences(text: &str) -> String {
@@ -5379,6 +5249,7 @@ async fn submit_typed<T: PasteTarget>(target: &T, msg: &str) -> Confirm {
     if shows_paste(&target.screen(), msg) { Confirm::Stuck } else { Confirm::Submitted }
 }
 
+#[cfg(test)]
 pub(crate) async fn paste_confirmed<T: PasteTarget>(target: &T, text: &str) -> Result<Confirm, String> {
     let msg = sanitize_paste(text.trim_end_matches(['\r', '\n']));
     type_text(target, &msg)?;
@@ -5404,20 +5275,6 @@ fn live_target(tile_id: &str) -> Result<TileTarget, String> {
     Ok(TileTarget { tile_id: tile_id.to_string(), session })
 }
 
-pub(crate) async fn lock_tile_writer(tile_id: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-    Some(tile_writer(tile_id).lock_owned().await)
-}
-
-pub(crate) async fn paste_to_locked_tile(tile_id: &str, text: &str) -> Result<Confirm, String> {
-    paste_confirmed(&live_target(tile_id)?, text).await
-}
-
-pub(crate) async fn clear_tile_input(tile_id: &str) {
-    let Ok(target) = live_target(tile_id) else { return };
-    let _writer = tile_writer(tile_id).lock_owned().await;
-    let _ = target.write(b"\x15");
-}
-
 pub(crate) fn send_to_tile(tile_id: &str, text: &str) -> Result<(), String> {
     let msg = sanitize_paste(text.trim_end_matches(['\r', '\n']));
     let target = live_target(tile_id)?;
@@ -5440,63 +5297,6 @@ pub(crate) fn send_to_tile(tile_id: &str, text: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ClientInput {
-    pub last_ms: u64,
-    pub pending: i64,
-}
-
-fn client_inputs() -> &'static Mutex<HashMap<String, ClientInput>> {
-    static MAP: OnceLock<Mutex<HashMap<String, ClientInput>>> = OnceLock::new();
-    MAP.get_or_init(Default::default)
-}
-
-pub(crate) fn pending_after(pending: i64, data: &str) -> i64 {
-    let mut pending = pending;
-    let mut chars = data.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\r' | '\n' | '\x03' | '\x15' | '\x17' => pending = 0,
-            '\x7f' | '\x08' => pending = (pending - 1).max(0),
-            '\x1b' => {
-                if chars.peek() == Some(&'[') || chars.peek() == Some(&'O') {
-                    chars.next();
-                    while let Some(c) = chars.next() {
-                        if c.is_ascii_alphabetic() || c == '~' { break; }
-                    }
-                } else {
-                    pending = 0;
-                }
-            }
-            c if c.is_control() => {}
-            _ => pending += 1,
-        }
-    }
-    pending
-}
-
-fn note_client_input(tile_id: &str, data: &str) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let mut map = client_inputs().lock().unwrap_or_else(|e| e.into_inner());
-    let entry = map.entry(tile_id.to_string()).or_default();
-    entry.pending = pending_after(entry.pending, data);
-    entry.last_ms = now;
-}
-
-pub(crate) fn tile_bracketed_paste(tile_id: &str) -> bool {
-    live_target(tile_id).is_ok_and(|t| t.bracketed())
-}
-
-pub(crate) fn clear_client_pending(tile_id: &str) {
-    if let Some(entry) = client_inputs().lock().unwrap_or_else(|e| e.into_inner()).get_mut(tile_id) {
-        entry.pending = 0;
-    }
-}
-
-pub(crate) fn client_input(tile_id: &str) -> ClientInput {
-    client_inputs().lock().unwrap_or_else(|e| e.into_inner()).get(tile_id).copied().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -5619,30 +5419,6 @@ mod paste_tests {
         let t = FakeTerminal { queue_hint: true, ..FakeTerminal::new(false) };
         assert_eq!(paste_confirmed(&t, "queued text").await, Ok(Confirm::Submitted));
         assert!(t.writes.lock().unwrap().contains(&"\t".to_string()));
-    }
-
-    #[test]
-    fn a_busy_turn_clears_input_typed_into_a_menu() {
-        let tile = "paste-test-menu";
-        note_client_input(tile, "1");
-        assert_eq!(client_input(tile).pending, 1);
-        handle_agent_status(serde_json::json!({ "tileId": tile, "source": "mod", "status": "busy" }).to_string().as_bytes());
-        assert_eq!(client_input(tile).pending, 0);
-    }
-
-    #[test]
-    fn pending_input_tracks_typing_submit_and_clear() {
-        assert_eq!(pending_after(0, "abc"), 3);
-        assert_eq!(pending_after(3, "\x7f"), 2);
-        assert_eq!(pending_after(2, "\r"), 0);
-        assert_eq!(pending_after(5, "\x15"), 0);
-        assert_eq!(pending_after(1, "\x7f\x7f\x7f"), 0);
-        assert_eq!(pending_after(0, "\x1b[A\x1b[B"), 0, "arrows are not text");
-        assert_eq!(pending_after(0, "\x1b[200~pasted\x1b[201~"), 6);
-        assert_eq!(pending_after(4, "\x03"), 0);
-        assert_eq!(pending_after(4, "\x1b"), 0, "Esc alone clears or cancels the line");
-        assert_eq!(pending_after(4, "\x17"), 0, "Ctrl+W is treated as a clear");
-        assert_eq!(pending_after(4, "\x1b[D"), 4, "cursor keys keep the text");
     }
 }
 pub(crate) fn write_input(s: &Arc<Session>, d: &str) {
@@ -5829,7 +5605,6 @@ fn handle_client_msg(s: &Arc<Session>, client: &mut PtyClient, watch_only: bool,
                 update_size(s, |state| state.activity(client.id, "in", false));
             }
             if let Some(d) = v.get("d").and_then(|d| d.as_str()) {
-                note_client_input(&s.tile_id, d);
                 write_input(s, d);
             }
         }
@@ -6196,9 +5971,8 @@ async fn handle_conn(mut stream: TcpStream) {
         if !mobile::origin_allowed(origin) {
             return;
         }
-        let origin = origin.map(str::to_string);
         if let Some(ws) = accept_ws(stream, &headers).await {
-            ui::serve(ws, origin).await;
+            ui::serve(ws).await;
         }
         return;
     }
@@ -6339,13 +6113,11 @@ async fn handle_conn(mut stream: TcpStream) {
     if path_only == "/agent/context" {
         let q = parse_query(query);
         let tile_id = q.get("tileId").map(String::as_str).unwrap_or_default();
-        let body = agents::system_context(tile_id).unwrap_or_else(|| {
-            [linked_notes_context(tile_id), linked_peers_context(tile_id)]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        });
+        let body = [linked_notes_context(tile_id), linked_peers_context(tile_id)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
             body.len(),
@@ -6690,27 +6462,6 @@ async fn handle_conn(mut stream: TcpStream) {
         return;
     }
 
-    if let Some(routine) = path_only.strip_prefix("/agents/routine-hook/") {
-        let len = headers.get("content-length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-        let mut req_body = vec![0u8; len.min(agents::HOOK_PAYLOAD_MAX + 1)];
-        if len > 0 && len <= agents::HOOK_PAYLOAD_MAX {
-            let read = tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut req_body)).await;
-            if !matches!(read, Ok(Ok(_))) {
-                let r = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-                let _ = stream.write_all(r.as_bytes()).await;
-                return;
-            }
-        }
-        let token = headers.get(agents::HOOK_TOKEN_HEADER).cloned();
-        let (status, text, body) = agents::routine_hook_http(method == "POST", routine, token.as_deref(), origin.is_some(), len, &req_body);
-        let resp = format!(
-            "HTTP/1.1 {status} {text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes()).await;
-        return;
-    }
-
     if let Some(cmd) = path_only.strip_prefix("/chat-sessions/") {
         let len = headers
             .get("content-length")
@@ -6737,9 +6488,7 @@ async fn handle_conn(mut stream: TcpStream) {
         return;
     }
 
-    let json_route = path_only.strip_prefix("/orch/").map(|cmd| (false, cmd))
-        .or_else(|| path_only.strip_prefix("/agents/").map(|cmd| (true, cmd)));
-    if let Some((is_agents, cmd)) = json_route {
+    if let Some(cmd) = path_only.strip_prefix("/orch/") {
         let len = headers
             .get("content-length")
             .and_then(|v| v.parse::<usize>().ok())
@@ -6753,11 +6502,7 @@ async fn handle_conn(mut stream: TcpStream) {
         if len > 0 {
             let _ = stream.read_exact(&mut req_body).await;
         }
-        let resp_body = if is_agents {
-            agents::handle(cmd, &req_body).await
-        } else {
-            orch::handle(cmd, &req_body).await
-        };
+        let resp_body = orch::handle(cmd, &req_body).await;
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             mobile::cors_origin(origin),
@@ -6805,27 +6550,6 @@ fn restore_ctrl_c() {
     }
 }
 
-
-#[cfg(test)]
-mod agent_context_tests {
-    #[test]
-    fn agent_tiles_get_context_once_per_session_and_nothing_per_turn() {
-        crate::orch::tests::f12_test_home();
-        let id = format!("ahint{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() % 1_000_000);
-        crate::agents::insert_test_agent(&id, "hint");
-        let tile = format!("agent-{id}");
-        let body = serde_json::json!({ "session_id": "s1", "cwd": "" }).to_string();
-        let first = super::handle_agent_hook(&tile, "prompt-submit", body.as_bytes());
-        let quiet_turn = (0..50).any(|_| super::handle_agent_hook(&tile, "prompt-submit", body.as_bytes()).is_empty());
-        let other_session = serde_json::json!({ "session_id": "s2", "cwd": "" }).to_string();
-        let third = super::handle_agent_hook(&tile, "prompt-submit", other_session.as_bytes());
-        crate::agents::remove_test_agent(&id);
-        if let Some(path) = super::binding_path(&tile) { let _ = std::fs::remove_file(path); }
-        assert!(first.contains("[panorama agent]"), "{first}");
-        assert!(quiet_turn, "a turn of the same session with an unchanged roster gets nothing");
-        assert!(third.contains("[panorama agent]"), "{third}");
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::{

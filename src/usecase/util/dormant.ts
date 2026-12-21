@@ -1,7 +1,7 @@
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 import { showToast } from '~/usecase/util/toasts';
-import { isHeadlessTile } from '~/usecase/util/agents';
+import { isHeadlessTile } from '~/usecase/util/headlessTile';
 import { getAgentStatuses } from '~/usecase/util/agentStatus';
 import { isTerminalBusy } from '~/adapter/pty/sidecar.client';
 
