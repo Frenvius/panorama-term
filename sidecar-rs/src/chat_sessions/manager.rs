@@ -2156,10 +2156,12 @@ fn real_driver_start(
     account: Option<&str>,
     mut request: StartRequest,
 ) -> Result<DriverSession, DriverError> {
+    let mut judge = None;
     let base_env = match provider {
         Provider::Custom => {
             let endpoint = crate::orch::profiles::custom_endpoint(account.unwrap_or_default())
                 .ok_or_else(|| DriverError::Unavailable("custom provider not found: Settings > Agents > Providers".into()))?;
+            judge = Some(super::permission_judge::for_endpoint(&endpoint.env, endpoint.model.clone(), request.cwd.clone()));
             request.model = Some(endpoint.model);
             endpoint.env
         }
@@ -2188,7 +2190,15 @@ fn real_driver_start(
         Provider::Custom => {
             // The picker's model id is the endpoint id; the CLI already runs the endpoint's model, and a set_model for the id stalls the first turn.
             let model = request.model.clone().unwrap_or_default();
-            ClaudeDriver.start(request).map(|session| without_cost(session).pin_model(model))
+            let mode = request.permission_mode;
+            request.permission_mode = chat_session::cli_mode(mode);
+            ClaudeDriver.start(request).map(|session| {
+                let session = without_cost(session).pin_model(model);
+                match judge {
+                    Some(judge) => session.with_permission_judge(judge, mode),
+                    None => session,
+                }
+            })
         }
         Provider::Codex => codex_driver(login_path.as_deref()).start(request),
         Provider::Antigravity => AcpDriver::antigravity().start(request),

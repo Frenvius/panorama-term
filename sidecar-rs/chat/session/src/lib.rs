@@ -8,8 +8,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 mod handoff;
+mod judge;
 mod store;
 mod transition;
+pub use judge::{JudgeRequest, PermissionJudge, Verdict, cli_mode};
 pub use handoff::{HANDOFF_TOKEN_BUDGET, build_handoff, strip_handoff, with_handoff};
 pub use store::{EventStore, SearchHit, StoredEvent, StoreError};
 pub use transition::{ConversationState, RequestedTurn, Transition, decide_transition};
@@ -607,11 +609,12 @@ pub struct DriverSession {
     pub events: Receiver<SessionEvent>,
     commands: Sender<DriverCommand>,
     pinned_model: Option<String>,
+    judge: Option<judge::JudgeHandle>,
 }
 
 impl DriverSession {
     pub fn new(events: Receiver<SessionEvent>, commands: Sender<DriverCommand>) -> Self {
-        Self { events, commands, pinned_model: None }
+        Self { events, commands, pinned_model: None, judge: None }
     }
 
     // Every turn carries this model instead of the picked one, so the driver never asks the CLI to switch.
@@ -623,6 +626,10 @@ impl DriverSession {
     fn with_pinned_model(&self, mut input: UserInput) -> UserInput {
         if let Some(model) = &self.pinned_model {
             input.selection.model = Some(model.clone());
+        }
+        if let Some(judge) = &self.judge {
+            judge.record_request(&input.text);
+            input.selection.permission_mode = judge.cli_mode(input.selection.permission_mode);
         }
         input
     }
@@ -650,7 +657,7 @@ impl DriverSession {
             .send(DriverCommand::ResolvePermission {
                 request_id,
                 decision,
-                mode,
+                mode: mode.map(|mode| self.judge.as_ref().map_or(mode, |judge| judge.cli_mode(mode))),
                 message,
             })
             .map_err(|_| DriverError::Disconnected)

@@ -1,6 +1,7 @@
 mod checkpoint;
 mod idle_compact;
 mod manager;
+mod permission_judge;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
