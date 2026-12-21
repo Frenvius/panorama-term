@@ -102,7 +102,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   const [catalog, setCatalog] = React.useState<ChatCatalog | null>(null);
   const [favorites, setFavorites] = React.useState<string[]>([]);
-  const [selection, setSelection] = React.useState<ChatAgentSelection>(DEFAULT_SELECTION);
+  const [selection, setSelection] = React.useState<ChatAgentSelection>(tile.chatSelection ?? DEFAULT_SELECTION);
   const [selectedRowId, setSelectedRowId] = React.useState<string | null>(null);
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   const [prefsReady, setPrefsReady] = React.useState(false);
@@ -116,6 +116,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const scrollToBottomRef = React.useRef<(() => void) | null>(null);
   const openedRef = React.useRef(false);
   const adoptedSessionRef = React.useRef<string | null>(null);
+  const tilePickedRef = React.useRef(tile.chatSelection !== undefined);
 
   React.useEffect(() => {
     if (!connected) return;
@@ -132,7 +133,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     getChatPrefs()
       .then((prefs) => {
         setFavorites(prefs.favorites);
-        if (prefs.lastSelection) setSelection((prev) => ({ ...prev, ...prefs.lastSelection }));
+        if (prefs.lastSelection && !tilePickedRef.current) setSelection((prev) => ({ ...prev, ...prefs.lastSelection }));
         setPrefsReady(true);
       })
       .catch(() => undefined);
@@ -149,7 +150,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
         tile.chatResumeProvider && tile.chatResumeId
           ? { provider: tile.chatResumeProvider, providerSessionId: tile.chatResumeId }
           : undefined,
-      selection: tile.chatProvider ? { ...DEFAULT_SELECTION, provider: tile.chatProvider } : DEFAULT_SELECTION
+      selection: tile.chatSelection ?? (tile.chatProvider ? { ...DEFAULT_SELECTION, provider: tile.chatProvider } : DEFAULT_SELECTION)
     });
     markTerminalLive(tile.id, true);
     return () => {
@@ -169,7 +170,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   React.useEffect(() => {
     if (!prefsReady || !session || adoptedSessionRef.current === session.id) return;
     adoptedSessionRef.current = session.id;
-    if (session.provider_session_id === null) return;
+    if (session.provider_session_id === null || tilePickedRef.current) return;
     setSelection((prev) => {
       const base = session.provider === prev.provider ? prev : { ...prev, account: null, model: null, effort: null };
       return {
@@ -216,6 +217,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (!prefsReady) return;
     persistPrefs(favorites, selection);
   }, [favorites, selection, persistPrefs, prefsReady]);
+
+  React.useEffect(() => {
+    if (!prefsReady || tileRef.current.chatSelection === selection) return;
+    onPatchTile({ chatSelection: selection });
+  }, [selection, prefsReady, onPatchTile]);
 
   const toggleFavorite = React.useCallback(
     (key: string) => {

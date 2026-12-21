@@ -1,9 +1,12 @@
-import type { ChatProvider } from '~/domain/interfaces/chatSession.interface';
 import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
+import type { ChatProvider, ChatAgentSelection } from '~/domain/interfaces/chatSession.interface';
 
 export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch' | 'chat';
 
-export type ChatTilePatch = Pick<Tile, 'cwd' | 'chatSessionId' | 'autoTitle' | 'chatProvider' | 'chatResumeProvider' | 'chatResumeId'>;
+export type ChatTilePatch = Pick<
+  Tile,
+  'cwd' | 'chatSessionId' | 'autoTitle' | 'chatProvider' | 'chatSelection' | 'chatResumeProvider' | 'chatResumeId'
+>;
 
 export interface Tile {
   id: string;
@@ -26,6 +29,7 @@ export interface Tile {
   ptySessionId?: string;
   chatSessionId?: string;
   chatProvider?: ChatProvider;
+  chatSelection?: ChatAgentSelection;
   chatResumeProvider?: ChatProvider;
   chatResumeId?: string;
   color?: string;
