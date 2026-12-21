@@ -784,6 +784,9 @@ impl ChatSessions {
             }
             return Ok(());
         }
+        if session.provider_session_id.is_none() {
+            return Err("Nothing to compact yet: this conversation has no native session.".to_string());
+        }
         inner
             .pending_inputs
             .entry(session_id)
@@ -2698,6 +2701,12 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
             model,
         } => {
             if session.provider_session_id.as_deref() != Some(provider_session_id.as_str()) {
+                if let Some(previous) = &session.provider_session_id {
+                    eprintln!(
+                        "panorama: session {} native id changed {previous} -> {provider_session_id}",
+                        session.id
+                    );
+                }
                 session.provider_session_id = Some(provider_session_id.clone());
                 transition.metadata_changed = true;
                 transition.native_session_bound = Some(provider_session_id.clone());

@@ -736,9 +736,12 @@ impl<W: Write> ClaudeCoordinator<W> {
 
     fn apply_compact_window(&mut self, response: &Value) -> bool {
         let usage = &response["response"];
+        if usage["rawMaxTokens"].as_u64().is_none() && usage["isAutoCompactEnabled"].as_bool() != Some(false) {
+            return true;
+        }
         let window = usage["rawMaxTokens"]
             .as_u64()
-            .filter(|w| *w > 0 && usage["isAutoCompactEnabled"].as_bool() == Some(true));
+            .filter(|w| *w > 0 && usage["isAutoCompactEnabled"].as_bool() != Some(false));
         if window == self.compact_window {
             return true;
         }

@@ -528,9 +528,10 @@ impl Translator {
                         cache_write_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
                     }
                 });
+                let single_call = value["num_turns"].as_u64().unwrap_or(1) <= 1;
                 let call = self.last_call.take().or_else(|| {
                     Some(CallContext { used_tokens: context_tokens(&value["usage"]), model: None })
-                        .filter(|call| call.used_tokens > 0)
+                        .filter(|call| single_call && call.used_tokens > 0)
                 });
                 if let Some(call) = call {
                     events.push(SessionEvent::ContextUsage {
@@ -834,6 +835,15 @@ mod tests {
             &t.translate(frame)[..],
             [SessionEvent::ToolResult { output, .. }] if output == "line one\n[image]\nline two"
         ));
+    }
+
+    #[test]
+    fn multi_call_result_usage_is_not_context() {
+        let mut translator = Translator::default();
+        let events = translator.translate(
+            r#"{"type":"result","subtype":"success","num_turns":40,"usage":{"input_tokens":1011773,"cache_read_input_tokens":7983104,"output_tokens":9}}"#,
+        );
+        assert!(!events.iter().any(|e| matches!(e, SessionEvent::ContextUsage { .. })));
     }
 
     #[test]
