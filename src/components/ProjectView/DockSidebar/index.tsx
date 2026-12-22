@@ -2,7 +2,7 @@ import type { DockMode, DockSide, PanelId } from '~/domain/interfaces/dock.inter
 import type { PanelDescriptor } from '~/components/commons/Dock/panels';
 
 import React from 'react';
-import { PanelLeft, PanelRight } from 'lucide-react';
+import { PanelLeftClose, PanelRightClose } from 'lucide-react';
 
 import DockStrip from '~/components/commons/Dock/DockStrip';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
@@ -68,7 +68,7 @@ const DockSidebar = ({ side, mode, width, panels, onWidth, onClose, renderPanel 
           data-tooltip={side === 'left' ? 'Close left sidebar' : 'Close right sidebar'}
           data-tooltip-place="bottom"
         >
-          {side === 'left' ? <PanelLeft size={14} strokeWidth={1.75} /> : <PanelRight size={14} strokeWidth={1.75} />}
+          {side === 'left' ? <PanelLeftClose size={14} strokeWidth={1.75} /> : <PanelRightClose size={14} strokeWidth={1.75} />}
         </button>
       </div>
 
