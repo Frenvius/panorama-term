@@ -603,6 +603,16 @@ fn is_asking(tile_id: &str) -> bool {
     super::worker::is_tile_waiting(tile_id)
 }
 
+#[cfg(not(test))]
+fn shows_open_menu(tile_id: &str) -> bool {
+    super::worker::shows_open_menu(&super::worker::capture_worker_screen(tile_id, SCREEN_TAIL_LINES))
+}
+
+#[cfg(test)]
+fn shows_open_menu(_tile_id: &str) -> bool {
+    false
+}
+
 #[cfg(test)]
 static TEST_ASKING_TILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -780,7 +790,9 @@ async fn execute(run_id: &str, action: Action) {
                     plan_stalled(&TaskCtx { entry, task, now: unix_ms() as i64, can_type: &can_type_into })
                 }))
             };
-            if current != Some(Action::ContinueStalled { task_id: task_id.clone(), worker: worker.clone() }) {
+            if current != Some(Action::ContinueStalled { task_id: task_id.clone(), worker: worker.clone() })
+                || shows_open_menu(&worker.tile_id)
+            {
                 return;
             }
             if let Err(error) = type_continue(&worker) {
@@ -886,7 +898,7 @@ async fn resume(run_id: &str, task_id: &str, resume_id: &str, revive: Option<Rev
     }
     let reason = format!("resume {resume_id}");
     let target = action_target(run_id, task_id);
-    if let Some(revive) = revive {
+    if let Some(revive) = revive.filter(|r| !shows_open_menu(&r.tile_id)) {
         if revive_dispatch(run_id, task_id, (&revive, &reason), target.clone()).await {
             return;
         }
@@ -935,6 +947,7 @@ pub(super) async fn apply_coordinator_step(run_id: &str, now: i64, probe: &Coord
             let run_c = run_id.to_string();
             commit(move |_| Ok(Cmd::RunSetCoordinatorWait { run_id: run_c, reset_at, reason, now: unix_ms() }), run_id.to_string()).await;
         }
+        CoordinatorStep::Resume { tile_id, .. } if shows_open_menu(&tile_id) => {}
         CoordinatorStep::Resume { resume_id, tile_id, notice, unread, detached } => {
             let run_c = run_id.to_string();
             let cleared = commit(move |_| Ok(Cmd::RunClearCoordinatorWait { run_id: run_c, resume_id, now: unix_ms() }), run_id.to_string()).await;

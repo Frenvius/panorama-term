@@ -712,6 +712,31 @@ pub(super) fn maybe_nudge_worker(tile_id: &str, run_id: &str, dispatch_id: &str,
     }
 }
 
+fn option_number(line: &str) -> Option<(bool, u32)> {
+    let selected = line.trim_start_matches(['\u{203a}', '\u{276f}', '\u{25cf}', '>']);
+    let (number, _) = selected.trim_start().split_once(". ")?;
+    Some((selected.len() != line.len(), number.parse().ok()?))
+}
+
+// Some CLIs report no status while they ask, Codex included, so the screen is the only sign:
+// numbered options with one selected, then a key hint, as the last thing shown.
+pub(super) fn shows_open_menu(screen: &str) -> bool {
+    const LINES_AFTER_OPTIONS: usize = 5;
+    let lines: Vec<&str> = screen.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let Some(last_option) = lines.iter().rposition(|l| option_number(l).is_some()) else { return false };
+    let after = &lines[last_option + 1..];
+    let hint = after.iter().any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.contains("enter") || l.contains("esc")
+    });
+    if !hint || after.len() > LINES_AFTER_OPTIONS {
+        return false;
+    }
+    let options: Vec<(bool, u32)> = lines[..=last_option].iter().rev().take(40).filter_map(|l| option_number(l)).collect();
+    let first = options.iter().position(|(_, n)| *n == 1).map_or(options.len(), |i| i + 1);
+    first > 1 && options[..first].iter().any(|(selected, _)| *selected)
+}
+
 pub fn is_tile_waiting(tile_id: &str) -> bool {
     let session = sessions().lock().unwrap().get(tile_id).cloned();
     if let Some(s) = session {
@@ -729,6 +754,25 @@ mod tests {
     use super::*;
     use crate::orch::model::{Task, TaskStatus, Dispatch, DispatchStatus};
     use std::path::PathBuf;
+
+    #[test]
+    fn open_menu_is_read_from_the_screen() {
+        let codex = "  Would you like to run the following command?\n\n  $ echo hi > made.txt\n\n\u{203a} 1. Yes, proceed (y)\n  \
+            2. Yes, and don't ask again for commands that start with `echo hi` (p)\n  3. No, and tell Codex what to do differently (esc)\n\n  \
+            Press enter to confirm or esc to cancel\n";
+        let moved = codex.replace("\u{203a} 1.", "  1.").replace("  3.", "\u{203a} 3.");
+        let hooks = "Hooks need review\n\u{203a} 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting\n\n  enter confirm \u{b7} esc skip\n";
+        let claude = "Do you want to proceed?\n\u{276f} 1. Yes\n  2. No\n\nEsc to cancel \u{b7} Tab to amend\n";
+        for screen in [codex, &moved, hooks, claude] {
+            assert!(shows_open_menu(screen), "{screen}");
+        }
+        let composer = "\u{203a} Ask Codex to do anything\n\n  GPT default \u{b7} Context 100% left\n  ? for shortcuts\n";
+        let working = "  1. read the file\n  2. edit it\n\nWorking (3s \u{b7} esc to interrupt)\n";
+        let message = format!("\u{203a} 1. read the file\n  2. edit it\n\n{composer}");
+        for screen in [composer, working, &message, ""] {
+            assert!(!shows_open_menu(screen), "{screen}");
+        }
+    }
 
     #[test]
     fn nudge_policy() {
