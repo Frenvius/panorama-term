@@ -293,6 +293,14 @@
   }
 }
 
+.content {
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .body {
   overflow-y: auto;
   flex: 1;

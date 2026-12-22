@@ -29,6 +29,7 @@ import DockStrip from '~/components/commons/Dock/DockStrip';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
+import { useSwitchAnimation } from '~/usecase/hooks/useSwitchAnimation';
 import { revealPath } from '~/adapter/shell/shell.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { getBinding, formatCombo } from '~/usecase/util/keybindings';
@@ -89,6 +90,8 @@ const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff,
   const { layout } = useDockLayout('canvas');
   const rawPanel = layout.active[side];
   const activePanel = panels.some((p) => p.id === rawPanel) ? rawPanel : (panels[0]?.id ?? null);
+  const activeIndex = panels.findIndex((p) => p.id === activePanel);
+  const contentRef = useSwitchAnimation<HTMLDivElement>(activePanel, activeIndex);
 
   const widthKey = side === 'left' ? LEFT_WIDTH_KEY : RIGHT_WIDTH_KEY;
   const cssVar = side === 'left' ? '--nav-inset' : '--dock-right-inset';
@@ -196,54 +199,56 @@ const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff,
         </button>
       </div>
 
-      {activePanel !== 'git' && activePanel !== 'projects' && (
-        <div className={styles.search}>
-          <div className={styles.filter}>
-            <Search size={12} strokeWidth={2} />
-            <input value={query} onChange={onQuery} placeholder="Filter" />
+      <div ref={contentRef} className={styles.content}>
+        {activePanel !== 'git' && activePanel !== 'projects' && (
+          <div className={styles.search}>
+            <div className={styles.filter}>
+              <Search size={12} strokeWidth={2} />
+              <input value={query} onChange={onQuery} placeholder="Filter" />
+            </div>
           </div>
-        </div>
-      )}
-
-      {activePanel === 'git' &&
-        (root ? (
-          <GitTab
-            key={root}
-            root={root}
-            query=""
-            active={activeDiff}
-            onFiles={onDiffFiles}
-            onOpenDiff={onOpenDiff}
-            onOpenFile={(file) => onOpenFile(root, file)}
-          />
-        ) : (
-          <div className={styles.empty}>Focus a terminal to see its repo</div>
-        ))}
-
-      {activePanel === 'docker' && <DockerTab query={needle} />}
-
-      {activePanel === 'projects' && (
-        <ProjectsPanel
-          groups={groups}
-          activeTileId={activeTile}
-          activeGroupKey={activeGroupKey}
-          recentProjects={recentProjects}
-          signals={tileSignals}
-          actions={projectActions}
-          tidy={tidy}
-        />
-      )}
-
-      <div
-        className={styles.body}
-        onContextMenu={openBlankMenu}
-        style={{ display: activePanel === 'files' ? undefined : 'none' }}
-      >
-        {root ? (
-          <FileTree key={root} root={root} query={needle} creating={creating} handlers={fileTreeHandlers} />
-        ) : (
-          <div className={styles.empty}>Focus a terminal to see its folder</div>
         )}
+
+        {activePanel === 'git' &&
+          (root ? (
+            <GitTab
+              key={root}
+              root={root}
+              query=""
+              active={activeDiff}
+              onFiles={onDiffFiles}
+              onOpenDiff={onOpenDiff}
+              onOpenFile={(file) => onOpenFile(root, file)}
+            />
+          ) : (
+            <div className={styles.empty}>Focus a terminal to see its repo</div>
+          ))}
+
+        {activePanel === 'docker' && <DockerTab query={needle} />}
+
+        {activePanel === 'projects' && (
+          <ProjectsPanel
+            groups={groups}
+            activeTileId={activeTile}
+            activeGroupKey={activeGroupKey}
+            recentProjects={recentProjects}
+            signals={tileSignals}
+            actions={projectActions}
+            tidy={tidy}
+          />
+        )}
+
+        <div
+          className={styles.body}
+          onContextMenu={openBlankMenu}
+          style={{ display: activePanel === 'files' ? undefined : 'none' }}
+        >
+          {root ? (
+            <FileTree key={root} root={root} query={needle} creating={creating} handlers={fileTreeHandlers} />
+          ) : (
+            <div className={styles.empty}>Focus a terminal to see its folder</div>
+          )}
+        </div>
       </div>
 
       <div className={resizerClass} onPointerDown={startResize} />

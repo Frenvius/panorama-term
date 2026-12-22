@@ -6,6 +6,7 @@ import { PanelLeftClose, PanelRightClose } from 'lucide-react';
 
 import DockStrip from '~/components/commons/Dock/DockStrip';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
+import { useSwitchAnimation } from '~/usecase/hooks/useSwitchAnimation';
 import styles from './styles.module.scss';
 
 interface DockSidebarProps {
@@ -26,6 +27,8 @@ const MAX_WIDTH_RIGHT = 560;
 const DockSidebar = ({ side, mode, width, panels, onWidth, onClose, renderPanel }: DockSidebarProps) => {
   const { layout } = useDockLayout(mode);
   const activeId = layout.active[side];
+  const activeIndex = panels.findIndex((panel) => panel.id === activeId);
+  const bodyRef = useSwitchAnimation<HTMLDivElement>(activeId, activeIndex);
 
   const minWidth = side === 'left' ? MIN_WIDTH_LEFT : MIN_WIDTH_RIGHT;
   const maxWidth = side === 'left' ? MAX_WIDTH_LEFT : MAX_WIDTH_RIGHT;
@@ -69,7 +72,7 @@ const DockSidebar = ({ side, mode, width, panels, onWidth, onClose, renderPanel 
         </button>
       </div>
 
-      <div className={styles.body}>{activeId ? renderPanel(activeId) : null}</div>
+      <div ref={bodyRef} className={styles.body}>{activeId ? renderPanel(activeId) : null}</div>
 
       {side === 'left' && <div className={styles.resizerRight} onPointerDown={handleStartResize} />}
     </aside>
