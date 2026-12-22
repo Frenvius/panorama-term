@@ -244,6 +244,22 @@ fn status_of(mgr: &Arc<ChatSessions>, id: SessionId) -> SessionStatus {
         .unwrap_or(SessionStatus::Idle)
 }
 
+// A new session is idle before its first turn starts, so status alone cannot tell that a turn ended.
+fn first_turn_done(mgr: &Arc<ChatSessions>, id: SessionId, cwd: PathBuf) -> bool {
+    let stored = mgr
+        .open(OpenRequest {
+            session_id: Some(id),
+            cwd,
+            tile_id: None,
+            selection: None,
+            resume: None,
+            after_seq: None,
+        })
+        .unwrap();
+    stored.events.iter().any(|stored| matches!(stored.event, SessionEvent::TurnCompleted { .. }))
+        && status_of(mgr, id) == SessionStatus::Idle
+}
+
 #[tokio::test]
 async fn chat_sessions_queue_flushes_through_restart_and_resume() {
     let dir = test_dir("queue");
@@ -366,8 +382,7 @@ async fn chat_sessions_provider_switch_parks_thread_and_seeds_handoff() {
 
     mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
     wait_until(|| {
-        status_of(&mgr, id) == SessionStatus::Idle
-            && state.inputs.lock().unwrap().len() == 1
+        first_turn_done(&mgr, id, dir.join("cwd"))
             && mgr
                 .list()
                 .into_iter()
@@ -538,8 +553,7 @@ async fn chat_sessions_open_with_after_seq_replays_only_the_gap() {
     let id = outcome.session.id;
 
     mgr.send(id, turn(Provider::Claude, None, "one")).unwrap();
-    wait_until(|| state.inputs.lock().unwrap().len() == 1).await;
-    wait_until(|| status_of(&mgr, id) == SessionStatus::Idle).await;
+    wait_until(|| first_turn_done(&mgr, id, dir.join("cwd"))).await;
 
     let full = mgr
         .open(OpenRequest {
