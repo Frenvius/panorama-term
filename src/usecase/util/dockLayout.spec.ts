@@ -5,6 +5,7 @@ import {
   showPanel,
   movePanel,
   resetLayout,
+  reorderPanel,
   setActivePanel,
   visiblePanels,
   normalizeLayout,
@@ -106,6 +107,24 @@ describe('movePanel', () => {
     expect(layout.active.right).toBe('files');
     const result = movePanel(layout, 'files', 'left');
     expect(result.active.right).toBe('git');
+  });
+});
+
+describe('reorderPanel', () => {
+  const layout = DEFAULT_LAYOUT.project;
+
+  test('moves a panel forward to the target slot and keeps the active panel', () => {
+    const result = reorderPanel(layout, 'right', 'files', 'notes');
+    expect(result.right).toEqual(['git', 'notes', 'files', 'docker']);
+    expect(result.active).toEqual(layout.active);
+  });
+
+  test('moves a panel backward to the target slot', () => {
+    expect(reorderPanel(layout, 'right', 'docker', 'git').right).toEqual(['files', 'docker', 'git', 'notes']);
+  });
+
+  test('ignores panels that are not on the side', () => {
+    expect(reorderPanel(layout, 'right', 'projects', 'git')).toBe(layout);
   });
 });
 

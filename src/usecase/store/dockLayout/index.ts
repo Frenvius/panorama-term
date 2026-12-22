@@ -1,7 +1,7 @@
 import type { DockLayout, DockMode, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 
 import { getPref, setPref } from '~/usecase/util/prefs';
-import { movePanel, hidePanel, showPanel, setActivePanel, resetLayout, normalizeLayout } from '~/usecase/util/dockLayout';
+import { movePanel, hidePanel, showPanel, resetLayout, reorderPanel, setActivePanel, normalizeLayout } from '~/usecase/util/dockLayout';
 
 type Listener = () => void;
 
@@ -51,6 +51,8 @@ export const dockLayoutActions = {
   move: (mode: DockMode, id: PanelId, side: DockSide): void => setLayout(mode, movePanel(getLayout(mode), id, side)),
   hide: (mode: DockMode, id: PanelId): void => setLayout(mode, hidePanel(getLayout(mode), id)),
   show: (mode: DockMode, id: PanelId): void => setLayout(mode, showPanel(getLayout(mode), id, mode)),
+  reorder: (mode: DockMode, side: DockSide, id: PanelId, targetId: PanelId): void =>
+    setLayout(mode, reorderPanel(getLayout(mode), side, id, targetId)),
   setActive: (mode: DockMode, side: DockSide, id: PanelId): void => setLayout(mode, setActivePanel(getLayout(mode), side, id)),
   reset: (mode: DockMode): void => setLayout(mode, resetLayout(mode))
 };

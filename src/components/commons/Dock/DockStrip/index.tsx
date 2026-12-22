@@ -6,6 +6,7 @@ import React from 'react';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { buildIconMenu, buildStripMenu } from '../menuItems';
+import { useStripReorder } from './useStripReorder';
 import styles from './styles.module.scss';
 
 interface DockStripProps {
@@ -26,13 +27,19 @@ interface StripMenu {
 }
 
 const DockStrip = ({ mode, side, panels }: DockStripProps) => {
-  const { layout, move, hide, show, reset, setActive } = useDockLayout(mode);
+  const { layout, move, hide, show, reset, reorder, setActive } = useDockLayout(mode);
   const [iconMenu, setIconMenu] = React.useState<IconMenu | null>(null);
   const [stripMenu, setStripMenu] = React.useState<StripMenu | null>(null);
 
   const activeId = layout.active[side];
   const activeIndex = panels.findIndex((panel) => panel.id === activeId);
-  const indicatorStyle = { ['--active-index' as string]: Math.max(activeIndex, 0) };
+
+  const reorderPanels = (from: number, to: number) => reorder(side, panels[from].id, panels[to].id);
+  const { drag, slotShift, stripHandlers } = useStripReorder({ count: panels.length, onReorder: reorderPanels });
+
+  const indicatorIndex = Math.max(activeIndex, 0);
+  const indicatorStyle = { ['--active-index' as string]: indicatorIndex + slotShift(indicatorIndex) };
+  const dragPhase = drag && (drag.settling ? 'settling' : 'dragging');
 
   const closeIconMenu = () => setIconMenu(null);
   const closeStripMenu = () => setStripMenu(null);
@@ -47,10 +54,13 @@ const DockStrip = ({ mode, side, panels }: DockStripProps) => {
     <div
       className={styles.strip}
       style={indicatorStyle}
+      data-drag={dragPhase ?? undefined}
       data-has-active={activeIndex >= 0 || undefined}
+      data-active-dragged={drag?.from === activeIndex || undefined}
       onContextMenu={handleStripContext}
+      {...stripHandlers}
     >
-      {panels.map((panel) => {
+      {panels.map((panel, index) => {
         const handleClick = () => setActive(side, panel.id);
         const handleContext = (e: React.MouseEvent) => {
           e.preventDefault();
@@ -62,12 +72,14 @@ const DockStrip = ({ mode, side, panels }: DockStripProps) => {
             key={panel.id}
             type="button"
             className={styles.tab}
+            style={{ ['--slot-shift' as string]: slotShift(index) }}
             onClick={handleClick}
             onContextMenu={handleContext}
             aria-label={panel.label}
             data-tooltip={panel.label}
             data-tooltip-place="bottom"
             data-active={activeId === panel.id || undefined}
+            data-dragged={drag?.from === index || undefined}
           >
             <panel.icon size={14} strokeWidth={2} />
           </button>

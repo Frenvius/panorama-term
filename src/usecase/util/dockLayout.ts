@@ -113,6 +113,14 @@ export const movePanel = (layout: DockLayout, id: PanelId, side: DockSide): Dock
   };
 };
 
+export const reorderPanel = (layout: DockLayout, side: DockSide, id: PanelId, targetId: PanelId): DockLayout => {
+  const target = layout[side].indexOf(targetId);
+  if (target < 0 || !layout[side].includes(id)) return layout;
+  const order = layout[side].filter((panel) => panel !== id);
+  order.splice(target, 0, id);
+  return { ...layout, [side]: order };
+};
+
 export const hidePanel = (layout: DockLayout, id: PanelId): DockLayout => {
   const without = removePanelFromLayout(layout, id);
   return { ...without, hidden: [...without.hidden, id] };
