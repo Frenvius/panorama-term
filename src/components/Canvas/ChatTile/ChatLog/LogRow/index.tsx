@@ -217,7 +217,7 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
     );
   } else if (row.kind === 'assistant') {
     content = (
-      <div className={styles.gutterRow}>
+      <div className={`${styles.gutterRow} ${styles.messageBody}`}>
         <span className={styles.bulletAssistant}>●</span>
         <div className={styles.gutterContent}>
           <MarkdownText text={row.text} cwd={cwd} query={findQuery} active={findActive} />

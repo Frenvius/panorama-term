@@ -33,7 +33,7 @@
 }
 
 .userBody {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: flex-start;
@@ -73,6 +73,10 @@
   display: flex;
   align-items: flex-start;
   gap: 0;
+}
+
+.messageBody {
+  flex: 0 1 auto;
 }
 
 .gutterContent {
@@ -607,6 +611,11 @@
     background: var(--hover-2);
     color: var(--text-1);
   }
+}
+
+.userBody + .copyBtn,
+.messageBody + .copyBtn {
+  margin-left: 0;
 }
 
 .rewindBtn {
