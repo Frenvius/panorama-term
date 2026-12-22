@@ -80,6 +80,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const followRef = React.useRef(true);
+  const releasedRef = React.useRef(false);
   const [atBottom, setAtBottom] = React.useState(true);
   const [stickyPromptId, setStickyPromptId] = React.useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = React.useState<Set<string>>(new Set());
@@ -146,6 +147,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    releasedRef.current = false;
     followRef.current = true;
     setAtBottom(true);
   }, []);
@@ -172,14 +174,28 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     setStickyPromptId(passed);
   }, [userRowItems, virtualItems]);
 
-  const onScroll = () => {
+  const updateFollow = () => {
     const el = scrollRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const bottom = distance <= TAIL_THRESHOLD;
-    followRef.current = bottom;
-    setAtBottom(bottom);
+    const follow = !releasedRef.current && distance <= TAIL_THRESHOLD;
+    followRef.current = follow;
+    setAtBottom(follow);
+  };
+
+  const onScroll = () => {
+    updateFollow();
     updateStickyPrompt();
+  };
+
+  const applyWheelIntent = (event: React.WheelEvent<HTMLDivElement>) => {
+    if (event.deltaY === 0 || event.ctrlKey || event.shiftKey) return;
+    releasedRef.current = event.deltaY < 0 && event.currentTarget.scrollTop > 0;
+    updateFollow();
+  };
+
+  const allowFollowOnScrollbarDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) releasedRef.current = false;
   };
 
   const copyMouseSelection = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -357,7 +373,14 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
           onClose={findActions.onClose}
         />
       )}
-      <div ref={scrollRef} className={styles.log} onScroll={onScroll} onMouseUp={copyMouseSelection}>
+      <div
+        ref={scrollRef}
+        className={styles.log}
+        onScroll={onScroll}
+        onWheel={applyWheelIntent}
+        onMouseUp={copyMouseSelection}
+        onPointerDown={allowFollowOnScrollbarDrag}
+      >
         <div className={styles.stickyAnchor}>
           {!atBottom && stickyPrompt?.kind === 'user' && (
             <button type="button" className={styles.stickyPrompt} onClick={jumpToStickyPrompt} title={stickyPrompt.text}>
