@@ -2,12 +2,10 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { X, Maximize, ZoomIn, ZoomOut, RotateCw, RotateCcw } from 'lucide-react';
 
-import { readTempImage } from '~/adapter/clipboard/clipboard.client';
-
 import styles from './styles.module.scss';
 
-interface MagnifierProps {
-  path: string;
+interface ImageViewerProps {
+  src: string;
   onClose: () => void;
 }
 
@@ -25,31 +23,11 @@ const BACKDROP_STYLE: React.CSSProperties = {
   overflow: 'hidden'
 };
 
-const Magnifier = ({ path, onClose }: MagnifierProps) => {
-  const [src, setSrc] = React.useState<string | null>(null);
+const ImageViewer = ({ src, onClose }: ImageViewerProps) => {
   const [scale, setScale] = React.useState(1);
   const [rotation, setRotation] = React.useState(0);
   const [pan, setPan] = React.useState({ x: 0, y: 0 });
   const dragRef = React.useRef<{ x: number; y: number; px: number; py: number } | null>(null);
-
-  React.useEffect(() => {
-    let url: string | null = null;
-    let cancelled = false;
-    readTempImage(path)
-      .then((u) => {
-        if (cancelled) {
-          URL.revokeObjectURL(u);
-          return;
-        }
-        url = u;
-        setSrc(u);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [path]);
 
   const reset = () => {
     setScale(1);
@@ -104,21 +82,28 @@ const Magnifier = ({ path, onClose }: MagnifierProps) => {
     (e.target as Element).releasePointerCapture(e.pointerId);
   };
   const stopDown = (e: React.PointerEvent) => e.stopPropagation();
+  const stopMouse = (e: React.MouseEvent) => e.stopPropagation();
 
   return createPortal(
-    <div className={styles.backdrop} style={BACKDROP_STYLE} onPointerDown={onBackdropDown} onWheel={onWheel}>
-      {src && (
-        <img
-          src={src}
-          alt=""
-          draggable={false}
-          className={styles.img}
-          style={{ transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rotation}deg) scale(${scale})` }}
-          onPointerUp={onImgUp}
-          onPointerDown={onImgDown}
-          onPointerMove={onImgMove}
-        />
-      )}
+    <div
+      className={styles.backdrop}
+      style={BACKDROP_STYLE}
+      onClick={stopMouse}
+      onWheel={onWheel}
+      onMouseUp={stopMouse}
+      onDoubleClick={stopMouse}
+      onPointerDown={onBackdropDown}
+    >
+      <img
+        src={src}
+        alt=""
+        draggable={false}
+        className={styles.img}
+        style={{ transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rotation}deg) scale(${scale})` }}
+        onPointerUp={onImgUp}
+        onPointerDown={onImgDown}
+        onPointerMove={onImgMove}
+      />
       <div className={styles.controls} onPointerDown={stopDown}>
         <button type="button" title="Zoom in (+)" onClick={zoomIn}>
           <ZoomIn size={16} />
@@ -144,4 +129,4 @@ const Magnifier = ({ path, onClose }: MagnifierProps) => {
   );
 };
 
-export default Magnifier;
+export default ImageViewer;

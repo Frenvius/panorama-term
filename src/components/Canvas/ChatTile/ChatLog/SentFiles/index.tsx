@@ -2,6 +2,7 @@ import type { SentFile } from '~/usecase/util/sentFiles';
 
 import { ChevronRight, FileText } from 'lucide-react';
 
+import ChatImage from '../ChatImage';
 import styles from './styles.module.scss';
 import { isRemote } from '~/adapter/transport';
 import { revealPath } from '~/adapter/shell/shell.client';
@@ -30,11 +31,7 @@ const SentFileItem = ({ file }: SentFileItemProps) => {
         <span className={styles.name}>{file.name}</span>
         <ChevronRight size={12} />
       </button>
-      {src && (
-        <button type="button" className={styles.thumbnailButton} disabled={remote} onClick={reveal}>
-          <img src={src} alt={file.name} className={styles.thumbnail} />
-        </button>
-      )}
+      {src && <ChatImage src={src} alt={file.name} className={styles.thumbnail} />}
     </div>
   );
 };

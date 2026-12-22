@@ -1,6 +1,6 @@
+import ChatImage from '../ChatImage';
 import styles from './styles.module.scss';
 import { isRemote } from '~/adapter/transport';
-import { revealPath } from '~/adapter/shell/shell.client';
 import { useFileObjectUrl } from '~/usecase/hooks/useFileObjectUrl';
 
 interface LocalImageProps {
@@ -9,18 +9,10 @@ interface LocalImageProps {
 }
 
 const LocalImage = ({ path, alt }: LocalImageProps) => {
-  const remote = isRemote();
-  const src = useFileObjectUrl(path, !remote);
-
-  const reveal = () => revealPath(path);
+  const src = useFileObjectUrl(path, !isRemote());
 
   if (!src) return <span className={styles.missing}>{alt}</span>;
-
-  return (
-    <button type="button" className={styles.button} title={path} disabled={remote} onClick={reveal}>
-      <img src={src} alt={alt} className={styles.image} />
-    </button>
-  );
+  return <ChatImage src={src} alt={alt} title={path} className={styles.image} />;
 };
 
 export default LocalImage;

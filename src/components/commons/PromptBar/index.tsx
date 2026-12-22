@@ -7,10 +7,12 @@ import { Brain, Sparkles, ChevronDown } from 'lucide-react';
 import Shells from '~/components/Terminal/AgentBar/Shells';
 import Subagents from '~/components/Terminal/AgentBar/Subagents';
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
+import ImageViewer from '~/components/commons/ImageViewer';
 import { coverLayout } from '~/components/Terminal/AgentBar/cover';
 import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
 import { modeKey } from '~/components/Terminal/AgentBar/parse';
 import { usePromptEditor } from '~/usecase/hooks/usePromptEditor';
+import { useTempImageUrl } from '~/usecase/hooks/useTempImageUrl';
 import { KimiLogo, PiLogo, CodexLogo, OpenCodeLogo, AntigravityLogo, GenericAgentLogo } from '~/components/commons/AgentIcons';
 import { contextLevel } from '~/usecase/util/contextLevel';
 import { placeCaretAtEnd } from './editor';
@@ -19,7 +21,6 @@ import { LEVEL_COLOR } from './constants';
 import ModelMenu from './ModelMenu';
 import ModelPicker from './ModelPicker';
 import Suggest from './Suggest';
-import Magnifier from './Magnifier';
 import ContextPanel from './ContextPanel';
 
 import styles from './styles.module.scss';
@@ -53,6 +54,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
 
   const editorRef = React.useRef<HTMLDivElement>(null);
   const editor = usePromptEditor({ source, editorRef, controllerRef, active });
+  const previewSrc = useTempImageUrl(editor.preview);
 
   const [modelMenu, setModelMenu] = React.useState(false);
   const [effortMenu, setEffortMenu] = React.useState(false);
@@ -500,7 +502,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
           />
         )}
       </div>
-      {editor.preview && <Magnifier path={editor.preview} onClose={editor.closePreview} />}
+      {previewSrc && <ImageViewer src={previewSrc} onClose={editor.closePreview} />}
     </>
   );
 };

@@ -1,17 +1,5 @@
-.button {
-  display: inline-block;
-  padding: 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-
-  &:disabled {
-    cursor: default;
-  }
-}
-
 .image {
-  display: block;
+  display: inline-block;
   max-width: 360px;
   max-height: 360px;
   border-radius: 8px;

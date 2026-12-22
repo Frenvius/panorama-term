@@ -47,18 +47,6 @@
   white-space: nowrap;
 }
 
-.thumbnailButton {
-  display: block;
-  padding: 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-
-  &:disabled {
-    cursor: default;
-  }
-}
-
 .thumbnail {
   display: block;
   max-width: 240px;

@@ -7,6 +7,7 @@ import React from 'react';
 import { Copy, Undo2, ChevronRight } from 'lucide-react';
 
 import UserImage from '../UserImage';
+import ChatImage from '../ChatImage';
 import SentFiles from '../SentFiles';
 import LocalLink from '../LocalLink';
 import LocalImage from '../LocalImage';
@@ -59,7 +60,7 @@ const createSlots = (cwd: string): MarkdownSlots => ({
   image: (src, alt, key) => {
     const local = resolveLocalTarget(src, cwd, true);
     if (local) return <LocalImage key={key} path={local.path} alt={alt} />;
-    return <img key={key} src={src} alt={alt} className={styles.mdImage} />;
+    return <ChatImage key={key} src={src} alt={alt} className={styles.mdImage} />;
   },
   link: (href, children, key) => {
     const local = resolveLocalTarget(href, cwd, false);

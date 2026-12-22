@@ -1,36 +1,16 @@
-import React from 'react';
-
-import { readTempImage } from '~/adapter/clipboard/clipboard.client';
+import ChatImage from '../ChatImage';
 import styles from './styles.module.scss';
+import { useTempImageUrl } from '~/usecase/hooks/useTempImageUrl';
 
 interface UserImageProps {
   path: string;
 }
 
 const UserImage = ({ path }: UserImageProps) => {
-  const [src, setSrc] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    let url: string | null = null;
-    readTempImage(path)
-      .then((objectUrl) => {
-        if (cancelled) {
-          URL.revokeObjectURL(objectUrl);
-          return;
-        }
-        url = objectUrl;
-        setSrc(objectUrl);
-      })
-      .catch(() => setSrc(null));
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [path]);
+  const src = useTempImageUrl(path);
 
   if (!src) return null;
-  return <img src={src} alt="" className={styles.thumbnail} />;
+  return <ChatImage src={src} alt="" className={styles.thumbnail} />;
 };
 
 export default UserImage;
