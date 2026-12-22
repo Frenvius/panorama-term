@@ -2,7 +2,7 @@ import type { NoteTab } from '~/usecase/util/noteTabs';
 import type { RunPhase } from '~/domain/interfaces/run.interface';
 import type { NoteTabActions } from '~/components/Canvas/NoteTabs';
 import type { Tile } from '~/domain/interfaces/canvas.interface';
-import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { ChatHistoryEntry, ChatSearchHit } from '~/domain/interfaces/chatSession.interface';
 import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
@@ -56,6 +56,7 @@ export interface PanelToolbarHandlers {
   onToggleRaw: () => void;
   onRestart: (command?: string) => void;
   onResumeChat: (entry: ChatHistoryEntry) => void;
+  onOpenChatHit: (hit: ChatSearchHit) => void;
   onChangeChatCwd: () => void;
   onPatchTile: (tileId: string, patch: Partial<Tile>) => void;
   onCwd: (tileId: string, cwd: string, branch?: string) => void;
@@ -301,6 +302,10 @@ const PanelToolbar = (props: PanelToolbarProps) => {
   const resumeChat = (entry: ChatHistoryEntry) => {
     setHistoryMenu(null);
     handlers.onResumeChat(entry);
+  };
+  const openChatHit = (hit: ChatSearchHit) => {
+    setHistoryMenu(null);
+    handlers.onOpenChatHit(hit);
   };
   const openHistory = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -784,7 +789,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
           onClose={closeHistory}
         />
       )}
-      {historyMenu && isChat && tile.cwd && <ChatHistoryMenu cwd={tile.cwd} onClose={closeHistory} onPick={resumeChat} />}
+      {historyMenu && isChat && tile.cwd && <ChatHistoryMenu cwd={tile.cwd} onClose={closeHistory} onPick={resumeChat} onOpenHit={openChatHit} />}
       {branchAnchor &&
         tile.cwd &&
         ReactDOM.createPortal(

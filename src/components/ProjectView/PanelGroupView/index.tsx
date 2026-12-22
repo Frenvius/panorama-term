@@ -4,7 +4,7 @@ import type { AgentType } from '~/components/Terminal/AgentBar/parse';
 import type { TerminalRestart } from '~/domain/interfaces/pty.interface';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import type { ChatTileControls } from '~/components/Canvas/ChatTile/types';
-import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { ChatHistoryEntry, ChatSearchHit } from '~/domain/interfaces/chatSession.interface';
 import type { PanelGroupViewState, PanelGroupViewHandlers } from '../types';
 
 import React from 'react';
@@ -346,6 +346,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
 
   const chatControls = React.useRef<ChatTileControls | null>(null);
   const resumeActiveChat = (entry: ChatHistoryEntry) => chatControls.current?.resume(entry);
+  const openActiveChatHit = (hit: ChatSearchHit) => chatControls.current?.openSession(hit.sessionId, hit.seq);
 
   const changeActiveChatCwd = async () => {
     if (activeTile?.type !== 'chat') return;
@@ -386,6 +387,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     onToggleRaw: toggleActiveNoteRaw,
     onRestart: restartActiveTerm,
     onResumeChat: resumeActiveChat,
+    onOpenChatHit: openActiveChatHit,
     onChangeChatCwd: changeActiveChatCwd,
     onPatchTile: handlers.onPatchTile,
     onCwd: handlers.onCwd,

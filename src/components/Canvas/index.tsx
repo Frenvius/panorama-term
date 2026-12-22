@@ -1,6 +1,6 @@
 import React from 'react';
 import type { EditorView } from '@codemirror/view';
-import type { ChatHistoryEntry } from '~/domain/interfaces/chatSession.interface';
+import type { ChatHistoryEntry, ChatSearchHit } from '~/domain/interfaces/chatSession.interface';
 import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
 import { Group, Power, LayoutGrid, StickyNote, SquareDashed, SquareTerminal, LayoutDashboard } from 'lucide-react';
 
@@ -223,6 +223,11 @@ const Canvas = () => {
     const cwd = historyPicker?.cwd;
     setHistoryPicker(null);
     addChatTile(undefined, cwd, { provider: entry.provider, providerSessionId: entry.providerSessionId });
+  };
+
+  const openHistoryHit = (hit: ChatSearchHit) => {
+    setHistoryPicker(null);
+    addChatTile(undefined, hit.cwd, undefined, hit.sessionId);
   };
   React.useEffect(() => {
     setPref('panorama:navOpen', navOpen ? '1' : '0');
@@ -1478,7 +1483,7 @@ const Canvas = () => {
       </div>
       <Toasts />
       {commandBarOpen && <CommandBar sources={commandBarSources} onClose={closeCommandBar} />}
-      {historyPicker && <HistoryMenu cwd={historyPicker.cwd} onClose={closeHistoryPicker} onPick={pickHistorySession} />}
+      {historyPicker && <HistoryMenu cwd={historyPicker.cwd} onClose={closeHistoryPicker} onPick={pickHistorySession} onOpenHit={openHistoryHit} />}
       {navOpen && leftHasVisible && (
         <CanvasDock
           mode={sidebarMode}

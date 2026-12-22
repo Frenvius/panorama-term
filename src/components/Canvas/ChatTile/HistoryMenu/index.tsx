@@ -5,31 +5,22 @@ import React from 'react';
 import ScrollArea from '~/components/commons/ScrollArea';
 import { getChatHistory } from '~/adapter/chatSession/chatSession.client';
 import { chatSearchService } from '~/usecase/service/chatSearch.service';
-import { PROVIDER_ICON, PROVIDER_LABEL } from '../constants';
+import HistoryRow from './HistoryRow';
 import styles from './styles.module.scss';
 
 interface HistoryMenuProps {
   cwd: string;
   onClose: () => void;
   onPick: (entry: ChatHistoryEntry) => void;
-  onOpenHit?: (hit: ChatSearchHit) => void;
+  onOpenHit: (hit: ChatSearchHit) => void;
 }
 
-const formatDate = (updatedAt: number): string => {
-  const ms = updatedAt > 1e12 ? updatedAt : updatedAt * 1000;
-  return new Date(ms).toLocaleString();
-};
+const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-const snippetParts = (snippet: string): React.ReactNode[] =>
-  snippet.split(/[\u0001\u0002]/).map((part, index) =>
-    index % 2 === 1 ? (
-      <mark key={index} className={styles.hit}>
-        {part}
-      </mark>
-    ) : (
-      part
-    )
-  );
+const matchesTitle = (title: string, query: string): boolean => {
+  const folded = fold(title);
+  return fold(query).split(/\s+/).every((word) => folded.includes(word));
+};
 
 const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
   const [entries, setEntries] = React.useState<ChatHistoryEntry[] | null>(null);
@@ -39,7 +30,6 @@ const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
   const [hits, setHits] = React.useState<ChatSearchHit[] | null>(null);
   const [searchError, setSearchError] = React.useState<string | null>(null);
   const reqIdRef = React.useRef(0);
-  const searchable = onOpenHit !== undefined;
 
   React.useEffect(() => {
     getChatHistory(cwd)
@@ -48,9 +38,9 @@ const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
   }, [cwd]);
 
   React.useEffect(() => {
-    if (!searchable) return;
     const q = query.trim();
     if (!q) {
+      reqIdRef.current++;
       setHits(null);
       setSearchError(null);
       return;
@@ -71,7 +61,7 @@ const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
         });
     }, 150);
     return () => clearTimeout(timer);
-  }, [query, scope, cwd, searchable]);
+  }, [query, scope, cwd]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -83,73 +73,71 @@ const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
 
   const stop = (e: React.MouseEvent) => e.stopPropagation();
 
-  const searching = searchable && query.trim() !== '';
+  const showFolder = () => setScope('cwd');
+  const showAll = () => setScope('all');
+
+  const term = query.trim();
+  const visible = term ? entries?.filter((entry) => matchesTitle(entry.title, term)) : entries;
 
   return (
     <div className={styles.overlay} onKeyDown={onKeyDown} onClick={onClose}>
-      <ScrollArea className={styles.panel} onClick={stop}>
+      <div className={styles.panel} onClick={stop}>
         <div className={styles.header}>Past sessions</div>
-        {searchable && (
-          <div className={styles.searchRow}>
-            <input
-              className={styles.searchInput}
-              placeholder="Search messages..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              autoFocus
-              spellCheck={false}
+        <div className={styles.searchRow}>
+          <input
+            className={styles.searchInput}
+            placeholder="Search sessions and messages..."
+            aria-label="Search sessions and messages"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+            spellCheck={false}
+          />
+          {term && (
+            <>
+              <button type="button" className={`${styles.scope}${scope === 'cwd' ? ` ${styles.scopeOn}` : ''}`} onClick={showFolder}>
+                Folder
+              </button>
+              <button type="button" className={`${styles.scope}${scope === 'all' ? ` ${styles.scopeOn}` : ''}`} onClick={showAll}>
+                All
+              </button>
+            </>
+          )}
+        </div>
+        <ScrollArea className={styles.list}>
+          {term && <div className={styles.section}>Sessions</div>}
+          {error && <div className={styles.error}>{error}</div>}
+          {!error && entries === null && <div className={styles.dim}>Loading...</div>}
+          {visible?.length === 0 && <div className={styles.dim}>{term ? 'No matching sessions' : 'No past sessions'}</div>}
+          {visible?.map((entry) => (
+            <HistoryRow
+              key={entry.providerSessionId}
+              at={entry.updatedAt}
+              title={entry.title}
+              provider={entry.provider}
+              onClick={() => onPick(entry)}
             />
-            <button type="button" className={`${styles.scope}${scope === 'cwd' ? ` ${styles.scopeOn}` : ''}`} onClick={() => setScope('cwd')}>
-              Folder
-            </button>
-            <button type="button" className={`${styles.scope}${scope === 'all' ? ` ${styles.scopeOn}` : ''}`} onClick={() => setScope('all')}>
-              All
-            </button>
-          </div>
-        )}
-        {searching ? (
-          <>
-            {searchError && <div className={styles.error}>{searchError}</div>}
-            {!searchError && hits === null && <div className={styles.dim}>Searching...</div>}
-            {hits?.length === 0 && <div className={styles.dim}>No results</div>}
-            {hits?.map((hit) => {
-              const Icon = PROVIDER_ICON[hit.provider];
-              return (
-                <button type="button" key={`${hit.sessionId}:${hit.seq}`} className={styles.item} onClick={() => onOpenHit?.(hit)}>
-                  <span className={styles.icon}>
-                    <Icon size={14} />
-                  </span>
-                  <span className={styles.hitBody}>
-                    <span className={styles.title}>{hit.title}</span>
-                    <span className={styles.snippet}>{snippetParts(hit.snippet)}</span>
-                  </span>
-                  <span className={styles.meta}>{PROVIDER_LABEL[hit.provider]}</span>
-                  <span className={styles.date}>{formatDate(hit.at)}</span>
-                </button>
-              );
-            })}
-          </>
-        ) : (
-          <>
-            {error && <div className={styles.error}>{error}</div>}
-            {!error && entries === null && <div className={styles.dim}>Loading...</div>}
-            {entries?.length === 0 && <div className={styles.dim}>No past sessions</div>}
-            {entries?.map((entry) => {
-              const Icon = PROVIDER_ICON[entry.provider];
-              return (
-                <button type="button" key={entry.providerSessionId} className={styles.item} onClick={() => onPick(entry)}>
-                  <span className={styles.icon}>
-                    <Icon size={14} />
-                  </span>
-                  <span className={styles.title}>{entry.title}</span>
-                  <span className={styles.meta}>{PROVIDER_LABEL[entry.provider]}</span>
-                  <span className={styles.date}>{formatDate(entry.updatedAt)}</span>
-                </button>
-              );
-            })}
-          </>
-        )}
-      </ScrollArea>
+          ))}
+          {term && (
+            <>
+              <div className={styles.section}>Messages</div>
+              {searchError && <div className={styles.error}>{searchError}</div>}
+              {!searchError && hits === null && <div className={styles.dim}>Searching...</div>}
+              {hits?.length === 0 && <div className={styles.dim}>No matching messages</div>}
+              {hits?.map((hit) => (
+                <HistoryRow
+                  key={`${hit.sessionId}:${hit.seq}`}
+                  at={hit.at}
+                  title={hit.title}
+                  snippet={hit.snippet}
+                  provider={hit.provider}
+                  onClick={() => onOpenHit(hit)}
+                />
+              ))}
+            </>
+          )}
+        </ScrollArea>
+      </div>
     </div>
   );
 };
