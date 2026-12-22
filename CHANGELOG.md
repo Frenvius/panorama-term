@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.0]
+
+### Added
+- Focus mode: a home screen to start a chat, open a terminal or add a project folder. The new chat button opens it.
+- Orchestration: archived boards are listed on the board and can be restored.
+- Side panels: switching tabs now slides the active indicator and the panel content, and respects the system reduced motion setting.
+
+### Changed
+- New installs start in Focus mode. Existing installs keep their current mode.
+- New projects always have a folder. Frames without one are now called groups.
+- Projects panel: one button to add a project, with the search field beside the actions.
+- Side panels: more compact headers, with matching heights and spacing for filters, buttons and tabs.
+- Orchestration: old boards are archived and kept, unless you set a deletion limit.
+
+### Removed
+- Persistent agents.
+
+### Fixed
+- Chat tiles: chats keep running when the background service restarts.
+- Chat tiles: the context bar stays up to date during a turn and after compacting.
+- The searchable model dropdown opens and positions correctly.
+- Orchestration: uncommitted or unintegrated worker changes are never lost during cleanup.
+- Orchestration: retries, usage limits and integrations no longer leave a board stuck, and idle workers wake up when they have messages.
+- Orchestration: messages are never typed into an open permission prompt or Codex prompt.
+- Orchestration: boards stay live without switching between them.
+
 ## [0.5.3]
 
 ### Added
