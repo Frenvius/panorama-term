@@ -3,12 +3,15 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 
+// Lets drivers derive serde without a Cargo.lock change, which would restart the host and end every terminal.
+pub use serde;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 mod handoff;
 mod judge;
+pub mod relay;
 mod store;
 mod transition;
 pub use judge::{JudgeRequest, PermissionJudge, Verdict, cli_mode};
@@ -427,7 +430,15 @@ pub enum SessionEvent {
     QuestionResolved {
         request_id: String,
     },
+    // Internal: everything before it can be stored, and `state` rebuilds the driver from there.
+    #[serde(skip)]
+    RelayCursor {
+        seq: u64,
+        state: Value,
+    },
 }
+
+pub type CommitCursor = std::sync::Arc<dyn Fn(u64, Value) + Send + Sync>;
 
 impl SessionEvent {
     pub fn absorb_reasoning(&mut self, next: &SessionEvent) -> bool {
@@ -494,13 +505,13 @@ impl Effort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkSpec {
     pub thread_id: String,
     pub turn_count: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StartRequest {
     pub cwd: PathBuf,
     pub model: Option<String>,
@@ -508,19 +519,20 @@ pub struct StartRequest {
     pub effort: Option<Effort>,
     pub permission_mode: PermissionMode,
     pub fast: bool,
+    #[serde(skip)]
     pub env: Vec<(OsString, OsString)>,
     pub append_system_prompt: Option<String>,
     pub fork: Option<ForkSpec>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserInput {
     pub text: String,
     pub images: Vec<PathBuf>,
     pub selection: TurnSelection,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnSelection {
     pub model: Option<String>,
     pub effort: Option<Effort>,
@@ -528,7 +540,7 @@ pub struct TurnSelection {
     pub fast: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnRequest {
     pub text: String,
     pub images: Vec<PathBuf>,
@@ -632,11 +644,12 @@ pub struct DriverSession {
     commands: Sender<DriverCommand>,
     pinned_model: Option<String>,
     judge: Option<judge::JudgeHandle>,
+    pub commit_cursor: Option<CommitCursor>,
 }
 
 impl DriverSession {
     pub fn new(events: Receiver<SessionEvent>, commands: Sender<DriverCommand>) -> Self {
-        Self { events, commands, pinned_model: None, judge: None }
+        Self { events, commands, pinned_model: None, judge: None, commit_cursor: None }
     }
 
     // Every turn carries this model instead of the picked one, so the driver never asks the CLI to switch.

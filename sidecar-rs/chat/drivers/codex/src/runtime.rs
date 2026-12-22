@@ -4,7 +4,10 @@ use std::process::{Child, ChildStderr, ChildStdout, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
-use serde::Deserialize;
+use chat_session::relay::{
+    self, CursorTracker, Reattached, RelayClient, RelayExit, RelayLaunch, RelayTarget, RelayedProcess, read_bounded_line,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use chat_session::{
     CompactionTrigger, Driver, DriverCommand, DriverError, DriverSession, ForkSpec,
@@ -40,6 +43,24 @@ impl CodexDriver {
             program: program.into(),
         }
     }
+
+    // The app-server runs under a relay process, so it outlives this process and `reattach` can pick it up again.
+    pub fn start_relayed(&self, request: StartRequest, target: RelayTarget) -> Result<DriverSession, DriverError> {
+        let client = relay::launch(RelayLaunch {
+            target,
+            program: chat_process::resolve_program(&self.program).unwrap_or_else(|| self.program.clone().into()),
+            args: vec!["app-server".to_string()],
+            cwd: request.cwd.clone(),
+            env: request.env.clone(),
+            strip_env: Vec::new(),
+        })
+        .map_err(|err| DriverError::Unavailable(format!("failed to spawn {}: {err}", self.program)))?;
+        run_relayed(client, DriverState::new(request), false)
+    }
+
+    pub fn reattach(record: &std::path::Path) -> Result<Reattached, DriverError> {
+        reattach(record)
+    }
 }
 
 impl Default for CodexDriver {
@@ -65,8 +86,15 @@ impl From<ExitStatus> for ExitResult {
     }
 }
 
+impl From<RelayExit> for ExitResult {
+    fn from(exit: RelayExit) -> Self {
+        Self { success: exit.success, code: exit.code, description: exit.description }
+    }
+}
+
 enum ChildProcess {
     Real(Child),
+    Relayed(RelayedProcess),
     #[cfg(test)]
     Fake(tests::FakeProcess),
 }
@@ -75,6 +103,7 @@ impl ChildProcess {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitResult>> {
         match self {
             Self::Real(child) => child.try_wait().map(|status| status.map(ExitResult::from)),
+            Self::Relayed(relayed) => Ok(relayed.exit().map(ExitResult::from)),
             #[cfg(test)]
             Self::Fake(fake) => fake.try_wait(),
         }
@@ -83,6 +112,7 @@ impl ChildProcess {
     fn kill(&mut self) -> std::io::Result<()> {
         match self {
             Self::Real(child) => child.kill(),
+            Self::Relayed(relayed) => relayed.handle.kill(),
             #[cfg(test)]
             Self::Fake(fake) => fake.kill(),
         }
@@ -91,8 +121,25 @@ impl ChildProcess {
     fn wait(&mut self) -> std::io::Result<ExitResult> {
         match self {
             Self::Real(child) => child.wait().map(ExitResult::from),
+            Self::Relayed(relayed) => relayed.wait().map(ExitResult::from),
             #[cfg(test)]
             Self::Fake(fake) => fake.wait(),
+        }
+    }
+}
+
+impl ChildProcess {
+    fn relayed_stderr(&self) -> Option<String> {
+        match self {
+            Self::Relayed(relayed) => relayed.stderr(),
+            _ => None,
+        }
+    }
+
+    // The relay keeps an exited program's last output until someone has taken it.
+    fn release(&self) {
+        if let Self::Relayed(relayed) = self {
+            let _ = relayed.handle.release();
         }
     }
 }
@@ -101,8 +148,6 @@ fn kill_and_reap(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
-
-use chat_process::read_bounded_line;
 
 impl Driver for CodexDriver {
     fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError> {
@@ -175,8 +220,49 @@ impl Driver for CodexDriver {
     }
 }
 
+fn run_relayed(client: RelayClient, state: DriverState, restored: bool) -> Result<DriverSession, DriverError> {
+    let (event_tx, event_rx) = mpsc::channel();
+    let (command_tx, command_rx) = mpsc::channel();
+    let (internal_tx, internal_rx) = mpsc::channel();
+    let handle = client.handle.clone();
+    if let Err(err) = spawn_command_forwarder(command_rx, internal_tx.clone()) {
+        let _ = handle.kill();
+        return Err(err);
+    }
+    let process =
+        RelayedProcess::follow(client, internal_tx, InternalEvent::RelayLine, InternalEvent::StdoutClosed);
+    let config = CoordinatorConfig { event_tx, request: state.request.clone() };
+    let mut coordinator = CodexCoordinator::new(ChildProcess::Relayed(process), handle.input(), None, config);
+    coordinator.state = state;
+    coordinator.cursor = CursorTracker::enabled();
+    let spawned = thread::Builder::new()
+        .name("codex-coordinator".to_string())
+        .spawn(move || if restored { coordinator.serve(internal_rx) } else { coordinator.run(internal_rx) });
+    if let Err(err) = spawned {
+        let _ = handle.kill();
+        return Err(DriverError::Unavailable(format!("failed to spawn codex coordinator thread: {err}")));
+    }
+    Ok(DriverSession::new(event_rx, command_tx).committing_to(handle))
+}
+
+fn reattach(record: &std::path::Path) -> Result<Reattached, DriverError> {
+    let (client, state) = relay::attach_with_state::<DriverState>(record)?;
+    let Some(mut state) = state else {
+        let _ = client.handle.kill();
+        return Err(DriverError::Unavailable("the previous process left before the handshake".to_string()));
+    };
+    // requests written after the last cursor already used the next few ids
+    state.next_request_id += REATTACH_REQUEST_GAP;
+    let busy = state.busy();
+    let awaiting_answer = state.awaiting_answer();
+    let awaiting_permission = awaiting_answer || state.awaiting_permission();
+    let session = run_relayed(client, state, true)?;
+    Ok(Reattached { session, busy, awaiting_permission, awaiting_answer })
+}
+
 enum InternalEvent {
     StdoutLine(String),
+    RelayLine(u64, String),
     StdoutReadError(String),
     StderrReadError(String),
     StdoutClosed,
@@ -285,11 +371,11 @@ enum CorrelationOutcome {
     Stop,
 }
 
-struct CodexCoordinator<W: Write> {
-    child: ChildProcess,
-    stdin: Option<W>,
-    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
-    event_tx: Sender<SessionEvent>,
+const REATTACH_REQUEST_GAP: i64 = 1000;
+
+// What a new process needs to continue a running conversation from the relay's cursor.
+#[derive(Serialize, Deserialize)]
+struct DriverState {
     request: StartRequest,
     translator: TranslatorState,
     next_request_id: i64,
@@ -305,8 +391,6 @@ struct CodexCoordinator<W: Write> {
     queued_inputs: VecDeque<UserInput>,
     ready: bool,
     turn_in_flight: bool,
-    stdout_closed: bool,
-    shutting_down: bool,
     rollback_request_id: Option<i64>,
     rollback_turn_index: usize,
     rollback_phase: u8,
@@ -316,21 +400,11 @@ struct CodexCoordinator<W: Write> {
     compact_request_id: Option<i64>,
 }
 
-impl<W: Write> CodexCoordinator<W> {
-    fn new(
-        child: ChildProcess,
-        stdin: W,
-        stderr_handle: Option<JoinHandle<VecDeque<String>>>,
-        config: CoordinatorConfig,
-    ) -> Self {
-        let translator = TranslatorState::new(config.request.permission_mode);
+impl DriverState {
+    fn new(request: StartRequest) -> Self {
         Self {
-            child,
-            stdin: Some(stdin),
-            stderr_handle,
-            event_tx: config.event_tx,
-            request: config.request,
-            translator,
+            translator: TranslatorState::new(request.permission_mode),
+            request,
             next_request_id: 1,
             init_request_id: None,
             thread_request_id: None,
@@ -344,8 +418,6 @@ impl<W: Write> CodexCoordinator<W> {
             queued_inputs: VecDeque::new(),
             ready: false,
             turn_in_flight: false,
-            stdout_closed: false,
-            shutting_down: false,
             rollback_request_id: None,
             rollback_turn_index: 0,
             rollback_phase: 0,
@@ -356,17 +428,74 @@ impl<W: Write> CodexCoordinator<W> {
         }
     }
 
+    fn busy(&self) -> bool {
+        self.turn_in_flight || self.translator.active_turn_id().is_some() || !self.queued_inputs.is_empty()
+    }
+
+    fn awaiting_permission(&self) -> bool {
+        !self.pending_approvals.is_empty()
+    }
+
+    fn awaiting_answer(&self) -> bool {
+        !self.pending_questions.is_empty()
+    }
+}
+
+struct CodexCoordinator<W: Write> {
+    child: ChildProcess,
+    stdin: Option<W>,
+    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+    event_tx: Sender<SessionEvent>,
+    state: DriverState,
+    cursor: CursorTracker,
+    stdout_closed: bool,
+    shutting_down: bool,
+}
+
+impl<W: Write> CodexCoordinator<W> {
+    fn new(
+        child: ChildProcess,
+        stdin: W,
+        stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+        config: CoordinatorConfig,
+    ) -> Self {
+        Self {
+            child,
+            stdin: Some(stdin),
+            stderr_handle,
+            event_tx: config.event_tx,
+            state: DriverState::new(config.request),
+            cursor: CursorTracker::default(),
+            stdout_closed: false,
+            shutting_down: false,
+        }
+    }
+
     fn run(mut self, rx: Receiver<InternalEvent>) {
         let init_id = self.alloc_id();
-        self.init_request_id = Some(init_id);
+        self.state.init_request_id = Some(init_id);
         if let Err(err) = self.write_json(&initialize_request(init_id)) {
             self.fail(err);
             self.finish();
             return;
         }
 
-        while let Ok(event) = rx.recv() {
+        self.serve(rx);
+    }
+
+    fn serve(mut self, rx: Receiver<InternalEvent>) {
+        loop {
+            if let Some(cursor) = self.cursor.take(&self.state) {
+                let _ = self.event_tx.send(cursor);
+            }
+            let Ok(event) = rx.recv() else { break };
             match event {
+                InternalEvent::RelayLine(seq, line) => {
+                    self.cursor.received(seq);
+                    if !self.handle_stdout_line(&line) {
+                        break;
+                    }
+                }
                 InternalEvent::StdoutLine(line) => {
                     if !self.handle_stdout_line(&line) {
                         break;
@@ -385,6 +514,7 @@ impl<W: Write> CodexCoordinator<W> {
                     break;
                 }
                 InternalEvent::Command(command) => {
+                    self.cursor.mark();
                     if !self.handle_command(command) {
                         break;
                     }
@@ -400,8 +530,8 @@ impl<W: Write> CodexCoordinator<W> {
     }
 
     fn alloc_id(&mut self) -> i64 {
-        let id = self.next_request_id;
-        self.next_request_id += 1;
+        let id = self.state.next_request_id;
+        self.state.next_request_id += 1;
         id
     }
 
@@ -411,12 +541,14 @@ impl<W: Write> CodexCoordinator<W> {
         };
         let encoded = serde_json::to_string(value)
             .map_err(|err| format!("failed to serialize codex message: {err}"))?;
+        self.cursor.mark();
         writeln!(stdin, "{encoded}")
             .and_then(|()| stdin.flush())
             .map_err(|err| format!("failed to write to codex stdin: {err}"))
     }
 
     fn emit(&mut self, event: SessionEvent) -> bool {
+        self.cursor.mark_for(&event);
         if self.event_tx.send(event).is_err() {
             self.shutting_down = true;
             return false;
@@ -440,7 +572,7 @@ impl<W: Write> CodexCoordinator<W> {
     }
 
     fn continue_rollback(&mut self, result: &Value) -> CorrelationOutcome {
-        let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+        let Some(thread_id) = self.state.translator.thread_id().map(str::to_string) else {
             return CorrelationOutcome::Continue;
         };
         let turn_ids: Vec<String> = result
@@ -453,11 +585,11 @@ impl<W: Write> CodexCoordinator<W> {
                     .collect()
             })
             .unwrap_or_default();
-        let Some(before_turn_id) = turn_ids.get(self.rollback_turn_index).cloned() else {
+        let Some(before_turn_id) = turn_ids.get(self.state.rollback_turn_index).cloned() else {
             let _ = self.emit(SessionEvent::Error {
                 message: format!(
                     "codex rollback failed: no turn at index {}",
-                    self.rollback_turn_index
+                    self.state.rollback_turn_index
                 ),
                 class: None,
                 resets_at: None,
@@ -465,25 +597,25 @@ impl<W: Write> CodexCoordinator<W> {
             return CorrelationOutcome::Continue;
         };
         let id = self.alloc_id();
-        self.rollback_request_id = Some(id);
-        self.rollback_phase = 1;
+        self.state.rollback_request_id = Some(id);
+        self.state.rollback_phase = 1;
         if let Err(err) = self.write_json(&thread_revert_request(id, &thread_id, &before_turn_id)) {
-            self.rollback_request_id = None;
-            self.rollback_phase = 0;
+            self.state.rollback_request_id = None;
+            self.state.rollback_phase = 0;
             let _ = self.fail(format!("failed to write codex revert request: {err}"));
         }
         CorrelationOutcome::Continue
     }
 
     fn send_interrupt(&mut self, turn_id: &str) -> bool {
-        let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+        let Some(thread_id) = self.state.translator.thread_id().map(str::to_string) else {
             return true;
         };
         let id = self.alloc_id();
         if let Err(err) = self.write_json(&turn_interrupt_request(id, &thread_id, turn_id)) {
             return self.fail(err);
         }
-        self.interrupt_request_id = Some(id);
+        self.state.interrupt_request_id = Some(id);
         true
     }
 
@@ -521,23 +653,23 @@ impl<W: Write> CodexCoordinator<W> {
             _ => None,
         };
         let duplicate_interrupted_completion = completed_turn_id.is_some()
-            && self.interrupted_turn_id.as_deref() == completed_turn_id.as_deref();
+            && self.state.interrupted_turn_id.as_deref() == completed_turn_id.as_deref();
         if duplicate_interrupted_completion {
-            self.interrupted_turn_id = None;
+            self.state.interrupted_turn_id = None;
         }
 
-        let output = translate_message(&message, &mut self.translator);
+        let output = translate_message(&message, &mut self.state.translator);
         for response in &output.auto_responses {
             if let Err(err) = self.write_json(response) {
                 return self.fail(err);
             }
         }
         if let Some(pending) = output.pending_approval {
-            self.pending_approvals
+            self.state.pending_approvals
                 .insert(pending.request_id, pending.rpc_id);
         }
         if let Some(pending) = output.pending_question {
-            self.pending_questions.insert(pending.request_id.clone(), pending);
+            self.state.pending_questions.insert(pending.request_id.clone(), pending);
         }
         for event in output.events {
             if duplicate_interrupted_completion
@@ -552,19 +684,19 @@ impl<W: Write> CodexCoordinator<W> {
                 return false;
             }
         }
-        if self.interrupt_pending
-            && let Some(turn_id) = self.translator.active_turn_id().map(str::to_string)
+        if self.state.interrupt_pending
+            && let Some(turn_id) = self.state.translator.active_turn_id().map(str::to_string)
         {
-            self.interrupt_pending = false;
+            self.state.interrupt_pending = false;
             if !self.send_interrupt(&turn_id) {
                 return false;
             }
         }
         if output.turn_finished && !duplicate_interrupted_completion {
-            self.turn_in_flight = false;
-            self.active_turn_request_id = None;
-            self.interrupt_pending = false;
-            self.pending_approvals.clear();
+            self.state.turn_in_flight = false;
+            self.state.active_turn_request_id = None;
+            self.state.interrupt_pending = false;
+            self.state.pending_approvals.clear();
             if !self.cancel_pending_questions() {
                 return false;
             }
@@ -582,64 +714,64 @@ impl<W: Write> CodexCoordinator<W> {
                 id: RequestId::Number(id),
                 result,
             } => {
-                if self.init_request_id == Some(*id) {
-                    self.init_request_id = None;
+                if self.state.init_request_id == Some(*id) {
+                    self.state.init_request_id = None;
                     return if self.send_initialized_and_thread() {
                         CorrelationOutcome::Continue
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.thread_request_id == Some(*id) {
-                    self.thread_request_id = None;
+                if self.state.thread_request_id == Some(*id) {
+                    self.state.thread_request_id = None;
                     return if self.handle_thread_response(result) {
                         CorrelationOutcome::Continue
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.fork_turns_request_id == Some(*id) {
-                    self.fork_turns_request_id = None;
+                if self.state.fork_turns_request_id == Some(*id) {
+                    self.state.fork_turns_request_id = None;
                     return self.start_fork_from_turns(result);
                 }
-                if self.fork_request_id == Some(*id) {
-                    self.fork_request_id = None;
+                if self.state.fork_request_id == Some(*id) {
+                    self.state.fork_request_id = None;
                     return if self.handle_thread_response(result) {
                         CorrelationOutcome::Continue
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.compact_request_id == Some(*id) {
-                    self.compact_request_id = None;
+                if self.state.compact_request_id == Some(*id) {
+                    self.state.compact_request_id = None;
                     return CorrelationOutcome::Continue;
                 }
-                if self.interrupt_request_id == Some(*id) {
-                    self.interrupt_request_id = None;
-                    self.interrupt_pending = false;
-                    if self.turn_in_flight {
-                        self.interrupted_turn_id =
-                            self.translator.active_turn_id().map(str::to_string);
-                        self.turn_in_flight = false;
-                        self.active_turn_request_id = None;
-                        self.pending_approvals.clear();
-                        self.pending_questions.clear();
+                if self.state.interrupt_request_id == Some(*id) {
+                    self.state.interrupt_request_id = None;
+                    self.state.interrupt_pending = false;
+                    if self.state.turn_in_flight {
+                        self.state.interrupted_turn_id =
+                            self.state.translator.active_turn_id().map(str::to_string);
+                        self.state.turn_in_flight = false;
+                        self.state.active_turn_request_id = None;
+                        self.state.pending_approvals.clear();
+                        self.state.pending_questions.clear();
                         if !self.emit(SessionEvent::TurnInterrupted) {
                             return CorrelationOutcome::Stop;
                         }
                         return CorrelationOutcome::RetryNextTurn;
                     }
                 }
-                if self.rollback_request_id == Some(*id) {
-                    self.rollback_request_id = None;
-                    if self.rollback_phase == 0 {
+                if self.state.rollback_request_id == Some(*id) {
+                    self.state.rollback_request_id = None;
+                    if self.state.rollback_phase == 0 {
                         return self.continue_rollback(result);
                     }
-                    self.rollback_phase = 0;
+                    self.state.rollback_phase = 0;
                     return CorrelationOutcome::Continue;
                 }
-                if self.steer_request_id == Some(*id) {
-                    self.steer_request_id = None;
+                if self.state.steer_request_id == Some(*id) {
+                    self.state.steer_request_id = None;
                 }
                 CorrelationOutcome::Continue
             }
@@ -647,60 +779,60 @@ impl<W: Write> CodexCoordinator<W> {
                 id: RequestId::Number(id),
                 error,
             } => {
-                if self.init_request_id == Some(*id) {
-                    self.init_request_id = None;
+                if self.state.init_request_id == Some(*id) {
+                    self.state.init_request_id = None;
                     self.fail(format!(
                         "codex initialize failed ({}): {}",
                         error.code, error.message
                     ));
                     return CorrelationOutcome::Stop;
                 }
-                if self.thread_request_id == Some(*id) {
-                    self.thread_request_id = None;
+                if self.state.thread_request_id == Some(*id) {
+                    self.state.thread_request_id = None;
                     self.fail(format!(
                         "codex thread start failed ({}): {}",
                         error.code, error.message
                     ));
                     return CorrelationOutcome::Stop;
                 }
-                if self.fork_turns_request_id == Some(*id) || self.fork_request_id == Some(*id) {
-                    self.fork_turns_request_id = None;
-                    self.fork_request_id = None;
-                    self.fork_spec = None;
+                if self.state.fork_turns_request_id == Some(*id) || self.state.fork_request_id == Some(*id) {
+                    self.state.fork_turns_request_id = None;
+                    self.state.fork_request_id = None;
+                    self.state.fork_spec = None;
                     self.fail(format!(
                         "codex fork failed ({}): {}",
                         error.code, error.message
                     ));
                     return CorrelationOutcome::Stop;
                 }
-                if self.compact_request_id == Some(*id) {
-                    self.compact_request_id = None;
+                if self.state.compact_request_id == Some(*id) {
+                    self.state.compact_request_id = None;
                     self.fail(format!(
                         "codex compaction failed ({}): {}",
                         error.code, error.message
                     ));
                     return CorrelationOutcome::Continue;
                 }
-                if self.active_turn_request_id == Some(*id) {
-                    self.active_turn_request_id = None;
-                    self.turn_in_flight = false;
-                    self.interrupt_pending = false;
-                    self.pending_approvals.clear();
-                    self.pending_questions.clear();
+                if self.state.active_turn_request_id == Some(*id) {
+                    self.state.active_turn_request_id = None;
+                    self.state.turn_in_flight = false;
+                    self.state.interrupt_pending = false;
+                    self.state.pending_approvals.clear();
+                    self.state.pending_questions.clear();
                     return CorrelationOutcome::RetryNextTurn;
                 }
-                if self.interrupt_request_id == Some(*id) {
-                    self.interrupt_request_id = None;
-                    self.interrupt_pending = false;
-                    self.turn_in_flight = false;
-                    self.active_turn_request_id = None;
-                    self.pending_approvals.clear();
-                    self.pending_questions.clear();
+                if self.state.interrupt_request_id == Some(*id) {
+                    self.state.interrupt_request_id = None;
+                    self.state.interrupt_pending = false;
+                    self.state.turn_in_flight = false;
+                    self.state.active_turn_request_id = None;
+                    self.state.pending_approvals.clear();
+                    self.state.pending_questions.clear();
                     return CorrelationOutcome::RetryNextTurn;
                 }
-                if self.rollback_request_id == Some(*id) {
-                    self.rollback_request_id = None;
-                    self.rollback_phase = 0;
+                if self.state.rollback_request_id == Some(*id) {
+                    self.state.rollback_request_id = None;
+                    self.state.rollback_phase = 0;
                     let _ = self.emit(SessionEvent::Error {
                         message: format!(
                             "codex rollback failed ({}): {}",
@@ -711,8 +843,8 @@ impl<W: Write> CodexCoordinator<W> {
                     });
                     return CorrelationOutcome::Continue;
                 }
-                if self.steer_request_id == Some(*id) {
-                    self.steer_request_id = None;
+                if self.state.steer_request_id == Some(*id) {
+                    self.state.steer_request_id = None;
                     self.fail(format!(
                         "codex steer failed ({}): {}",
                         error.code, error.message
@@ -729,27 +861,27 @@ impl<W: Write> CodexCoordinator<W> {
         if let Err(err) = self.write_json(&initialized_notification()) {
             return self.fail(err);
         }
-        if let Some(fork) = self.request.fork.take() {
+        if let Some(fork) = self.state.request.fork.take() {
             let turns_id = self.alloc_id();
-            self.fork_spec = Some(fork);
-            self.fork_turns_request_id = Some(turns_id);
+            self.state.fork_spec = Some(fork);
+            self.state.fork_turns_request_id = Some(turns_id);
             let thread_id = self
-                .fork_spec
+                .state.fork_spec
                 .as_ref()
                 .map(|fork| fork.thread_id.clone())
                 .unwrap_or_default();
             if let Err(err) = self.write_json(&thread_turns_list_request(turns_id, &thread_id)) {
-                self.fork_spec = None;
-                self.fork_turns_request_id = None;
+                self.state.fork_spec = None;
+                self.state.fork_turns_request_id = None;
                 return self.fail(err);
             }
             return true;
         }
         let thread_req_id = self.alloc_id();
-        self.thread_request_id = Some(thread_req_id);
-        let payload = match self.request.resume.as_deref() {
-            Some(thread_id) => thread_resume_request(thread_req_id, thread_id, &self.request),
-            None => thread_start_request(thread_req_id, &self.request),
+        self.state.thread_request_id = Some(thread_req_id);
+        let payload = match self.state.request.resume.as_deref() {
+            Some(thread_id) => thread_resume_request(thread_req_id, thread_id, &self.state.request),
+            None => thread_start_request(thread_req_id, &self.state.request),
         };
         if let Err(err) = self.write_json(&payload) {
             return self.fail(err);
@@ -758,7 +890,7 @@ impl<W: Write> CodexCoordinator<W> {
     }
 
     fn start_fork_from_turns(&mut self, result: &Value) -> CorrelationOutcome {
-        let Some(fork) = self.fork_spec.take() else {
+        let Some(fork) = self.state.fork_spec.take() else {
             return CorrelationOutcome::Continue;
         };
         let turn_ids: Vec<String> = result
@@ -780,9 +912,9 @@ impl<W: Write> CodexCoordinator<W> {
                 .or_else(|| turn_ids.last().cloned())
         };
         let id = self.alloc_id();
-        self.fork_request_id = Some(id);
+        self.state.fork_request_id = Some(id);
         if let Err(err) = self.write_json(&thread_fork_request(id, &fork.thread_id, last_turn_id.as_deref())) {
-            self.fork_request_id = None;
+            self.state.fork_request_id = None;
             self.fail(err);
             return CorrelationOutcome::Stop;
         }
@@ -800,13 +932,13 @@ impl<W: Write> CodexCoordinator<W> {
             return self.fail("invalid codex thread response: empty thread id".to_string());
         }
         if let Some(event) = self
-            .translator
+            .state.translator
             .record_thread_started(parsed.thread.id, parsed.model)
             && !self.emit(event)
         {
             return false;
         }
-        self.ready = true;
+        self.state.ready = true;
         self.maybe_start_next_turn()
     }
 
@@ -823,7 +955,7 @@ impl<W: Write> CodexCoordinator<W> {
                 }) {
                     return false;
                 }
-                self.queued_inputs.push_back(input);
+                self.state.queued_inputs.push_back(input);
                 self.maybe_start_next_turn()
             }
             DriverCommand::Steer(input) => {
@@ -837,10 +969,10 @@ impl<W: Write> CodexCoordinator<W> {
                 }) {
                     return false;
                 }
-                let active = if self.turn_in_flight {
+                let active = if self.state.turn_in_flight {
                     match (
-                        self.translator.thread_id().map(str::to_string),
-                        self.translator.active_turn_id().map(str::to_string),
+                        self.state.translator.thread_id().map(str::to_string),
+                        self.state.translator.active_turn_id().map(str::to_string),
                     ) {
                         (Some(thread_id), Some(turn_id)) => Some((thread_id, turn_id)),
                         _ => None,
@@ -850,7 +982,7 @@ impl<W: Write> CodexCoordinator<W> {
                 };
                 if let Some((thread_id, turn_id)) = active {
                     let id = self.alloc_id();
-                    self.steer_request_id = Some(id);
+                    self.state.steer_request_id = Some(id);
                     if let Err(err) =
                         self.write_json(&turn_steer_request(id, &thread_id, &input, &turn_id))
                     {
@@ -858,22 +990,22 @@ impl<W: Write> CodexCoordinator<W> {
                     }
                     return true;
                 }
-                self.queued_inputs.push_back(input);
+                self.state.queued_inputs.push_back(input);
                 self.maybe_start_next_turn()
             }
             DriverCommand::Interrupt => {
-                self.queued_inputs.clear();
-                self.pending_approvals.clear();
+                self.state.queued_inputs.clear();
+                self.state.pending_approvals.clear();
                 if !self.cancel_pending_questions() {
                     return false;
                 }
-                if !self.turn_in_flight {
+                if !self.state.turn_in_flight {
                     return true;
                 }
-                if let Some(turn_id) = self.translator.active_turn_id().map(str::to_string) {
+                if let Some(turn_id) = self.state.translator.active_turn_id().map(str::to_string) {
                     return self.send_interrupt(&turn_id);
                 }
-                self.interrupt_pending = true;
+                self.state.interrupt_pending = true;
                 true
             }
             DriverCommand::ResolvePermission {
@@ -882,7 +1014,7 @@ impl<W: Write> CodexCoordinator<W> {
                 mode,
                 message: _,
             } => {
-                let Some(rpc_id) = self.pending_approvals.get(&request_id).cloned() else {
+                let Some(rpc_id) = self.state.pending_approvals.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown permission request: {request_id}"),
                         class: None,
@@ -897,11 +1029,11 @@ impl<W: Write> CodexCoordinator<W> {
                     });
                     return false;
                 }
-                self.pending_approvals.remove(&request_id);
+                self.state.pending_approvals.remove(&request_id);
                 if decision != PermissionDecision::Deny
                     && let Some(mode) = mode
                 {
-                    self.translator.set_permission_mode(mode);
+                    self.state.translator.set_permission_mode(mode);
                 }
                 self.emit(SessionEvent::PermissionResolved {
                     request_id,
@@ -909,7 +1041,7 @@ impl<W: Write> CodexCoordinator<W> {
                 })
             }
             DriverCommand::AnswerQuestion { request_id, answers } => {
-                let Some(pending) = self.pending_questions.get(&request_id).cloned() else {
+                let Some(pending) = self.state.pending_questions.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown question request: {request_id}"),
                         class: None,
@@ -934,7 +1066,7 @@ impl<W: Write> CodexCoordinator<W> {
                     self.emit(SessionEvent::QuestionResolved { request_id });
                     return false;
                 }
-                self.pending_questions.remove(&request_id);
+                self.state.pending_questions.remove(&request_id);
                 self.emit(SessionEvent::QuestionResolved { request_id })
             }
             DriverCommand::Shutdown => {
@@ -942,7 +1074,7 @@ impl<W: Write> CodexCoordinator<W> {
                 false
             }
             DriverCommand::RollbackConversation { turn_index } => {
-                let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+                let Some(thread_id) = self.state.translator.thread_id().map(str::to_string) else {
                     let _ = self.emit(SessionEvent::Error {
                         message: "codex thread is not ready for rollback".to_string(),
                         class: None,
@@ -951,18 +1083,18 @@ impl<W: Write> CodexCoordinator<W> {
                     return true;
                 };
                 let id = self.alloc_id();
-                self.rollback_request_id = Some(id);
-                self.rollback_turn_index = turn_index;
-                self.rollback_phase = 0;
+                self.state.rollback_request_id = Some(id);
+                self.state.rollback_turn_index = turn_index;
+                self.state.rollback_phase = 0;
                 if let Err(err) = self.write_json(&thread_turns_list_request(id, &thread_id)) {
-                    self.rollback_request_id = None;
+                    self.state.rollback_request_id = None;
                     return self.fail(err);
                 }
                 true
             }
             DriverCommand::Mcp(_) => true,
             DriverCommand::Compact => {
-                let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+                let Some(thread_id) = self.state.translator.thread_id().map(str::to_string) else {
                     let _ = self.emit(SessionEvent::Error {
                         message: "codex thread is not ready for compaction".to_string(),
                         class: None,
@@ -971,9 +1103,9 @@ impl<W: Write> CodexCoordinator<W> {
                     return true;
                 };
                 let id = self.alloc_id();
-                self.compact_request_id = Some(id);
+                self.state.compact_request_id = Some(id);
                 if let Err(err) = self.write_json(&thread_compact_start_request(id, &thread_id)) {
-                    self.compact_request_id = None;
+                    self.state.compact_request_id = None;
                     return self.fail(err);
                 }
                 self.emit(SessionEvent::CompactionStarted { trigger: CompactionTrigger::Manual });
@@ -984,7 +1116,7 @@ impl<W: Write> CodexCoordinator<W> {
 
     fn cancel_pending_questions(&mut self) -> bool {
         let request_ids: Vec<String> = self
-            .pending_questions
+            .state.pending_questions
             .drain()
             .map(|(request_id, _)| request_id)
             .collect();
@@ -997,25 +1129,25 @@ impl<W: Write> CodexCoordinator<W> {
     }
 
     fn maybe_start_next_turn(&mut self) -> bool {
-        if !self.ready || self.turn_in_flight {
+        if !self.state.ready || self.state.turn_in_flight {
             return true;
         }
-        let Some(thread_id) = self.translator.thread_id().map(str::to_string) else {
+        let Some(thread_id) = self.state.translator.thread_id().map(str::to_string) else {
             return true;
         };
-        let Some(next_input) = self.queued_inputs.pop_front() else {
+        let Some(next_input) = self.state.queued_inputs.pop_front() else {
             return true;
         };
-        self.translator
+        self.state.translator
             .set_permission_mode(next_input.selection.permission_mode);
         let id = self.alloc_id();
-        self.active_turn_request_id = Some(id);
-        self.turn_in_flight = true;
-        self.interrupt_pending = false;
+        self.state.active_turn_request_id = Some(id);
+        self.state.turn_in_flight = true;
+        self.state.interrupt_pending = false;
         if let Err(err) = self.write_json(&turn_start_request(id, &thread_id, &next_input)) {
-            self.active_turn_request_id = None;
-            self.turn_in_flight = false;
-            self.queued_inputs.clear();
+            self.state.active_turn_request_id = None;
+            self.state.turn_in_flight = false;
+            self.state.queued_inputs.clear();
             return self.fail(err);
         }
         true
@@ -1053,7 +1185,10 @@ impl<W: Write> CodexCoordinator<W> {
             .take()
             .and_then(|handle| handle.join().ok())
             .unwrap_or_default();
-        let tail = stderr_lines.into_iter().collect::<Vec<_>>().join("\n");
+        let tail = self
+            .child
+            .relayed_stderr()
+            .unwrap_or_else(|| stderr_lines.into_iter().collect::<Vec<_>>().join("\n"));
 
         match status {
             Ok(exit) => {
@@ -1087,6 +1222,7 @@ impl<W: Write> CodexCoordinator<W> {
                 let _ = self.event_tx.send(SessionEvent::Exited { code: None });
             }
         }
+        self.child.release();
     }
 }
 
@@ -1218,6 +1354,84 @@ mod tests {
         coordinator.run(rx);
         let events = event_rx.into_iter().collect();
         (events, writer.lines())
+    }
+
+    fn serve_restored(state: DriverState, messages: Vec<InternalEvent>) -> (Vec<SessionEvent>, Vec<Value>) {
+        let writer = SharedWriter::default();
+        let (event_tx, event_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        for message in messages {
+            tx.send(message).unwrap();
+        }
+        drop(tx);
+        let config = CoordinatorConfig { event_tx, request: state.request.clone() };
+        let process = ChildProcess::Fake(FakeProcess::new(0));
+        let mut coordinator = CodexCoordinator::new(process, writer.clone(), None, config);
+        coordinator.state = state;
+        coordinator.cursor = CursorTracker::enabled();
+        coordinator.serve(rx);
+        (event_rx.into_iter().collect(), writer.lines())
+    }
+
+    #[test]
+    fn a_turn_continues_from_the_state_of_the_last_cursor() {
+        let request: StartRequest = serde_json::from_value(json!({
+            "cwd": ".", "model": null, "resume": null, "effort": null,
+            "permission_mode": "ask", "fast": false, "append_system_prompt": null, "fork": null,
+        }))
+        .unwrap();
+        let input = UserInput {
+            text: "hi".into(),
+            images: Vec::new(),
+            selection: chat_session::TurnSelection {
+                model: None,
+                effort: None,
+                permission_mode: PermissionMode::Ask,
+                fast: false,
+            },
+        };
+        let mut state = DriverState::new(request);
+        state.translator.record_thread_started("th".into(), None);
+        state.ready = true;
+        let line = |seq, value: Value| InternalEvent::RelayLine(seq, value.to_string());
+        let (events, written) = serve_restored(
+            state,
+            vec![
+                InternalEvent::Command(DriverCommand::Send(input)),
+                line(1, json!({"method": "turn/started", "params": {"threadId": "th", "turn": {"id": "t1", "status": "inProgress"}}})),
+                line(2, json!({"id": 77, "method": "item/commandExecution/requestApproval", "params": {"threadId": "th", "turnId": "t1", "itemId": "c1", "command": "ls", "cwd": "."}})),
+            ],
+        );
+        assert_eq!(written[0]["method"], "turn/start");
+        let (seq, saved) = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                SessionEvent::RelayCursor { seq, state } => Some((*seq, state.clone())),
+                _ => None,
+            })
+            .expect("a cursor");
+        assert_eq!(seq, 2);
+        let restored: DriverState = serde_json::from_value(saved).unwrap();
+        assert!(restored.busy() && restored.awaiting_permission());
+
+        let request_id = restored.pending_approvals.keys().next().unwrap().clone();
+        let (events, written) = serve_restored(
+            restored,
+            vec![
+                InternalEvent::Command(DriverCommand::ResolvePermission {
+                    request_id,
+                    decision: PermissionDecision::Allow,
+                    mode: None,
+                    message: None,
+                }),
+                line(3, json!({"method": "turn/completed", "params": {"threadId": "th", "turn": {"id": "t1", "status": "completed"}}})),
+            ],
+        );
+        assert_eq!(written.len(), 1, "no second handshake or turn: {written:?}");
+        assert_eq!(written[0]["id"], 77);
+        assert!(events.iter().any(|event| matches!(event, SessionEvent::TurnCompleted { .. })));
+        assert!(!events.iter().any(|event| matches!(event, SessionEvent::TurnStarted | SessionEvent::UserMessage { .. })));
     }
 
     #[test]

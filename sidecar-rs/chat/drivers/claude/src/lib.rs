@@ -6,11 +6,16 @@ pub use history::{cwd_slug, history_title, list_history, load_history_events, pa
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdout, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use chat_session::relay::{
+    self, CursorTracker, Reattached, RelayClient, RelayExit, RelayLaunch, RelayTarget, RelayedProcess, read_bounded_line,
+};
+use chat_session::serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use chat_session::{
     CompactionTrigger, Driver, DriverCommand, DriverError, DriverSession, McpAction,
@@ -29,6 +34,7 @@ pub struct ClaudeDriver;
 enum Message {
     Command(DriverCommand),
     Line(String),
+    RelayLine(u64, String),
     ReadError(String),
     StdoutClosed,
 }
@@ -50,8 +56,15 @@ impl From<ExitStatus> for ExitResult {
     }
 }
 
+impl From<RelayExit> for ExitResult {
+    fn from(exit: RelayExit) -> Self {
+        Self { success: exit.success, code: exit.code, description: exit.description }
+    }
+}
+
 enum ChildProcess {
     Real(Child),
+    Relayed(RelayedProcess),
     #[cfg(test)]
     Fake(tests::FakeProcess),
 }
@@ -60,6 +73,7 @@ impl ChildProcess {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitResult>> {
         match self {
             Self::Real(child) => child.try_wait().map(|status| status.map(ExitResult::from)),
+            Self::Relayed(relayed) => Ok(relayed.exit().map(ExitResult::from)),
             #[cfg(test)]
             Self::Fake(fake) => fake.try_wait(),
         }
@@ -68,14 +82,30 @@ impl ChildProcess {
     fn kill(&mut self) -> std::io::Result<()> {
         match self {
             Self::Real(child) => child.kill(),
+            Self::Relayed(relayed) => relayed.handle.kill(),
             #[cfg(test)]
             Self::Fake(fake) => fake.kill(),
+        }
+    }
+
+    fn relayed_stderr(&self) -> Option<String> {
+        match self {
+            Self::Relayed(relayed) => relayed.stderr(),
+            _ => None,
+        }
+    }
+
+    // The relay keeps an exited program's last output until someone has taken it.
+    fn release(&self) {
+        if let Self::Relayed(relayed) = self {
+            let _ = relayed.handle.release();
         }
     }
 
     fn wait(&mut self) -> std::io::Result<ExitResult> {
         match self {
             Self::Real(child) => child.wait().map(ExitResult::from),
+            Self::Relayed(relayed) => relayed.wait().map(ExitResult::from),
             #[cfg(test)]
             Self::Fake(fake) => fake.wait(),
         }
@@ -95,8 +125,6 @@ fn write_json(stdin: &mut impl Write, value: &Value) -> std::io::Result<()> {
     writeln!(stdin, "{value}")?;
     stdin.flush()
 }
-
-use chat_process::read_bounded_line;
 
 fn tail_slice(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
@@ -222,12 +250,91 @@ fn claude_args(request: &StartRequest) -> Vec<String> {
     args
 }
 
+fn child_env(request: &StartRequest) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    // The CLI drops the Artifact tool in -p mode unless this is set.
+    let mut env = vec![("CLAUDE_CODE_ARTIFACT".into(), "1".into())];
+    env.extend(request.env.iter().cloned());
+    env
+}
+
+impl ClaudeDriver {
+    // The CLI runs under a relay process, so it outlives this process and `reattach` can pick it up again.
+    pub fn start_relayed(&self, request: StartRequest, target: RelayTarget) -> Result<DriverSession, DriverError> {
+        let client = relay::launch(RelayLaunch {
+            target,
+            program: chat_process::resolve_program("claude").unwrap_or_else(|| "claude".into()),
+            args: claude_args(&request),
+            cwd: request.cwd.clone(),
+            env: child_env(&request),
+            strip_env: Vec::new(),
+        })
+        .map_err(|e| DriverError::Unavailable(format!("Cannot start Claude CLI: {e}")))?;
+        let state = DriverState {
+            permission_mode: request.permission_mode,
+            title_requested: request.resume.is_some(),
+            model: request.model,
+            ..DriverState::default()
+        };
+        run_relayed(client, state, Vec::new())
+    }
+
+    // `ask_again` repeats unanswered permission requests, for a caller whose judge died with the previous process.
+    pub fn reattach(&self, record: &Path, ask_again: bool) -> Result<Reattached, DriverError> {
+        let (client, state) = relay::attach_with_state::<DriverState>(record)?;
+        let mut state = state.unwrap_or_default();
+        // requests written after the last cursor already used the next few ids
+        state.request_number += REATTACH_REQUEST_GAP;
+        let (busy, awaiting_answer) = (state.busy, !state.questions.is_empty());
+        let awaiting_permission = awaiting_answer || !state.permissions.is_empty();
+        let repeated = if ask_again {
+            state.permissions.iter().flat_map(|(id, request)| {
+                Translator::default().translate_value(
+                    &json!({"type":"control_request","request_id":id,"request":request}),
+                )
+            }).collect()
+        } else {
+            Vec::new()
+        };
+        let session = run_relayed(client, state, repeated)?;
+        Ok(Reattached { session, busy, awaiting_permission, awaiting_answer })
+    }
+}
+
+fn run_relayed(
+    client: RelayClient,
+    state: DriverState,
+    first_events: Vec<SessionEvent>,
+) -> Result<DriverSession, DriverError> {
+    let (events_tx, events_rx) = mpsc::channel();
+    let (commands_tx, commands_rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
+    let handle = client.handle.clone();
+    if let Err(error) = spawn_command_forwarder(commands_rx, tx.clone()) {
+        let _ = handle.kill();
+        return Err(error);
+    }
+    let process = RelayedProcess::follow(client, tx, Message::RelayLine, Message::StdoutClosed);
+    for event in first_events {
+        let _ = events_tx.send(event);
+    }
+    let mut coordinator = ClaudeCoordinator::new(ChildProcess::Relayed(process), handle.input(), None, events_tx);
+    coordinator.state = state;
+    coordinator.cursor = CursorTracker::enabled();
+    coordinator.request_mcp_status();
+    let spawned = thread::Builder::new()
+        .name("claude-coordinator".to_string())
+        .spawn(move || coordinator.run(rx));
+    if let Err(error) = spawned {
+        let _ = handle.kill();
+        return Err(DriverError::Unavailable(format!("Cannot spawn Claude coordinator thread: {error}")));
+    }
+    Ok(DriverSession::new(events_rx, commands_tx).committing_to(handle))
+}
+
 impl Driver for ClaudeDriver {
     fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError> {
         let mut command = chat_process::hidden_command("claude");
-        // The CLI drops the Artifact tool in -p mode unless this is set.
-        command.env("CLAUDE_CODE_ARTIFACT", "1");
-        command.envs(request.env.iter().map(|(key, value)| (key, value)));
+        command.envs(child_env(&request));
         command.args(claude_args(&request));
         let mut child = command
             .current_dir(request.cwd)
@@ -276,9 +383,9 @@ impl Driver for ClaudeDriver {
             Some(stderr_handle),
             events_tx,
         );
-        coordinator.permission_mode = request.permission_mode;
-        coordinator.title_requested = request.resume.is_some();
-        coordinator.model = request.model;
+        coordinator.state.permission_mode = request.permission_mode;
+        coordinator.state.title_requested = request.resume.is_some();
+        coordinator.state.model = request.model;
         coordinator.request_mcp_status();
         thread::Builder::new()
             .name("claude-coordinator".to_string())
@@ -334,13 +441,13 @@ struct PendingControl {
     started_at: std::time::Instant,
 }
 
-struct ClaudeCoordinator<W: Write> {
-    child: ChildProcess,
-    stdin: Option<W>,
-    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
-    events: mpsc::Sender<SessionEvent>,
+const REATTACH_REQUEST_GAP: u64 = 1000;
+
+// What a new process needs to continue a running conversation from the relay's cursor.
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "chat_session::serde", default)]
+struct DriverState {
     translator: Translator,
-    queue: VecDeque<QueuedSend>,
     model: Option<String>,
     permissions: HashMap<String, Value>,
     questions: HashMap<String, Value>,
@@ -348,18 +455,50 @@ struct ClaudeCoordinator<W: Write> {
     busy: bool,
     request_number: u64,
     interrupt_request_id: Option<String>,
-    pending_control: Option<PendingControl>,
-    context_request_id: Option<String>,
     title_request_id: Option<String>,
     title_prompt: Option<String>,
     title_requested: bool,
-    mcp_status_request_id: Option<String>,
-    mcp_requests: HashMap<String, McpAction>,
-    mcp_servers: Option<Vec<McpServerInfo>>,
     compact_window: Option<u64>,
     last_context_tokens: Option<u64>,
     compacted_since_usage: bool,
     interrupted_turn: bool,
+}
+
+impl Default for DriverState {
+    fn default() -> Self {
+        Self {
+            translator: Translator::default(),
+            model: None,
+            permissions: HashMap::new(),
+            questions: HashMap::new(),
+            permission_mode: PermissionMode::Ask,
+            busy: false,
+            request_number: 0,
+            interrupt_request_id: None,
+            title_request_id: None,
+            title_prompt: None,
+            title_requested: false,
+            compact_window: None,
+            last_context_tokens: None,
+            compacted_since_usage: false,
+            interrupted_turn: false,
+        }
+    }
+}
+
+struct ClaudeCoordinator<W: Write> {
+    child: ChildProcess,
+    stdin: Option<W>,
+    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+    events: mpsc::Sender<SessionEvent>,
+    state: DriverState,
+    cursor: CursorTracker,
+    queue: VecDeque<QueuedSend>,
+    pending_control: Option<PendingControl>,
+    context_request_id: Option<String>,
+    mcp_status_request_id: Option<String>,
+    mcp_requests: HashMap<String, McpAction>,
+    mcp_servers: Option<Vec<McpServerInfo>>,
     stdout_closed: bool,
     shutting_down: bool,
 }
@@ -376,27 +515,14 @@ impl<W: Write> ClaudeCoordinator<W> {
             stdin: Some(stdin),
             stderr_handle,
             events,
-            translator: Translator::default(),
+            state: DriverState::default(),
+            cursor: CursorTracker::default(),
             queue: VecDeque::new(),
-            model: None,
-            permissions: HashMap::new(),
-            questions: HashMap::new(),
-            permission_mode: PermissionMode::Ask,
-            busy: false,
-            request_number: 0,
-            interrupt_request_id: None,
             pending_control: None,
             context_request_id: None,
-            title_request_id: None,
-            title_prompt: None,
-            title_requested: false,
             mcp_status_request_id: None,
             mcp_requests: HashMap::new(),
             mcp_servers: None,
-            compact_window: None,
-            last_context_tokens: None,
-            compacted_since_usage: false,
-            interrupted_turn: false,
             stdout_closed: false,
             shutting_down: false,
         }
@@ -408,6 +534,7 @@ impl<W: Write> ClaudeCoordinator<W> {
             if !self.maybe_send_next_turn() {
                 break;
             }
+            self.emit_cursor();
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(Message::Command(command)) => {
                     if !self.handle_command(command) {
@@ -416,6 +543,11 @@ impl<W: Write> ClaudeCoordinator<W> {
                 }
                 Ok(Message::Line(line)) => {
                     if !self.handle_line(&line) {
+                        break;
+                    }
+                }
+                Ok(Message::RelayLine(seq, line)) => {
+                    if !self.handle_relay_line(seq, &line) {
                         break;
                     }
                 }
@@ -454,6 +586,11 @@ impl<W: Write> ClaudeCoordinator<W> {
                         break;
                     }
                 }
+                Message::RelayLine(seq, line) => {
+                    if !self.handle_relay_line(seq, &line) {
+                        break;
+                    }
+                }
                 Message::StdoutClosed => {
                     self.stdout_closed = true;
                     break;
@@ -471,7 +608,22 @@ impl<W: Write> ClaudeCoordinator<W> {
         }
     }
 
+    fn handle_relay_line(&mut self, seq: u64, line: &str) -> bool {
+        self.cursor.received(seq);
+        if !line.starts_with(r#"{"type":"stream_event""#) {
+            self.cursor.mark();
+        }
+        self.handle_line(line)
+    }
+
+    fn emit_cursor(&mut self) {
+        if let Some(cursor) = self.cursor.take(&self.state) {
+            let _ = self.events.send(cursor);
+        }
+    }
+
     fn emit(&mut self, event: SessionEvent) -> bool {
+        self.cursor.mark_for(&event);
         if self.events.send(event).is_err() {
             self.shutting_down = true;
             return false;
@@ -500,11 +652,12 @@ impl<W: Write> ClaudeCoordinator<W> {
                 "Claude stdin closed",
             ));
         };
+        self.cursor.mark();
         write_json(stdin, value)
     }
 
     fn maybe_send_next_turn(&mut self) -> bool {
-        if self.busy {
+        if self.state.busy {
             return true;
         }
         if let Some(ref pending) = self.pending_control {
@@ -542,17 +695,17 @@ impl<W: Write> ClaudeCoordinator<W> {
             self.emit_error(format!("Cannot send compaction to Claude: {error}"));
             return false;
         }
-        self.busy = true;
-        self.interrupted_turn = false;
-        self.interrupt_request_id = None;
+        self.state.busy = true;
+        self.state.interrupted_turn = false;
+        self.state.interrupt_request_id = None;
         if !self.emit(SessionEvent::TurnStarted) { return false; }
         self.emit(SessionEvent::CompactionStarted { trigger: CompactionTrigger::Manual })
     }
 
     fn send_turn(&mut self, input: chat_session::UserInput) -> bool {
-        if input.selection.model != self.model {
-            self.request_number += 1;
-            let req_id = format!("req_{}", self.request_number);
+        if input.selection.model != self.state.model {
+            self.state.request_number += 1;
+            let req_id = format!("req_{}", self.state.request_number);
             let new_model = input.selection.model.clone();
             let request = json!({"type":"control_request","request_id":req_id,"request":{"subtype":"set_model","model":new_model}});
             if let Err(error) = self.write_stdin(&request) {
@@ -567,9 +720,9 @@ impl<W: Write> ClaudeCoordinator<W> {
             });
             return true;
         }
-        if input.selection.permission_mode != self.permission_mode {
-            self.request_number += 1;
-            let req_id = format!("req_{}", self.request_number);
+        if input.selection.permission_mode != self.state.permission_mode {
+            self.state.request_number += 1;
+            let req_id = format!("req_{}", self.state.request_number);
             let new_mode = input.selection.permission_mode;
             let request = json!({"type":"control_request","request_id":req_id,"request":{"subtype":"set_permission_mode","mode":permission_mode_name(new_mode)}});
             if let Err(error) = self.write_stdin(&request) {
@@ -598,11 +751,11 @@ impl<W: Write> ClaudeCoordinator<W> {
             self.emit_error(format!("Cannot send to Claude: {error}"));
             return false;
         }
-        self.busy = true;
-        self.interrupted_turn = false;
-        self.interrupt_request_id = None;
-        if !self.title_requested && self.title_prompt.is_none() && !input.text.trim().is_empty() {
-            self.title_prompt = Some(input.text.clone());
+        self.state.busy = true;
+        self.state.interrupted_turn = false;
+        self.state.interrupt_request_id = None;
+        if !self.state.title_requested && self.state.title_prompt.is_none() && !input.text.trim().is_empty() {
+            self.state.title_prompt = Some(input.text.clone());
         }
         let images = input
             .images
@@ -636,8 +789,8 @@ impl<W: Write> ClaudeCoordinator<W> {
         if self.context_request_id.is_some() {
             return;
         }
-        self.request_number += 1;
-        let request_id = format!("req_{}", self.request_number);
+        self.state.request_number += 1;
+        let request_id = format!("req_{}", self.state.request_number);
         let request = json!({"type":"control_request","request_id":request_id,"request":{"subtype":"get_context_usage","detail":"summary"}});
         if self.write_stdin(&request).is_ok() {
             self.context_request_id = Some(request_id);
@@ -645,25 +798,25 @@ impl<W: Write> ClaudeCoordinator<W> {
     }
 
     fn request_session_title(&mut self) {
-        if self.title_requested {
+        if self.state.title_requested {
             return;
         }
-        let Some(prompt) = self.title_prompt.take() else {
+        let Some(prompt) = self.state.title_prompt.take() else {
             return;
         };
-        self.title_requested = true;
-        self.request_number += 1;
-        let request_id = format!("req_{}", self.request_number);
+        self.state.title_requested = true;
+        self.state.request_number += 1;
+        let request_id = format!("req_{}", self.state.request_number);
         let description: String = prompt.chars().take(TITLE_PROMPT_MAX_CHARS).collect();
         let request = json!({"type":"control_request","request_id":request_id,"request":{"subtype":"generate_session_title","description":description,"persist":true}});
         if self.write_stdin(&request).is_ok() {
-            self.title_request_id = Some(request_id);
+            self.state.title_request_id = Some(request_id);
         }
     }
 
     fn next_request_id(&mut self) -> String {
-        self.request_number += 1;
-        format!("req_{}", self.request_number)
+        self.state.request_number += 1;
+        format!("req_{}", self.state.request_number)
     }
 
     fn request_mcp_status(&mut self) {
@@ -743,22 +896,22 @@ impl<W: Write> ClaudeCoordinator<W> {
         let mut changed = false;
         if raw_window.is_some() || auto_compact_off {
             let window = raw_window.filter(|w| *w > 0 && !auto_compact_off);
-            changed = window.is_some() && window != self.compact_window;
-            self.compact_window = window;
+            changed = window.is_some() && window != self.state.compact_window;
+            self.state.compact_window = window;
         }
-        if self.compacted_since_usage
+        if self.state.compacted_since_usage
             && let Some(total) = usage["totalTokens"].as_u64().filter(|t| *t > 0)
         {
-            self.compacted_since_usage = false;
-            self.last_context_tokens = Some(total);
+            self.state.compacted_since_usage = false;
+            self.state.last_context_tokens = Some(total);
             changed = true;
         }
-        let Some(used_tokens) = self.last_context_tokens.filter(|_| changed) else {
+        let Some(used_tokens) = self.state.last_context_tokens.filter(|_| changed) else {
             return true;
         };
         self.emit(SessionEvent::ContextUsage {
             used_tokens,
-            window_tokens: self.compact_window.or(raw_window),
+            window_tokens: self.state.compact_window.or(raw_window),
         })
     }
 
@@ -784,10 +937,10 @@ impl<W: Write> ClaudeCoordinator<W> {
         }
         match pending.kind {
             PendingControlKind::Model(new_model) => {
-                self.model = new_model;
+                self.state.model = new_model;
             }
             PendingControlKind::Permission(new_mode) => {
-                self.permission_mode = new_mode;
+                self.state.permission_mode = new_mode;
             }
         }
         if let Some(input) = pending.input {
@@ -811,7 +964,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                 true
             }
             DriverCommand::Steer(input) => {
-                if !self.busy {
+                if !self.state.busy {
                     self.queue.push_back(QueuedSend::Turn(input));
                     return true;
                 }
@@ -841,22 +994,22 @@ impl<W: Write> ClaudeCoordinator<W> {
             }
             DriverCommand::Interrupt => {
                 self.queue.clear();
-                self.permissions.clear();
+                self.state.permissions.clear();
                 if !self.cancel_pending_questions() {
                     return false;
                 }
-                if !self.busy {
+                if !self.state.busy {
                     return true;
                 }
-                self.request_number += 1;
-                let request_id = format!("req_{}", self.request_number);
+                self.state.request_number += 1;
+                let request_id = format!("req_{}", self.state.request_number);
                 if let Err(error) = self.write_stdin(
                     &json!({"type":"control_request","request_id":request_id,"request":{"subtype":"interrupt"}}),
                 ) {
                     self.emit_error(format!("Cannot interrupt Claude: {error}"));
                     return false;
                 }
-                self.interrupt_request_id = Some(request_id);
+                self.state.interrupt_request_id = Some(request_id);
                 true
             }
             DriverCommand::ResolvePermission {
@@ -865,7 +1018,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                 mode,
                 message,
             } => {
-                let Some(request) = self.permissions.get(&request_id) else {
+                let Some(request) = self.state.permissions.get(&request_id) else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown permission request: {request_id}"),
                         class: None,
@@ -899,13 +1052,13 @@ impl<W: Write> ClaudeCoordinator<W> {
                     });
                     return false;
                 }
-                self.permissions.remove(&request_id);
+                self.state.permissions.remove(&request_id);
                 if matches!(decision, PermissionDecision::Allow | PermissionDecision::AllowForSession)
                     && let Some(new_mode) = mode
-                    && new_mode != self.permission_mode
+                    && new_mode != self.state.permission_mode
                 {
-                    self.request_number += 1;
-                    let mode_request_id = format!("req_{}", self.request_number);
+                    self.state.request_number += 1;
+                    let mode_request_id = format!("req_{}", self.state.request_number);
                     let request = json!({"type":"control_request","request_id":mode_request_id,"request":{"subtype":"set_permission_mode","mode":permission_mode_name(new_mode)}});
                     if let Err(error) = self.write_stdin(&request) {
                         self.emit_error(format!("Cannot change Claude permission mode: {error}"));
@@ -924,7 +1077,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                 })
             }
             DriverCommand::AnswerQuestion { request_id, answers } => {
-                let Some(request) = self.questions.get(&request_id) else {
+                let Some(request) = self.state.questions.get(&request_id) else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown question request: {request_id}"),
                         class: None,
@@ -945,7 +1098,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                     ));
                     return false;
                 }
-                self.questions.remove(&request_id);
+                self.state.questions.remove(&request_id);
                 self.emit(SessionEvent::QuestionResolved { request_id })
             }
             DriverCommand::Shutdown => {
@@ -964,6 +1117,7 @@ impl<W: Write> ClaudeCoordinator<W> {
 
     fn cancel_pending_questions(&mut self) -> bool {
         let request_ids: Vec<String> = self
+            .state
             .questions
             .drain()
             .map(|(request_id, _)| request_id)
@@ -995,9 +1149,9 @@ impl<W: Write> ClaudeCoordinator<W> {
             && let Some(id) = value["request_id"].as_str()
         {
             if value["request"]["tool_name"].as_str() == Some("AskUserQuestion") {
-                self.questions.insert(id.to_owned(), value["request"].clone());
+                self.state.questions.insert(id.to_owned(), value["request"].clone());
             } else {
-                self.permissions.insert(id.to_owned(), value["request"].clone());
+                self.state.permissions.insert(id.to_owned(), value["request"].clone());
             }
         }
         if value["type"] == "control_response"
@@ -1007,8 +1161,8 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.context_request_id = None;
                 return self.apply_context_usage(&value["response"]);
             }
-            if self.title_request_id.as_deref() == Some(resp_id) {
-                self.title_request_id = None;
+            if self.state.title_request_id.as_deref() == Some(resp_id) {
+                self.state.title_request_id = None;
                 return self.apply_session_title(&value["response"]);
             }
             if self.mcp_status_request_id.as_deref() == Some(resp_id) {
@@ -1018,12 +1172,12 @@ impl<W: Write> ClaudeCoordinator<W> {
             if let Some(action) = self.mcp_requests.remove(resp_id) {
                 return self.apply_mcp_action(action, &value["response"]);
             }
-            if self.interrupt_request_id.as_deref() == Some(resp_id) {
-                self.interrupt_request_id = None;
-                if self.busy {
-                    self.busy = false;
-                    self.interrupted_turn = true;
-                    self.permissions.clear();
+            if self.state.interrupt_request_id.as_deref() == Some(resp_id) {
+                self.state.interrupt_request_id = None;
+                if self.state.busy {
+                    self.state.busy = false;
+                    self.state.interrupted_turn = true;
+                    self.state.permissions.clear();
                     if !self.emit(SessionEvent::TurnInterrupted) {
                         return false;
                     }
@@ -1036,27 +1190,27 @@ impl<W: Write> ClaudeCoordinator<W> {
                 return self.handle_control_ack(&value);
             }
         }
-        if !self.busy
-            && !self.interrupted_turn
+        if !self.state.busy
+            && !self.state.interrupted_turn
             && value["type"] == "stream_event"
             && value["parent_tool_use_id"].is_null()
             && value["event"]["type"] == "message_start"
         {
-            self.busy = true;
+            self.state.busy = true;
             if !self.emit(SessionEvent::TurnStarted) {
                 return false;
             }
         }
-        for event in self.translator.translate_value(&value) {
+        for event in self.state.translator.translate_value(&value) {
             match event {
                 SessionEvent::TurnInterrupted => {
-                    self.busy = false;
-                    self.permissions.clear();
-                    self.interrupt_request_id = None;
-                    if self.interrupted_turn {
+                    self.state.busy = false;
+                    self.state.permissions.clear();
+                    self.state.interrupt_request_id = None;
+                    if self.state.interrupted_turn {
                         continue;
                     }
-                    self.interrupted_turn = true;
+                    self.state.interrupted_turn = true;
                     if !self.emit(SessionEvent::TurnInterrupted) {
                         return false;
                     }
@@ -1065,11 +1219,11 @@ impl<W: Write> ClaudeCoordinator<W> {
                     }
                 }
                 SessionEvent::TurnCompleted { .. } => {
-                    self.busy = false;
-                    self.permissions.clear();
-                    self.interrupt_request_id = None;
-                    if self.interrupted_turn {
-                        self.interrupted_turn = false;
+                    self.state.busy = false;
+                    self.state.permissions.clear();
+                    self.state.interrupt_request_id = None;
+                    if self.state.interrupted_turn {
+                        self.state.interrupted_turn = false;
                         continue;
                     }
                     if !self.emit(event) {
@@ -1083,20 +1237,20 @@ impl<W: Write> ClaudeCoordinator<W> {
                     self.request_mcp_status();
                 }
                 SessionEvent::ContextUsage { used_tokens, window_tokens } => {
-                    self.last_context_tokens = Some(used_tokens);
-                    let window_tokens = self.compact_window.or(window_tokens);
+                    self.state.last_context_tokens = Some(used_tokens);
+                    let window_tokens = self.state.compact_window.or(window_tokens);
                     if !self.emit(SessionEvent::ContextUsage { used_tokens, window_tokens }) {
                         return false;
                     }
-                    if self.compact_window.is_none() {
+                    if self.state.compact_window.is_none() {
                         self.request_context_usage();
                     }
                 }
                 other => {
                     if matches!(other, SessionEvent::Compacted { .. }) {
-                        self.compacted_since_usage = true;
+                        self.state.compacted_since_usage = true;
                     }
-                    if self.interrupted_turn && matches!(other, SessionEvent::Error { .. }) {
+                    if self.state.interrupted_turn && matches!(other, SessionEvent::Error { .. }) {
                         continue;
                     }
                     if !self.emit(other) {
@@ -1140,6 +1294,7 @@ impl<W: Write> ClaudeCoordinator<W> {
             .take()
             .and_then(|handle| handle.join().ok())
             .map(|lines| lines.into_iter().collect::<Vec<_>>().join("\n"))
+            .or_else(|| self.child.relayed_stderr())
             .unwrap_or_default();
 
         match status {
@@ -1172,6 +1327,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                 let _ = self.events.send(SessionEvent::Exited { code: None });
             }
         }
+        self.child.release();
     }
 }
 
@@ -1281,6 +1437,50 @@ mod tests {
 
     struct FailingWriter;
 
+    fn run_relayed_lines(state: DriverState, first_seq: u64, lines: &[&str]) -> Vec<SessionEvent> {
+        let (events_tx, events_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        for (seq, line) in (first_seq..).zip(lines) {
+            tx.send(Message::RelayLine(seq, line.to_string())).unwrap();
+        }
+        drop(tx);
+        let process = ChildProcess::Fake(FakeProcess::new(0));
+        let mut coordinator = ClaudeCoordinator::new(process, SharedWriter::default(), None, events_tx);
+        coordinator.state = state;
+        coordinator.cursor = CursorTracker::enabled();
+        coordinator.run(rx);
+        events_rx.into_iter().collect()
+    }
+
+    #[test]
+    fn a_turn_continues_from_the_state_of_the_last_cursor() {
+        let tool_use = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep"}}]}}"#;
+        let ask = r#"{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"sleep"}}}"#;
+        let delta = r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"par"}}}"#;
+        let busy = DriverState { busy: true, ..DriverState::default() };
+        let events = run_relayed_lines(busy, 1, &[tool_use, ask, delta]);
+        let (seq, state) = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                SessionEvent::RelayCursor { seq, state } => Some((*seq, state.clone())),
+                _ => None,
+            })
+            .expect("a cursor");
+        assert_eq!(seq, 2, "streamed text must stay replayable");
+
+        let restored: DriverState = serde_json::from_value(state).unwrap();
+        assert!(restored.busy);
+        assert!(restored.permissions.contains_key("p1"));
+
+        let result = r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1,"output_tokens":1}}"#;
+        let rest = run_relayed_lines(restored, 3, &[delta, result, done]);
+        assert!(!rest.contains(&SessionEvent::TurnStarted), "the turn is the same one");
+        assert!(rest.iter().any(|e| matches!(e, SessionEvent::ToolResult { is_error: false, .. })));
+        assert!(rest.iter().any(|e| matches!(e, SessionEvent::TurnCompleted { .. })));
+    }
+
     #[test]
     fn mcp_status_reply_reaches_the_session_without_server_config() {
         let (events, _) = run_coordinator(
@@ -1370,7 +1570,7 @@ mod tests {
             None,
             events_tx,
         );
-        coordinator.permission_mode = PermissionMode::Auto;
+        coordinator.state.permission_mode = PermissionMode::Auto;
         assert!(coordinator.handle_line(r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#));
         assert!(
             writer.lines().is_empty(),
@@ -2011,7 +2211,7 @@ mod tests {
             None,
             events_tx,
         );
-        coordinator.model = Some("model-a".into());
+        coordinator.state.model = Some("model-a".into());
         assert!(
             coordinator.handle_command(DriverCommand::Send(input_with_model(
                 "hello",
@@ -2033,7 +2233,7 @@ mod tests {
             "prompt must not be sent after error ack"
         );
         assert_eq!(
-            coordinator.model.as_deref(),
+            coordinator.state.model.as_deref(),
             Some("model-a"),
             "cache must not update on error"
         );

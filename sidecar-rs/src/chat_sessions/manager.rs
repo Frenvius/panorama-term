@@ -7,20 +7,20 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
-    AgentSelection, ContextUsageInfo, ConversationState, Driver, DriverError, DriverSession,
+    AgentSelection, CommitCursor, ContextUsageInfo, ConversationState, DriverError, DriverSession,
     EventStore, ForkSpec, HANDOFF_TOKEN_BUDGET, McpAction, ParkedThread, PermissionDecision, PermissionMode,
     Provider, RequestedTurn, SearchHit, Session, SessionEvent, SessionId, SessionStatus,
     StartRequest, StoredEvent, StoreError, Transition, TurnRequest, TurnSelection, UserInput,
     build_handoff, decide_transition, strip_handoff, with_handoff,
 };
-use driver_acp::AcpDriver;
-use driver_claude::ClaudeDriver;
+use chat_session::relay::Reattached;
 use driver_codex::CodexDriver;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::chat_sessions::checkpoint::{self, CheckpointPhase};
-use crate::chat_sessions::idle_compact;
+use crate::chat_sessions::queue_file::QueueFile;
+use crate::chat_sessions::{idle_compact, relays};
 use crate::linked_notes_context;
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -59,17 +59,24 @@ pub struct QueuedPrompt {
     pub images: Vec<String>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum QueuedItem {
     Turn(TurnRequest),
     Compact,
 }
 
-struct QueuedTurn {
+#[derive(Serialize, Deserialize)]
+pub(super) struct QueuedTurn {
     id: String,
     item: QueuedItem,
 }
 
 impl QueuedTurn {
+    fn number(&self) -> Option<u64> {
+        self.id.strip_prefix('q')?.parse().ok()
+    }
+
     fn prompt(&self) -> QueuedPrompt {
         match &self.item {
             QueuedItem::Turn(request) => QueuedPrompt {
@@ -218,6 +225,7 @@ struct PumpArgs {
     store_tx: Sender<StoreCommand>,
     batch_tx: EventBatchSender,
     drain_tx: Sender<()>,
+    commit_cursor: Option<CommitCursor>,
 }
 
 #[derive(Default)]
@@ -256,6 +264,7 @@ pub struct ChatSessions {
     starter: DriverStarter,
     activity: Mutex<HashMap<SessionId, i64>>,
     asking: Mutex<HashSet<SessionId>>,
+    queue_file: Mutex<QueueFile>,
 }
 
 impl ChatSessions {
@@ -269,19 +278,24 @@ impl ChatSessions {
         let sessions = store.list_sessions().map_err(|e| e.to_string())?;
         let activity = store.last_event_times().map_err(|e| e.to_string())?.into_iter().collect();
         let store_tx = spawn_store_worker(store);
+        let sessions: HashMap<SessionId, Session> =
+            sessions.into_iter().map(|session| (session.id, session)).collect();
+        let (queue_file, mut turn_queue) = QueueFile::open(data_dir.join("chat-queue.json"));
+        turn_queue.retain(|id, _| sessions.contains_key(id));
+        let last_queue_id = turn_queue.values().flatten().filter_map(QueuedTurn::number).max().unwrap_or(0);
         let state = State {
-            sessions: sessions.into_iter().map(|session| (session.id, session)).collect(),
+            sessions,
             drivers: HashMap::new(),
             channels: HashMap::new(),
             in_flight: HashMap::new(),
-            turn_queue: HashMap::new(),
+            turn_queue,
             pending_inputs: HashMap::new(),
             seed_contexts: HashMap::new(),
             fork_targets: HashMap::new(),
             idle_generations: HashMap::new(),
             next_transition: 1,
             next_generation: 1,
-            next_queue_id: 1,
+            next_queue_id: last_queue_id + 1,
             next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
             tile_ids: HashMap::new(),
@@ -293,6 +307,7 @@ impl ChatSessions {
             starter,
             activity: Mutex::new(activity),
             asking: Mutex::new(HashSet::new()),
+            queue_file: Mutex::new(queue_file),
         }))
     }
 
@@ -538,6 +553,7 @@ impl ChatSessions {
         inner.in_flight.remove(&session_id);
         inner.turn_queue.remove(&session_id);
         inner.pending_inputs.remove(&session_id);
+        self.save_queue(&inner);
         if let Some(running) = inner.drivers.remove(&session_id) {
             let _ = running.driver.shutdown();
         }
@@ -989,6 +1005,7 @@ impl ChatSessions {
         inner.open_checkpoints.remove(&session_id);
         inner.tile_ids.remove(&session_id);
         inner.last_notes_contexts.remove(&session_id);
+        self.save_queue(&inner);
         if let Some(running) = inner.drivers.remove(&session_id) {
             let _ = running.driver.shutdown();
         }
@@ -1093,6 +1110,10 @@ impl ChatSessions {
             .map_err(|_| "store worker unavailable".to_string())?
             .map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    pub fn session(&self, session_id: SessionId) -> Option<Session> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).sessions.get(&session_id).cloned()
     }
 
     pub fn list(&self) -> Vec<Session> {
@@ -1583,7 +1604,7 @@ impl ChatSessions {
         inner.in_flight.remove(&session_id);
         let pending = inner.pending_inputs.remove(&session_id).unwrap_or_default();
 
-        let mut driver = match result {
+        let driver = match result {
             Ok(driver) => driver,
             Err(error) => {
                 self.mark_failed(&mut inner, session_id, error.to_string());
@@ -1591,9 +1612,6 @@ impl ChatSessions {
                 return;
             }
         };
-
-        let (_, empty_rx) = mpsc::channel();
-        let events_rx = std::mem::replace(&mut driver.events, empty_rx);
 
         for item in pending {
             let outcome = match item {
@@ -1608,6 +1626,64 @@ impl ChatSessions {
             }
         }
 
+        if let Err(message) = self.run_driver(&mut inner, session_id, driver) {
+            self.mark_failed(&mut inner, session_id, message);
+        }
+        self.flush_queued_turns(&mut inner, session_id);
+    }
+
+    // Takes over drivers whose CLI kept running while no brain was connected.
+    pub fn reattach_running(self: &Arc<Self>, found: Vec<(SessionId, Reattached)>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for (session_id, attached) in found {
+            let Some(session) = inner.sessions.get(&session_id).cloned() else {
+                continue;
+            };
+            if inner.drivers.contains_key(&session_id) {
+                let _ = attached.session.shutdown();
+                continue;
+            }
+            let driver = if session.provider == Provider::Custom {
+                let mode = session.permission_mode.unwrap_or(PermissionMode::Ask);
+                for_custom_endpoint(attached.session, session.account.as_deref(), mode, session.cwd.clone())
+            } else {
+                Ok(attached.session)
+            };
+            let started = driver
+                .map_err(|error| error.to_string())
+                .and_then(|driver| self.run_driver(&mut inner, session_id, driver));
+            if let Err(message) = started {
+                self.mark_failed(&mut inner, session_id, message);
+                continue;
+            }
+            if let Some(session) = inner.sessions.get_mut(&session_id) {
+                session.status = match (attached.awaiting_permission, attached.busy) {
+                    (true, _) => SessionStatus::AwaitingPermission,
+                    (false, true) => SessionStatus::Running,
+                    (false, false) => SessionStatus::Idle,
+                };
+                self.send_store(StoreCommand::UpdateSession(session.clone()));
+            }
+            if attached.awaiting_answer {
+                self.asking.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id);
+            }
+            eprintln!("[chat] reattached session {session_id}");
+            if !attached.busy && !attached.awaiting_permission {
+                self.flush_queued_turns(&mut inner, session_id);
+            }
+            self.release_when_unwatched(session_id);
+        }
+    }
+
+    fn run_driver(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        mut driver: DriverSession,
+    ) -> Result<(), String> {
+        let (_, empty_rx) = mpsc::channel();
+        let events_rx = std::mem::replace(&mut driver.events, empty_rx);
+        let commit_cursor = driver.commit_cursor.take();
         let generation = inner.next_generation;
         inner.next_generation += 1;
 
@@ -1625,17 +1701,12 @@ impl ChatSessions {
                     store_tx,
                     batch_tx,
                     drain_tx,
+                    commit_cursor,
                 });
             })
         {
             let _ = driver.shutdown();
-            self.mark_failed(
-                &mut inner,
-                session_id,
-                format!("Failed to spawn driver event pump: {error}"),
-            );
-            self.flush_queued_turns(&mut inner, session_id);
-            return;
+            return Err(format!("Failed to spawn driver event pump: {error}"));
         }
 
         let this = self.clone();
@@ -1659,7 +1730,7 @@ impl ChatSessions {
                 drain_rx,
             },
         );
-        self.flush_queued_turns(&mut inner, session_id);
+        Ok(())
     }
 
     fn handle_event_batch(
@@ -1898,10 +1969,15 @@ impl ChatSessions {
         }
     }
 
+    fn save_queue(&self, inner: &State) {
+        self.queue_file.lock().unwrap_or_else(|e| e.into_inner()).save(&inner.turn_queue);
+    }
+
     fn broadcast_session_locked(&self, inner: &State, session_id: SessionId) {
         let Some(session) = inner.sessions.get(&session_id) else {
             return;
         };
+        self.save_queue(inner);
         let queue = queued_prompts(inner, session_id);
         self.broadcast_locked(
             inner,
@@ -2169,12 +2245,9 @@ fn real_driver_start(
     account: Option<&str>,
     mut request: StartRequest,
 ) -> Result<DriverSession, DriverError> {
-    let mut judge = None;
     let base_env = match provider {
         Provider::Custom => {
-            let endpoint = crate::orch::profiles::custom_endpoint(account.unwrap_or_default())
-                .ok_or_else(|| DriverError::Unavailable("custom provider not found: Settings > Agents > Providers".into()))?;
-            judge = Some(super::permission_judge::for_endpoint(&endpoint.env, endpoint.model.clone(), request.cwd.clone()));
+            let endpoint = custom_endpoint(account)?;
             request.model = Some(endpoint.model);
             endpoint.env
         }
@@ -2199,23 +2272,32 @@ fn real_driver_start(
     }
     request.env = merged;
     match provider {
-        Provider::Claude => ClaudeDriver.start(request),
+        Provider::Claude => relays::start_claude(request),
         Provider::Custom => {
-            // The picker's model id is the endpoint id; the CLI already runs the endpoint's model, and a set_model for the id stalls the first turn.
-            let model = request.model.clone().unwrap_or_default();
-            let mode = request.permission_mode;
+            let (mode, cwd) = (request.permission_mode, request.cwd.clone());
             request.permission_mode = chat_session::cli_mode(mode);
-            ClaudeDriver.start(request).map(|session| {
-                let session = without_cost(session).pin_model(model);
-                match judge {
-                    Some(judge) => session.with_permission_judge(judge, mode),
-                    None => session,
-                }
-            })
+            relays::start_claude(request).and_then(|session| for_custom_endpoint(session, account, mode, cwd))
         }
-        Provider::Codex => codex_driver(login_path.as_deref()).start(request),
-        Provider::Antigravity => AcpDriver::antigravity().start(request),
+        Provider::Codex => relays::start_codex(codex_driver(login_path.as_deref()), request),
+        Provider::Antigravity => relays::start_antigravity(request),
     }
+}
+
+fn custom_endpoint(account: Option<&str>) -> Result<crate::orch::profiles::CustomEndpoint, DriverError> {
+    crate::orch::profiles::custom_endpoint(account.unwrap_or_default())
+        .ok_or_else(|| DriverError::Unavailable("custom provider not found: Settings > Agents > Providers".into()))
+}
+
+// The picker's model id is the endpoint id; the CLI already runs the endpoint's model, and a set_model for the id stalls the first turn.
+fn for_custom_endpoint(
+    session: DriverSession,
+    account: Option<&str>,
+    mode: PermissionMode,
+    cwd: PathBuf,
+) -> Result<DriverSession, DriverError> {
+    let endpoint = custom_endpoint(account)?;
+    let judge = super::permission_judge::for_endpoint(&endpoint.env, endpoint.model.clone(), cwd);
+    Ok(without_cost(session).pin_model(endpoint.model).with_permission_judge(judge, mode))
 }
 
 // The CLI prices every turn at Anthropic rates, which is meaningless for a custom endpoint.
@@ -2304,6 +2386,7 @@ fn is_persisted_event(event: &SessionEvent) -> bool {
             | SessionEvent::ToolOutputDelta { .. }
             | SessionEvent::McpServersChanged { .. }
             | SessionEvent::McpAuthRequired { .. }
+            | SessionEvent::RelayCursor { .. }
     )
 }
 
@@ -2476,6 +2559,7 @@ struct EventSink {
     store_tx: Sender<StoreCommand>,
     batch_tx: EventBatchSender,
     held_reasoning: Option<SessionEvent>,
+    commit_cursor: Option<CommitCursor>,
 }
 
 impl EventSink {
@@ -2483,6 +2567,16 @@ impl EventSink {
         let mut live = Vec::new();
         let mut persisted = Vec::new();
         for event in batch {
+            if let SessionEvent::RelayCursor { seq, state } = event {
+                if !live.is_empty() && !self.send_live(std::mem::take(&mut live)) {
+                    return false;
+                }
+                if !persisted.is_empty() && !self.send_persisted(std::mem::take(&mut persisted)) {
+                    return false;
+                }
+                self.commit(seq, state);
+                continue;
+            }
             let is_reasoning = matches!(event, SessionEvent::Reasoning { .. });
             if is_reasoning || !is_persisted_event(&event) {
                 if !persisted.is_empty() && !self.send_persisted(std::mem::take(&mut persisted)) {
@@ -2501,6 +2595,21 @@ impl EventSink {
             persisted.push(event);
         }
         (live.is_empty() || self.send_live(live)) && (persisted.is_empty() || self.send_persisted(persisted))
+    }
+
+    // The relay drops what the cursor covers, so the rows must be in the database before it moves.
+    fn commit(&mut self, seq: u64, state: serde_json::Value) {
+        self.store_held_reasoning();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let barrier = StoreCommand::AppendEvents {
+            session_id: self.session_id,
+            events: Vec::new(),
+            reply: Some(reply_tx),
+        };
+        let stored = self.store_tx.send(barrier).is_ok() && matches!(reply_rx.recv(), Ok(Ok(_)));
+        if let Some(commit_cursor) = self.commit_cursor.as_ref().filter(|_| stored) {
+            commit_cursor(seq, state);
+        }
     }
 
     fn finish(&mut self) {
@@ -2557,8 +2666,9 @@ fn pump_driver_events(args: PumpArgs) {
         store_tx,
         batch_tx,
         drain_tx,
+        commit_cursor,
     } = args;
-    let mut sink = EventSink { session_id, store_tx, batch_tx, held_reasoning: None };
+    let mut sink = EventSink { session_id, store_tx, batch_tx, held_reasoning: None, commit_cursor };
     let mut coalescer = DeltaCoalescer::new();
     let mut disconnected = false;
     while !disconnected {
@@ -2799,7 +2909,8 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::Notice { .. }
         | SessionEvent::Checkpoint { .. }
         | SessionEvent::QuestionRequested { .. }
-        | SessionEvent::QuestionResolved { .. } => {}
+        | SessionEvent::QuestionResolved { .. }
+        | SessionEvent::RelayCursor { .. } => {}
     }
     transition
 }
@@ -3210,6 +3321,43 @@ mod tests {
         let taken = queue_take_item(&mut inner, id, "q2");
         assert!(matches!(taken, Some(QueuedItem::Turn(request)) if request.text == "two"));
         assert!(queue_take_item(&mut inner, id, "q2").is_none());
+    }
+
+    #[tokio::test]
+    async fn queued_prompts_survive_a_restart() {
+        let dir = temp_data_dir("queue-restart");
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let id = {
+            let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(recorded.clone())).unwrap();
+            let opened = mgr
+                .open(OpenRequest {
+                    session_id: None,
+                    cwd: dir.clone(),
+                    tile_id: None,
+                    selection: None,
+                    resume: None,
+                    after_seq: None,
+                })
+                .unwrap();
+            let id = opened.session.id;
+            let mut inner = mgr.inner.lock().unwrap();
+            mgr.push_queued(&mut inner, id, turn_request("first"));
+            mgr.push_queued(&mut inner, id, turn_request("second"));
+            id
+        };
+        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(recorded.clone())).unwrap();
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            let texts: Vec<String> = queued_prompts(&inner, id).into_iter().map(|prompt| prompt.text).collect();
+            assert_eq!(texts, ["first", "second"]);
+            mgr.push_queued(&mut inner, id, turn_request("third"));
+            let ids: HashSet<String> = queued_prompts(&inner, id).into_iter().map(|prompt| prompt.id).collect();
+            assert_eq!(ids.len(), 3, "restored ids must not be reused");
+        }
+        mgr.stop(id).unwrap();
+        let mgr = ChatSessions::open_with_starter(dir.clone(), echo_starter(recorded)).unwrap();
+        assert!(queued_prompts(&mgr.inner.lock().unwrap(), id).is_empty(), "stop clears the saved queue");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

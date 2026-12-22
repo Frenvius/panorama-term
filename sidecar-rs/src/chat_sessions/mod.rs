@@ -2,6 +2,8 @@ mod checkpoint;
 mod idle_compact;
 mod manager;
 mod permission_judge;
+mod queue_file;
+mod relays;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -86,6 +88,12 @@ pub fn manager() -> Option<Arc<ChatSessions>> {
             None => None,
         })
         .clone()
+}
+
+pub fn reattach_running() {
+    if let (Some(manager), Some(dir)) = (manager(), relays::dir()) {
+        manager.reattach_running(relays::reattach_all(&dir, |id| manager.session(id)));
+    }
 }
 
 #[derive(Debug, Deserialize)]

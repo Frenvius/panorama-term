@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use chat_session::{
     SessionEvent, SlashCommandInfo, SubagentInfo, SubagentStatus, TodoItem, TodoStatus, ToolKind,
@@ -14,7 +14,7 @@ use crate::protocol::{
     rpc_error_response,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingPermission {
     pub request_id: String,
     pub rpc_id: RequestId,
@@ -28,7 +28,7 @@ pub struct TranslationOutput {
     pub pending_permission: Option<PendingPermission>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranslatorState {
     cwd: PathBuf,
     session_id: Option<String>,
@@ -44,7 +44,7 @@ pub struct TranslatorState {
     pending_spawns: VecDeque<PendingSpawn>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PendingSpawn {
     description: String,
     prompt: String,

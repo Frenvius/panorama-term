@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use chat_session::serde::{Deserialize, Serialize};
 use serde_json::Value;
 use chat_session::{
     CompactionTrigger, ErrorClass, Question, QuestionOption, RateLimitWindow, SessionEvent,
@@ -6,7 +7,8 @@ use chat_session::{
     ToolKind, Usage,
 };
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(crate = "chat_session::serde", default)]
 pub struct Translator {
     message_id: String,
     subagents: Vec<SubagentInfo>,
@@ -17,6 +19,8 @@ pub struct Translator {
     announced: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "chat_session::serde")]
 struct CallContext {
     used_tokens: u64,
     model: Option<String>,

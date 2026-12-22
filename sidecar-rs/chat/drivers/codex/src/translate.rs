@@ -16,7 +16,7 @@ pub struct PendingApproval {
     pub rpc_id: RequestId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct PendingQuestion {
     pub request_id: String,
     pub rpc_id: RequestId,
@@ -32,7 +32,7 @@ pub struct TranslationOutput {
     pub turn_finished: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct TranslatorState {
     permission_mode: PermissionMode,
     thread_id: Option<String>,

@@ -8,7 +8,10 @@ use std::process::{Child, ChildStderr, ChildStdout, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
-use serde::Deserialize;
+use chat_session::relay::{
+    self, CursorTracker, Reattached, RelayClient, RelayExit, RelayLaunch, RelayTarget, RelayedProcess, read_bounded_line,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use chat_session::{
     Driver, DriverCommand, DriverError, DriverSession, PermissionDecision, PermissionMode,
@@ -85,6 +88,27 @@ impl AcpDriver {
                 verify_acp_help: true,
             },
         }
+    }
+
+    // The agent runs under a relay process, so it outlives this process and `reattach` can pick it up again.
+    pub fn start_relayed(&self, request: StartRequest, target: RelayTarget) -> Result<DriverSession, DriverError> {
+        self.verify_binary()?;
+        let program = &self.config.program;
+        let env = self.config.env.iter().chain(&request.env).cloned().collect();
+        let client = relay::launch(RelayLaunch {
+            target,
+            program: chat_process::resolve_program(program).unwrap_or_else(|| program.into()),
+            args: self.config.args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect(),
+            cwd: request.cwd.clone(),
+            env,
+            strip_env: self.config.strip_env.clone(),
+        })
+        .map_err(|err| DriverError::Unavailable(format!("failed to spawn {program}: {err}")))?;
+        run_relayed(client, DriverState::new(request), false)
+    }
+
+    pub fn reattach(record: &std::path::Path) -> Result<Reattached, DriverError> {
+        reattach(record)
     }
 
     fn verify_binary(&self) -> Result<(), DriverError> {
@@ -180,8 +204,15 @@ impl From<ExitStatus> for ExitResult {
     }
 }
 
+impl From<RelayExit> for ExitResult {
+    fn from(exit: RelayExit) -> Self {
+        Self { success: exit.success, code: exit.code, description: exit.description }
+    }
+}
+
 enum ChildProcess {
     Real(Child),
+    Relayed(RelayedProcess),
     #[cfg(test)]
     Fake(tests::FakeProcess),
 }
@@ -190,6 +221,7 @@ impl ChildProcess {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitResult>> {
         match self {
             Self::Real(child) => child.try_wait().map(|status| status.map(ExitResult::from)),
+            Self::Relayed(relayed) => Ok(relayed.exit().map(ExitResult::from)),
             #[cfg(test)]
             Self::Fake(fake) => fake.try_wait(),
         }
@@ -198,6 +230,7 @@ impl ChildProcess {
     fn kill(&mut self) -> std::io::Result<()> {
         match self {
             Self::Real(child) => child.kill(),
+            Self::Relayed(relayed) => relayed.handle.kill(),
             #[cfg(test)]
             Self::Fake(fake) => fake.kill(),
         }
@@ -206,8 +239,25 @@ impl ChildProcess {
     fn wait(&mut self) -> std::io::Result<ExitResult> {
         match self {
             Self::Real(child) => child.wait().map(ExitResult::from),
+            Self::Relayed(relayed) => relayed.wait().map(ExitResult::from),
             #[cfg(test)]
             Self::Fake(fake) => fake.wait(),
+        }
+    }
+}
+
+impl ChildProcess {
+    fn relayed_stderr(&self) -> Option<String> {
+        match self {
+            Self::Relayed(relayed) => relayed.stderr(),
+            _ => None,
+        }
+    }
+
+    // The relay keeps an exited program's last output until someone has taken it.
+    fn release(&self) {
+        if let Self::Relayed(relayed) = self {
+            let _ = relayed.handle.release();
         }
     }
 }
@@ -216,8 +266,6 @@ fn kill_and_reap(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
-
-use chat_process::read_bounded_line;
 
 impl Driver for AcpDriver {
     fn start(&self, request: StartRequest) -> Result<DriverSession, DriverError> {
@@ -297,8 +345,49 @@ impl Driver for AcpDriver {
     }
 }
 
+fn run_relayed(client: RelayClient, state: DriverState, restored: bool) -> Result<DriverSession, DriverError> {
+    let (event_tx, event_rx) = mpsc::channel();
+    let (command_tx, command_rx) = mpsc::channel();
+    let (internal_tx, internal_rx) = mpsc::channel();
+    let handle = client.handle.clone();
+    if let Err(err) = spawn_command_forwarder(command_rx, internal_tx.clone()) {
+        let _ = handle.kill();
+        return Err(err);
+    }
+    let process =
+        RelayedProcess::follow(client, internal_tx, InternalEvent::RelayLine, InternalEvent::StdoutClosed);
+    let config = CoordinatorConfig { event_tx, request: state.request.clone() };
+    let mut coordinator = AcpCoordinator::new(ChildProcess::Relayed(process), handle.input(), None, config);
+    coordinator.state = state;
+    coordinator.cursor = CursorTracker::enabled();
+    let spawned = thread::Builder::new()
+        .name("acp-coordinator".to_string())
+        .spawn(move || if restored { coordinator.serve(internal_rx) } else { coordinator.run(internal_rx) });
+    if let Err(err) = spawned {
+        let _ = handle.kill();
+        return Err(DriverError::Unavailable(format!("failed to spawn acp coordinator thread: {err}")));
+    }
+    Ok(DriverSession::new(event_rx, command_tx).committing_to(handle))
+}
+
+fn reattach(record: &std::path::Path) -> Result<Reattached, DriverError> {
+    let (client, state) = relay::attach_with_state::<DriverState>(record)?;
+    let Some(mut state) = state else {
+        let _ = client.handle.kill();
+        return Err(DriverError::Unavailable("the previous process left before the handshake".to_string()));
+    };
+    // requests written after the last cursor already used the next few ids
+    state.next_request_id += REATTACH_REQUEST_GAP;
+    let busy = state.busy();
+    let awaiting_answer = state.awaiting_answer();
+    let awaiting_permission = awaiting_answer || state.awaiting_permission();
+    let session = run_relayed(client, state, true)?;
+    Ok(Reattached { session, busy, awaiting_permission, awaiting_answer })
+}
+
 enum InternalEvent {
     StdoutLine(String),
+    RelayLine(u64, String),
     StdoutReadError(String),
     StderrReadError(String),
     StdoutClosed,
@@ -453,11 +542,11 @@ enum CorrelationOutcome {
     Stop,
 }
 
-struct AcpCoordinator<W: Write> {
-    child: ChildProcess,
-    stdin: Option<W>,
-    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
-    event_tx: Sender<SessionEvent>,
+const REATTACH_REQUEST_GAP: i64 = 1000;
+
+// What a new process needs to continue a running conversation from the relay's cursor.
+#[derive(Serialize, Deserialize)]
+struct DriverState {
     request: StartRequest,
     translator: TranslatorState,
     next_request_id: i64,
@@ -478,26 +567,14 @@ struct AcpCoordinator<W: Write> {
     queued_inputs: VecDeque<UserInput>,
     ready: bool,
     turn_in_flight: bool,
-    stdout_closed: bool,
-    shutting_down: bool,
 }
 
-impl<W: Write> AcpCoordinator<W> {
-    fn new(
-        child: ChildProcess,
-        stdin: W,
-        stderr_handle: Option<JoinHandle<VecDeque<String>>>,
-        config: CoordinatorConfig,
-    ) -> Self {
-        let translator = TranslatorState::new(config.request.cwd.clone());
-        let permission_mode = config.request.permission_mode;
+impl DriverState {
+    fn new(request: StartRequest) -> Self {
         Self {
-            child,
-            stdin: Some(stdin),
-            stderr_handle,
-            event_tx: config.event_tx,
-            request: config.request,
-            translator,
+            translator: TranslatorState::new(request.cwd.clone()),
+            permission_mode: request.permission_mode,
+            request,
             next_request_id: 1,
             init_request_id: None,
             session_request_id: None,
@@ -510,12 +587,52 @@ impl<W: Write> AcpCoordinator<W> {
             pending_mode: None,
             available_modes: Vec::new(),
             image_capable: false,
-            permission_mode,
             active_prompt_request_id: None,
             pending_permissions: HashMap::new(),
             queued_inputs: VecDeque::new(),
             ready: false,
             turn_in_flight: false,
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.turn_in_flight || !self.queued_inputs.is_empty()
+    }
+
+    fn awaiting_permission(&self) -> bool {
+        !self.pending_permissions.is_empty()
+    }
+
+    fn awaiting_answer(&self) -> bool {
+        false
+    }
+}
+
+struct AcpCoordinator<W: Write> {
+    child: ChildProcess,
+    stdin: Option<W>,
+    stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+    event_tx: Sender<SessionEvent>,
+    state: DriverState,
+    cursor: CursorTracker,
+    stdout_closed: bool,
+    shutting_down: bool,
+}
+
+impl<W: Write> AcpCoordinator<W> {
+    fn new(
+        child: ChildProcess,
+        stdin: W,
+        stderr_handle: Option<JoinHandle<VecDeque<String>>>,
+        config: CoordinatorConfig,
+    ) -> Self {
+        Self {
+            child,
+            stdin: Some(stdin),
+            stderr_handle,
+            event_tx: config.event_tx,
+            state: DriverState::new(config.request),
+            cursor: CursorTracker::default(),
             stdout_closed: false,
             shutting_down: false,
         }
@@ -523,15 +640,29 @@ impl<W: Write> AcpCoordinator<W> {
 
     fn run(mut self, rx: Receiver<InternalEvent>) {
         let init_id = self.alloc_id();
-        self.init_request_id = Some(init_id);
+        self.state.init_request_id = Some(init_id);
         if let Err(err) = self.write_json(&initialize_request(init_id)) {
             self.fail(err);
             self.finish();
             return;
         }
 
-        while let Ok(event) = rx.recv() {
+        self.serve(rx);
+    }
+
+    fn serve(mut self, rx: Receiver<InternalEvent>) {
+        loop {
+            if let Some(cursor) = self.cursor.take(&self.state) {
+                let _ = self.event_tx.send(cursor);
+            }
+            let Ok(event) = rx.recv() else { break };
             match event {
+                InternalEvent::RelayLine(seq, line) => {
+                    self.cursor.received(seq);
+                    if !self.handle_stdout_line(&line) {
+                        break;
+                    }
+                }
                 InternalEvent::StdoutLine(line) => {
                     if !self.handle_stdout_line(&line) {
                         break;
@@ -550,6 +681,7 @@ impl<W: Write> AcpCoordinator<W> {
                     break;
                 }
                 InternalEvent::Command(command) => {
+                    self.cursor.mark();
                     if !self.handle_command(command) {
                         break;
                     }
@@ -565,8 +697,8 @@ impl<W: Write> AcpCoordinator<W> {
     }
 
     fn alloc_id(&mut self) -> i64 {
-        let id = self.next_request_id;
-        self.next_request_id += 1;
+        let id = self.state.next_request_id;
+        self.state.next_request_id += 1;
         id
     }
 
@@ -576,12 +708,14 @@ impl<W: Write> AcpCoordinator<W> {
         };
         let encoded = serde_json::to_string(value)
             .map_err(|err| format!("failed to serialize acp message: {err}"))?;
+        self.cursor.mark();
         writeln!(stdin, "{encoded}")
             .and_then(|()| stdin.flush())
             .map_err(|err| format!("failed to write to acp stdin: {err}"))
     }
 
     fn emit(&mut self, event: SessionEvent) -> bool {
+        self.cursor.mark_for(&event);
         if self.event_tx.send(event).is_err() {
             self.shutting_down = true;
             return false;
@@ -625,7 +759,7 @@ impl<W: Write> AcpCoordinator<W> {
             CorrelationOutcome::Stop => return false,
         }
 
-        let output = translate_message(&message, &mut self.translator);
+        let output = translate_message(&message, &mut self.state.translator);
         for response in &output.auto_responses {
             if let Err(err) = self.write_json(response) {
                 return self.fail(err);
@@ -644,7 +778,7 @@ impl<W: Write> AcpCoordinator<W> {
                 }
                 events.clear();
             } else {
-                self.pending_permissions
+                self.state.pending_permissions
                     .insert(pending.request_id.clone(), pending);
             }
         }
@@ -662,7 +796,7 @@ impl<W: Write> AcpCoordinator<W> {
                 matches!(event, SessionEvent::PermissionRequested { kind, .. } if allowed(kind))
             })
         };
-        match self.permission_mode {
+        match self.state.permission_mode {
             PermissionMode::Ask | PermissionMode::Plan => false,
             PermissionMode::AcceptEdits => is_request(|kind| matches!(kind, ToolKind::FileEdit)),
             PermissionMode::Auto => is_request(|kind| {
@@ -678,49 +812,49 @@ impl<W: Write> AcpCoordinator<W> {
                 id: RequestId::Number(id),
                 result,
             } => {
-                if self.init_request_id == Some(*id) {
-                    self.init_request_id = None;
+                if self.state.init_request_id == Some(*id) {
+                    self.state.init_request_id = None;
                     return if self.handle_initialize_response(result) {
                         CorrelationOutcome::Handled
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.session_request_id == Some(*id) {
-                    self.session_request_id = None;
+                if self.state.session_request_id == Some(*id) {
+                    self.state.session_request_id = None;
                     return if self.handle_session_open_response(result) {
                         CorrelationOutcome::Handled
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.model_request_id == Some(*id) {
-                    self.model_request_id = None;
-                    self.current_model = self.pending_model.take();
-                    self.ready = true;
+                if self.state.model_request_id == Some(*id) {
+                    self.state.model_request_id = None;
+                    self.state.current_model = self.state.pending_model.take();
+                    self.state.ready = true;
                     return if self.maybe_start_next_turn() {
                         CorrelationOutcome::Handled
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.mode_request_id == Some(*id) {
-                    self.mode_request_id = None;
-                    self.current_mode = self.pending_mode.take();
-                    self.ready = true;
+                if self.state.mode_request_id == Some(*id) {
+                    self.state.mode_request_id = None;
+                    self.state.current_mode = self.state.pending_mode.take();
+                    self.state.ready = true;
                     return if self.maybe_start_next_turn() {
                         CorrelationOutcome::Handled
                     } else {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.active_prompt_request_id == Some(*id) {
-                    self.active_prompt_request_id = None;
-                    self.turn_in_flight = false;
-                    self.pending_permissions.clear();
+                if self.state.active_prompt_request_id == Some(*id) {
+                    self.state.active_prompt_request_id = None;
+                    self.state.turn_in_flight = false;
+                    self.state.pending_permissions.clear();
                     let stop_reason = parse_prompt_stop_reason(result);
                     let usage = parse_prompt_usage(result);
-                    for event in self.translator.finish_turn(stop_reason, usage) {
+                    for event in self.state.translator.finish_turn(stop_reason, usage) {
                         if !self.emit(event) {
                             return CorrelationOutcome::Stop;
                         }
@@ -737,27 +871,27 @@ impl<W: Write> AcpCoordinator<W> {
                 id: Some(RequestId::Number(id)),
                 error,
             } => {
-                if self.init_request_id == Some(*id) {
-                    self.init_request_id = None;
+                if self.state.init_request_id == Some(*id) {
+                    self.state.init_request_id = None;
                     self.fail(format!(
                         "acp initialize failed ({}): {}",
                         error.code, error.message
                     ));
                     return CorrelationOutcome::Stop;
                 }
-                if self.session_request_id == Some(*id) {
-                    self.session_request_id = None;
+                if self.state.session_request_id == Some(*id) {
+                    self.state.session_request_id = None;
                     self.fail(format!(
                         "acp session start failed ({}): {}",
                         error.code, error.message
                     ));
                     return CorrelationOutcome::Stop;
                 }
-                if self.model_request_id == Some(*id) {
-                    self.model_request_id = None;
-                    self.pending_model = None;
-                    self.ready = true;
-                    self.queued_inputs.pop_front();
+                if self.state.model_request_id == Some(*id) {
+                    self.state.model_request_id = None;
+                    self.state.pending_model = None;
+                    self.state.ready = true;
+                    self.state.queued_inputs.pop_front();
                     if !self.emit(SessionEvent::Error {
                         message: format!(
                             "acp model change failed ({}): {}. Pick another model and resend.",
@@ -774,11 +908,11 @@ impl<W: Write> AcpCoordinator<W> {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.mode_request_id == Some(*id) {
-                    self.mode_request_id = None;
-                    self.pending_mode = None;
-                    self.ready = true;
-                    self.queued_inputs.pop_front();
+                if self.state.mode_request_id == Some(*id) {
+                    self.state.mode_request_id = None;
+                    self.state.pending_mode = None;
+                    self.state.ready = true;
+                    self.state.queued_inputs.pop_front();
                     if !self.emit(SessionEvent::Error {
                         message: format!(
                             "acp mode change failed ({}): {}. Pick another mode and resend.",
@@ -795,11 +929,11 @@ impl<W: Write> AcpCoordinator<W> {
                         CorrelationOutcome::Stop
                     };
                 }
-                if self.active_prompt_request_id == Some(*id) {
-                    self.active_prompt_request_id = None;
-                    self.turn_in_flight = false;
-                    self.pending_permissions.clear();
-                    if let Some(final_message) = self.translator.flush_assistant_message()
+                if self.state.active_prompt_request_id == Some(*id) {
+                    self.state.active_prompt_request_id = None;
+                    self.state.turn_in_flight = false;
+                    self.state.pending_permissions.clear();
+                    if let Some(final_message) = self.state.translator.flush_assistant_message()
                         && !self.emit(final_message)
                     {
                         return CorrelationOutcome::Stop;
@@ -830,19 +964,19 @@ impl<W: Write> AcpCoordinator<W> {
     }
 
     fn handle_initialize_response(&mut self, result: &Value) -> bool {
-        self.image_capable = result["agentCapabilities"]["promptCapabilities"]["image"]
+        self.state.image_capable = result["agentCapabilities"]["promptCapabilities"]["image"]
             .as_bool()
             .unwrap_or(false);
         let load_session = serde_json::from_value::<InitializeResult>(result.clone())
             .map(|parsed| parsed.agent_capabilities.supports_load_session())
             .unwrap_or(false);
         let session_req_id = self.alloc_id();
-        self.session_request_id = Some(session_req_id);
-        let payload = match (self.request.resume.as_deref(), load_session) {
+        self.state.session_request_id = Some(session_req_id);
+        let payload = match (self.state.request.resume.as_deref(), load_session) {
             (Some(session_id), true) => {
-                session_load_request(session_req_id, session_id, &self.request.cwd)
+                session_load_request(session_req_id, session_id, &self.state.request.cwd)
             }
-            _ => session_new_request(session_req_id, &self.request.cwd),
+            _ => session_new_request(session_req_id, &self.state.request.cwd),
         };
         if let Err(err) = self.write_json(&payload) {
             return self.fail(err);
@@ -856,13 +990,13 @@ impl<W: Write> AcpCoordinator<W> {
         let session_id = parsed
             .session_id
             .filter(|id| !id.trim().is_empty())
-            .or_else(|| self.request.resume.clone());
+            .or_else(|| self.state.request.resume.clone());
         let Some(session_id) = session_id else {
             return self.fail("invalid acp session response: missing sessionId".to_string());
         };
         let current_model = parsed.models.and_then(|models| models.current_model_id);
-        self.model_switchable = current_model.is_some();
-        let model = current_model.clone().or_else(|| self.request.model.clone());
+        self.state.model_switchable = current_model.is_some();
+        let model = current_model.clone().or_else(|| self.state.request.model.clone());
         let (current_mode, available_modes) = match parsed.modes {
             Some(modes) => (
                 modes.current_mode_id,
@@ -875,23 +1009,23 @@ impl<W: Write> AcpCoordinator<W> {
             None => (None, Vec::new()),
         };
 
-        self.current_model = current_model;
-        self.current_mode = current_mode.clone();
-        self.available_modes = available_modes.clone();
+        self.state.current_model = current_model;
+        self.state.current_mode = current_mode.clone();
+        self.state.available_modes = available_modes.clone();
         if let Some(event) =
-            self.translator
+            self.state.translator
                 .record_session_started(session_id.clone(), model, current_mode.clone())
             && !self.emit(event)
         {
             return false;
         }
 
-        if let Some(target_mode) = select_mode_id(self.request.permission_mode, &available_modes)
+        if let Some(target_mode) = select_mode_id(self.state.request.permission_mode, &available_modes)
             && current_mode.as_deref() != Some(target_mode.as_str())
         {
             let mode_req_id = self.alloc_id();
-            self.mode_request_id = Some(mode_req_id);
-            self.pending_mode = Some(target_mode.clone());
+            self.state.mode_request_id = Some(mode_req_id);
+            self.state.pending_mode = Some(target_mode.clone());
             if let Err(err) = self.write_json(&session_set_mode_request(
                 mode_req_id,
                 &session_id,
@@ -902,7 +1036,7 @@ impl<W: Write> AcpCoordinator<W> {
             return true;
         }
 
-        self.ready = true;
+        self.state.ready = true;
         self.maybe_start_next_turn()
     }
 
@@ -919,7 +1053,7 @@ impl<W: Write> AcpCoordinator<W> {
                 }) {
                     return false;
                 }
-                self.queued_inputs.push_back(input);
+                self.state.queued_inputs.push_back(input);
                 self.maybe_start_next_turn()
             }
             DriverCommand::Steer(input) => {
@@ -933,31 +1067,31 @@ impl<W: Write> AcpCoordinator<W> {
                 }) {
                     return false;
                 }
-                if self.turn_in_flight {
+                if self.state.turn_in_flight {
                     if !self.cancel_pending_permissions() {
                         return false;
                     }
-                    if let Some(session_id) = self.translator.session_id().map(str::to_string) {
+                    if let Some(session_id) = self.state.translator.session_id().map(str::to_string) {
                         if let Err(err) = self.write_json(&session_cancel_notification(&session_id))
                         {
                             return self.fail(err);
                         }
                     }
-                    self.queued_inputs.push_front(input);
+                    self.state.queued_inputs.push_front(input);
                     return true;
                 }
-                self.queued_inputs.push_back(input);
+                self.state.queued_inputs.push_back(input);
                 self.maybe_start_next_turn()
             }
             DriverCommand::Interrupt => {
-                self.queued_inputs.clear();
+                self.state.queued_inputs.clear();
                 if !self.cancel_pending_permissions() {
                     return false;
                 }
-                if !self.turn_in_flight {
+                if !self.state.turn_in_flight {
                     return true;
                 }
-                let Some(session_id) = self.translator.session_id().map(str::to_string) else {
+                let Some(session_id) = self.state.translator.session_id().map(str::to_string) else {
                     return true;
                 };
                 if let Err(err) = self.write_json(&session_cancel_notification(&session_id)) {
@@ -971,7 +1105,7 @@ impl<W: Write> AcpCoordinator<W> {
                 mode,
                 message: _,
             } => {
-                let Some(pending) = self.pending_permissions.get(&request_id).cloned() else {
+                let Some(pending) = self.state.pending_permissions.get(&request_id).cloned() else {
                     return self.emit(SessionEvent::Error {
                         message: format!("Unknown permission request: {request_id}"),
                         class: None,
@@ -990,7 +1124,7 @@ impl<W: Write> AcpCoordinator<W> {
                     });
                     return false;
                 }
-                self.pending_permissions.remove(&request_id);
+                self.state.pending_permissions.remove(&request_id);
                 if decision != PermissionDecision::Deny
                     && let Some(mode) = mode
                     && !self.switch_mode_live(mode)
@@ -1029,7 +1163,7 @@ impl<W: Write> AcpCoordinator<W> {
 
     fn cancel_pending_permissions(&mut self) -> bool {
         let pending: Vec<PendingPermission> =
-            self.pending_permissions.drain().map(|(_, p)| p).collect();
+            self.state.pending_permissions.drain().map(|(_, p)| p).collect();
         for permission in pending {
             if let Err(err) = self.write_json(&permission_cancelled_response(&permission.rpc_id)) {
                 return self.fail(err);
@@ -1045,19 +1179,19 @@ impl<W: Write> AcpCoordinator<W> {
     }
 
     fn switch_mode_live(&mut self, mode: PermissionMode) -> bool {
-        self.permission_mode = mode;
-        let Some(target) = select_mode_id(mode, &self.available_modes) else {
+        self.state.permission_mode = mode;
+        let Some(target) = select_mode_id(mode, &self.state.available_modes) else {
             return true;
         };
-        if self.current_mode.as_deref() == Some(target.as_str()) {
+        if self.state.current_mode.as_deref() == Some(target.as_str()) {
             return true;
         }
-        let Some(session_id) = self.translator.session_id().map(str::to_string) else {
+        let Some(session_id) = self.state.translator.session_id().map(str::to_string) else {
             return true;
         };
         let id = self.alloc_id();
-        self.mode_request_id = Some(id);
-        self.pending_mode = Some(target.clone());
+        self.state.mode_request_id = Some(id);
+        self.state.pending_mode = Some(target.clone());
         if let Err(err) = self.write_json(&session_set_mode_request(id, &session_id, &target)) {
             return self.fail(err);
         }
@@ -1065,20 +1199,20 @@ impl<W: Write> AcpCoordinator<W> {
     }
 
     fn maybe_start_next_turn(&mut self) -> bool {
-        if !self.ready || self.turn_in_flight {
+        if !self.state.ready || self.state.turn_in_flight {
             return true;
         }
-        let Some(session_id) = self.translator.session_id().map(str::to_string) else {
+        let Some(session_id) = self.state.translator.session_id().map(str::to_string) else {
             return true;
         };
-        let Some(next_input) = self.queued_inputs.front() else {
+        let Some(next_input) = self.state.queued_inputs.front() else {
             return true;
         };
         let target_model = next_input.selection.model.clone();
         let requested_mode = next_input.selection.permission_mode;
-        let target_mode = select_mode_id(requested_mode, &self.available_modes);
+        let target_mode = select_mode_id(requested_mode, &self.state.available_modes);
         if requested_mode == PermissionMode::Plan && target_mode.is_none() {
-            self.queued_inputs.pop_front();
+            self.state.queued_inputs.pop_front();
             return self.emit(SessionEvent::Error {
                 message: "This agent does not advertise a plan mode; pick another permission mode and resend.".to_string(),
                 class: None,
@@ -1086,10 +1220,10 @@ impl<W: Write> AcpCoordinator<W> {
             });
         }
         if let Some(model) = target_model
-            && Some(&model) != self.current_model.as_ref()
+            && Some(&model) != self.state.current_model.as_ref()
         {
-            if !self.model_switchable {
-                self.queued_inputs.pop_front();
+            if !self.state.model_switchable {
+                self.state.queued_inputs.pop_front();
                 return self.emit(SessionEvent::Error {
                     message: format!(
                         "This agent does not support switching models in a session; start a new session to use {model}."
@@ -1099,34 +1233,34 @@ impl<W: Write> AcpCoordinator<W> {
                 });
             }
             let id = self.alloc_id();
-            self.model_request_id = Some(id);
-            self.pending_model = Some(model.clone());
-            self.ready = false;
+            self.state.model_request_id = Some(id);
+            self.state.pending_model = Some(model.clone());
+            self.state.ready = false;
             if let Err(err) = self.write_json(&session_set_model_request(id, &session_id, &model)) {
                 return self.fail(err);
             }
             return true;
         }
         if let Some(mode) = target_mode
-            && self.current_mode.as_ref() != Some(&mode)
+            && self.state.current_mode.as_ref() != Some(&mode)
         {
             let id = self.alloc_id();
-            self.mode_request_id = Some(id);
-            self.pending_mode = Some(mode.clone());
-            self.ready = false;
+            self.state.mode_request_id = Some(id);
+            self.state.pending_mode = Some(mode.clone());
+            self.state.ready = false;
             if let Err(err) = self.write_json(&session_set_mode_request(id, &session_id, &mode)) {
                 return self.fail(err);
             }
             return true;
         }
-        let Some(next_input) = self.queued_inputs.pop_front() else {
+        let Some(next_input) = self.state.queued_inputs.pop_front() else {
             return true;
         };
-        self.permission_mode = next_input.selection.permission_mode;
+        self.state.permission_mode = next_input.selection.permission_mode;
         let mut text = next_input.text;
         let mut images = Vec::new();
         for path in &next_input.images {
-            if !self.image_capable {
+            if !self.state.image_capable {
                 text.push_str(&format!("\n{}", path.display()));
                 continue;
             }
@@ -1144,16 +1278,16 @@ impl<W: Write> AcpCoordinator<W> {
         let mut prompt = vec![json!({"type":"text", "text":text})];
         prompt.extend(images);
         let id = self.alloc_id();
-        self.active_prompt_request_id = Some(id);
-        self.turn_in_flight = true;
-        let turn_started = self.translator.begin_turn();
+        self.state.active_prompt_request_id = Some(id);
+        self.state.turn_in_flight = true;
+        let turn_started = self.state.translator.begin_turn();
         if !self.emit(turn_started) {
             return false;
         }
         if let Err(err) = self.write_json(&session_prompt_request(id, &session_id, prompt)) {
-            self.active_prompt_request_id = None;
-            self.turn_in_flight = false;
-            self.queued_inputs.clear();
+            self.state.active_prompt_request_id = None;
+            self.state.turn_in_flight = false;
+            self.state.queued_inputs.clear();
             return self.fail(err);
         }
         true
@@ -1191,7 +1325,10 @@ impl<W: Write> AcpCoordinator<W> {
             .take()
             .and_then(|handle| handle.join().ok())
             .unwrap_or_default();
-        let tail = stderr_lines.into_iter().collect::<Vec<_>>().join("\n");
+        let tail = self
+            .child
+            .relayed_stderr()
+            .unwrap_or_else(|| stderr_lines.into_iter().collect::<Vec<_>>().join("\n"));
 
         match status {
             Ok(exit) => {
@@ -1225,6 +1362,7 @@ impl<W: Write> AcpCoordinator<W> {
                 let _ = self.event_tx.send(SessionEvent::Exited { code: None });
             }
         }
+        self.child.release();
     }
 }
 
@@ -1305,6 +1443,70 @@ mod tests {
             append_system_prompt: None,
             fork: None,
         }
+    }
+
+    fn serve_restored(state: DriverState, messages: Vec<InternalEvent>) -> (Vec<SessionEvent>, Vec<Value>) {
+        let writer = SharedWriter::default();
+        let (event_tx, event_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        for message in messages {
+            tx.send(message).unwrap();
+        }
+        drop(tx);
+        let config = CoordinatorConfig { event_tx, request: state.request.clone() };
+        let process = ChildProcess::Fake(FakeProcess::new(0));
+        let mut coordinator = AcpCoordinator::new(process, writer.clone(), None, config);
+        coordinator.state = state;
+        coordinator.cursor = CursorTracker::enabled();
+        coordinator.serve(rx);
+        (event_rx.into_iter().collect(), writer.lines())
+    }
+
+    #[test]
+    fn streamed_text_is_whole_after_continuing_from_the_last_cursor() {
+        let mut state = DriverState::new(base_request(PermissionMode::Ask, None));
+        state.translator.record_session_started("s".into(), None, None);
+        state.ready = true;
+        let input = UserInput {
+            text: "hi".into(),
+            images: Vec::new(),
+            selection: chat_session::TurnSelection {
+                model: None,
+                effort: None,
+                permission_mode: PermissionMode::Ask,
+                fast: false,
+            },
+        };
+        let chunk = |seq, text: &str| {
+            InternalEvent::RelayLine(
+                seq,
+                json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}}).to_string(),
+            )
+        };
+        let (events, written) = serve_restored(
+            state,
+            vec![InternalEvent::Command(DriverCommand::Send(input)), chunk(1, "one "), chunk(2, "two ")],
+        );
+        let (seq, saved) = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                SessionEvent::RelayCursor { seq, state } => Some((*seq, state.clone())),
+                _ => None,
+            })
+            .expect("a cursor");
+        assert_eq!(seq, 0, "streamed text must stay replayable");
+        let restored: DriverState = serde_json::from_value(saved).unwrap();
+        assert!(restored.busy());
+
+        let done = json!({"jsonrpc":"2.0","id":written[0]["id"],"result":{"stopReason":"end_turn"}}).to_string();
+        let (events, written) = serve_restored(
+            restored,
+            vec![chunk(1, "one "), chunk(2, "two "), chunk(3, "three"), InternalEvent::RelayLine(4, done)],
+        );
+        assert!(written.is_empty(), "no second handshake or prompt: {written:?}");
+        assert!(events.iter().any(|event| matches!(event, SessionEvent::AssistantMessage { text, .. } if text == "one two three")));
+        assert!(events.iter().any(|event| matches!(event, SessionEvent::TurnCompleted { .. })));
     }
 
     #[test]

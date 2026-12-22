@@ -570,6 +570,8 @@ pub async fn brain_main() {
         }
     };
     orch::cli_env::prewarm();
+    // before any client connects: a chat opened first would be closed as interrupted and get a second CLI
+    tokio::task::block_in_place(chat_sessions::reattach_running);
     tokio::task::block_in_place(|| reconnect_sessions());
     uninstall_claude_hook();
     install_claude_mod();
@@ -631,6 +633,12 @@ pub fn cli_main() {
     }
     if std::env::args().nth(1).as_deref() == Some("app") {
         app_cmd();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("chat-relay") {
+        if let Some(record) = std::env::args_os().nth(2) {
+            chat_session::relay::relay_main(std::path::Path::new(&record));
+        }
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("note") {

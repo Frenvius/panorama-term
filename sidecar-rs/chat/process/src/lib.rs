@@ -1,49 +1,8 @@
-use std::io::BufRead;
 use std::process::{Command, Stdio};
 
 mod agy;
 
 pub use agy::{parse_semver, resolve_agy_program};
-
-pub fn read_bounded_line(
-    reader: &mut impl BufRead,
-    max_bytes: usize,
-) -> std::io::Result<Option<String>> {
-    let mut buf = Vec::new();
-    let mut saw_any = false;
-    loop {
-        let available = match reader.fill_buf() {
-            Ok(available) => available,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        if available.is_empty() {
-            if !saw_any {
-                return Ok(None);
-            }
-            break;
-        }
-        saw_any = true;
-        let (chunk, done) = match available.iter().position(|&b| b == b'\n') {
-            Some(idx) => (&available[..=idx], true),
-            None => (available, false),
-        };
-        let remaining = max_bytes.saturating_sub(buf.len());
-        let to_copy = chunk.len().min(remaining);
-        if to_copy > 0 {
-            buf.extend_from_slice(&chunk[..to_copy]);
-        }
-        let consumed = chunk.len();
-        reader.consume(consumed);
-        if done {
-            break;
-        }
-    }
-    while matches!(buf.last(), Some(b'\n' | b'\r')) {
-        buf.pop();
-    }
-    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
-}
 
 pub fn kill_process_tree(pid: u32) {
     #[cfg(windows)]
