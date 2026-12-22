@@ -1815,7 +1815,9 @@ impl ChatSessions {
             })
             .collect::<Vec<WireEvent>>();
         self.broadcast_locked(&inner, session_id, Frame::Events { events: wires });
-        if status_changed {
+        let compaction_satisfied = batch.iter().any(|event| matches!(event, SessionEvent::Compacted { .. }))
+            && queue_drop_leading_compactions(&mut inner, session_id);
+        if status_changed || compaction_satisfied {
             self.broadcast_session_locked(&inner, session_id);
         }
 
@@ -3048,6 +3050,16 @@ fn queue_remove_item(inner: &mut State, session_id: SessionId, id: &str) -> bool
     queued.len() != before
 }
 
+// A compaction queued behind other prompts stays: those prompts grow the context again.
+fn queue_drop_leading_compactions(inner: &mut State, session_id: SessionId) -> bool {
+    let Some(queued) = inner.turn_queue.get_mut(&session_id) else {
+        return false;
+    };
+    let leading = queued.iter().take_while(|item| matches!(item.item, QueuedItem::Compact)).count();
+    queued.drain(..leading);
+    leading > 0
+}
+
 fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option<QueuedItem> {
     let queued = inner.turn_queue.get_mut(&session_id)?;
     let position = queued.iter().position(|item| item.id == id)?;
@@ -3553,6 +3565,20 @@ mod tests {
         let queue = queued_prompts(&inner, id);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].text, "/compact");
+    }
+
+    #[test]
+    fn auto_compaction_satisfies_a_queued_compact() {
+        let (mgr, id, command_rx) = running_manager("compact-satisfied", SessionStatus::Running);
+        mgr.compact(id).unwrap();
+        mgr.send(id, turn_request("next prompt")).unwrap();
+        mgr.compact(id).unwrap();
+        let compacted = SessionEvent::Compacted { trigger: None, pre_tokens: None };
+        assert!(mgr.handle_event_batch(id, 1, vec![compacted], None));
+        let inner = mgr.inner.lock().unwrap();
+        let texts: Vec<String> = queued_prompts(&inner, id).into_iter().map(|prompt| prompt.text).collect();
+        assert_eq!(texts, ["next prompt", "/compact"]);
+        assert!(command_rx.try_recv().is_err());
     }
 
     #[test]
