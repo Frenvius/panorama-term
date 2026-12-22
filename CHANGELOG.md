@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.6.1]
+
+### Added
+- Background tasks tile: linked to its terminal, it follows subagents, monitors, Codex runs and orchestration workers, and keeps finished tasks with how they ended. Orchestration tasks can be stopped from it.
+- Past sessions: search by title and message, and see relative times.
+- Status bar: Panorama memory usage, which can be hidden in Settings.
+- Chat tiles: see which hook is holding a turn, and open images in the image viewer.
+- Dock: reorder panel icons by dragging.
+
+### Changed
+- Add project: rebuilt folder picker with autocomplete and breadcrumbs.
+- Focus mode: sidebars slide fully closed, with toggles in the titlebar.
+- One consistent scrollbar style across the app.
+
+### Performance
+- The interface appears sooner on startup.
+
+### Fixed
+- Terminals: input and new terminals no longer stop working after an update replaces the background service.
+- Terminals: exited terminals release their resources.
+- Remote screens: moving or resizing a tile is no longer undone.
+- Chat tiles: scrolling up stops following new messages right away, and jump to bottom is hidden when there is nothing to scroll.
+- Chat tiles: images are restored when a message is taken back, and the copy button sits next to the text.
+- Notifications are cleared when their tile is closed.
+- Recent projects are ordered by actual use.
+- Linux: the main window no longer turns black on Wayland after maximizing while a notification is showing.
+
 ## [0.6.0]
 
 ### Added
