@@ -67,9 +67,16 @@
   transform: rotate(90deg);
 }
 
-.jumpPill {
+.jumpAnchor {
   position: sticky;
   bottom: 8px;
+  z-index: 1;
+  height: 0;
+}
+
+.jumpPill {
+  position: absolute;
+  bottom: 0;
   left: 50%;
   transform: translateX(-50%);
   display: block;
@@ -83,8 +90,6 @@
   cursor: pointer;
   white-space: nowrap;
   box-shadow: 0 2px 8px color-mix(in srgb, #000 40%, transparent);
-  margin: 0 auto;
-  width: fit-content;
 
   &:hover {
     background: var(--hover-2);

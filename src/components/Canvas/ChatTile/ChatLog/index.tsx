@@ -34,6 +34,8 @@ type DisplayItem =
   | { kind: 'row'; row: ChatLogRow }
   | { kind: 'group'; id: string; rows: ChatLogRow[]; summary: string; active: boolean; failed: number };
 
+const fitsViewport = (el: HTMLElement) => el.scrollHeight - el.clientHeight <= TAIL_THRESHOLD;
+
 const isGroupMember = (row: ChatLogRow) =>
   (row.kind === 'tool' && isCollapsibleToolKind(row.toolKind)) ||
   (row.kind === 'permission' && row.decision !== null) ||
@@ -80,6 +82,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const hasHandoff = chat.handoff !== null;
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const listRef = React.useRef<HTMLDivElement | null>(null);
   const followRef = React.useRef(true);
   const releasedRef = React.useRef(false);
   const [atBottom, setAtBottom] = React.useState(true);
@@ -178,11 +181,28 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const updateFollow = () => {
     const el = scrollRef.current;
     if (!el) return;
+    if (fitsViewport(el)) releasedRef.current = false;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const follow = !releasedRef.current && distance <= TAIL_THRESHOLD;
     followRef.current = follow;
     setAtBottom(follow);
   };
+
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    const list = listRef.current;
+    if (!el || !list) return;
+    const resumeFollowWhenFits = () => {
+      if (!fitsViewport(el)) return;
+      releasedRef.current = false;
+      followRef.current = true;
+      setAtBottom(true);
+    };
+    const observer = new ResizeObserver(resumeFollowWhenFits);
+    observer.observe(el);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
 
   const onScroll = () => {
     updateFollow();
@@ -390,14 +410,16 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
             </button>
           )}
         </div>
-        <div className={styles.virtualList} style={{ height: virtualizer.getTotalSize() }}>
+        <div ref={listRef} className={styles.virtualList} style={{ height: virtualizer.getTotalSize() }}>
           {virtualItems.map(renderVirtualItem)}
         </div>
         {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
         {!atBottom && (
-          <button type="button" className={styles.jumpPill} onClick={scrollToBottom}>
-            {'↓'} Jump to bottom
-          </button>
+          <div className={styles.jumpAnchor}>
+            <button type="button" className={styles.jumpPill} onClick={scrollToBottom}>
+              {'↓'} Jump to bottom
+            </button>
+          </div>
         )}
       </ScrollArea>
     </div>
