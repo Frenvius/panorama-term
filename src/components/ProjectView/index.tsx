@@ -70,7 +70,7 @@ import NewBoardDialog from '~/components/commons/NewBoardDialog';
 let pendingFocusTileId: string | null = null;
 
 const NO_PROJECTS: string[] = [];
-const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change Chat Folder', submit: 'Use folder', pickRow: 'Use' };
+const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change chat folder', submit: 'Use folder', pickRow: 'Use' };
 
 const ProjectView = () => {
   const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState, latestActiveState } =
@@ -86,6 +86,7 @@ const ProjectView = () => {
     activeTileId: selectedTileId,
     activeProject,
     recentProjects,
+    pushRecentProjects,
     selectProject,
     addProject,
     deleteProject,
@@ -739,6 +740,7 @@ const ProjectView = () => {
     const resolve = folderPickerResolveRef.current;
     folderPickerResolveRef.current = null;
     if (resolve) {
+      pushRecentProjects([path]);
       resolve(path);
       return;
     }

@@ -34,6 +34,7 @@ import { toStored, toRuntime } from '~/usecase/util/spaceCanvas';
 import { keepLocalSelection } from '~/usecase/util/projectSelection';
 import { spacesService } from '~/usecase/service/spaces.service';
 import { registerPendingSave } from '~/usecase/util/pendingSaves';
+import { loadRecentProjects, saveRecentProjects, mergeRecentProjects } from '~/usecase/util/recentProjects';
 import { unlinkNote, deleteNote, unlinkTerm } from '~/adapter/notes/notes.client';
 import { withFrameCreated, withFramePatched } from '~/usecase/util/frame';
 import { CELL, TILE_WIDTH, NOTE_WIDTH, NOTE_HEIGHT, TILE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, PREVIEW_TABS_KEY } from '~/usecase/util/constants';
@@ -75,8 +76,6 @@ const ownedBy = (tiles: Tile[], frames: Frame[], projects: string[], project: st
 
 const CLOSED_KEY = 'panorama:closedTiles';
 const CLOSED_MAX = 20;
-const RECENT_KEY = 'panorama:recentProjects';
-const RECENT_MAX = 12;
 
 const DEFAULT_LEFT_WIDTH = 240;
 const DEFAULT_RIGHT_WIDTH = 300;
@@ -98,38 +97,6 @@ const loadClosed = (): Tile[] => {
 const saveClosed = (stack: Tile[]): void => {
   try {
     setPref(CLOSED_KEY, JSON.stringify(stack.slice(-CLOSED_MAX)));
-  } catch {}
-};
-
-const dedupeProjectPaths = (paths: (string | undefined | null)[]): string[] => {
-  const result: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of paths) {
-    if (!raw) continue;
-    const norm = normalizeProjectPath(raw);
-    if (!norm) continue;
-    const key = norm.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(norm);
-    if (result.length >= RECENT_MAX) break;
-  }
-  return result;
-};
-
-const loadRecentProjects = (): string[] => {
-  try {
-    const raw = JSON.parse(getPref(RECENT_KEY) || '[]');
-    if (!Array.isArray(raw)) return [];
-    return dedupeProjectPaths(raw.filter((item): item is string => typeof item === 'string'));
-  } catch {
-    return [];
-  }
-};
-
-const saveRecentProjects = (projects: string[]): void => {
-  try {
-    setPref(RECENT_KEY, JSON.stringify(projects.slice(0, RECENT_MAX)));
   } catch {}
 };
 
@@ -166,7 +133,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     syncWithFrames(mountSeed?.projectView, initial.current.tiles, initial.current.frames)
   );
   const [recentProjects, setRecentProjects] = React.useState<string[]>(() =>
-    dedupeProjectPaths([...(mountSeed?.projectView?.projects ?? []), ...loadRecentProjects()])
+    mergeRecentProjects({ recent: loadRecentProjects(), known: mountSeed?.projectView?.projects })
   );
   const [fallbackActiveTileId, setFallbackActiveTileId] = React.useState<string | null>(null);
 
@@ -217,9 +184,9 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     });
   }, [frames]);
 
-  const pushRecentProjects = React.useCallback((paths: (string | undefined | null)[]) => {
+  const pushRecentProjects = React.useCallback((opened: (string | undefined | null)[], known: string[] = []) => {
     setRecentProjects((prev) => {
-      const next = dedupeProjectPaths([...paths, ...prev]);
+      const next = mergeRecentProjects({ known, opened, recent: prev });
       if (next.length === prev.length && next.every((p, idx) => p === prev[idx])) return prev;
       saveRecentProjects(next);
       return next;
@@ -228,7 +195,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
 
   React.useEffect(() => {
     if (projectView.projects.length > 0) {
-      pushRecentProjects([projectView.activeProject, ...projectView.projects]);
+      pushRecentProjects([projectView.activeProject], projectView.projects);
     }
   }, [projectView.projects, projectView.activeProject, pushRecentProjects]);
 
@@ -246,19 +213,14 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
           }
         }
         if (cancelled || found.length === 0) return;
-        setRecentProjects((prev) => {
-          const next = dedupeProjectPaths([...prev, ...found]);
-          if (next.length === prev.length && next.every((p, idx) => p === prev[idx])) return prev;
-          saveRecentProjects(next);
-          return next;
-        });
+        pushRecentProjects([], found);
       } catch {}
     };
     void discover();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pushRecentProjects]);
 
   const onPersistRef = React.useRef(onPersist);
   onPersistRef.current = onPersist;
@@ -1498,6 +1460,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     projects: projectView.projects,
     activeProject,
     recentProjects,
+    pushRecentProjects,
     selectProject,
     addProject,
     deleteProject,
