@@ -11,6 +11,7 @@ import { HEADER_PARTS_KEY, HEADER_PARTS_EVENT } from '~/usecase/util/headerParts
 import { AGENT_PROVIDERS_KEY, getSeenProviders } from '~/usecase/util/agentProviders';
 import { BUILTIN_THEME, setThemeChoice, setThemePref } from '~/usecase/util/theme';
 import { orchSettingsActions } from '~/usecase/hooks/useOrchSettings';
+import { setMemoryVisible } from '~/usecase/hooks/useMemoryVisible';
 import { setUsageProviders } from '~/usecase/hooks/useUsageProviders';
 import { MAX_ZOOM_KEY, FRAME_PAD_KEY, FRAME_PAD_DEFAULT, REORDER_MODE_KEY, USAGE_PROVIDERS, IDLE_COMPACTION_KEY } from '~/usecase/util/constants';
 
@@ -53,6 +54,7 @@ export const resetAgents = (): void => {
   setTasksAuto(false);
   setTasksDetail('normal');
   setUsageProviders(USAGE_PROVIDERS);
+  setMemoryVisible(true);
 };
 
 export const resetOrchestration = (): void => {
@@ -72,7 +74,7 @@ export const RESET_DESCRIPTIONS: Partial<Record<string, string>> = {
   appearance: 'Theme mode, dark and light theme, interface and code fonts, tile header parts.',
   terminal: 'Default shell and terminal font.',
   notifications: 'Toasts on, hidden over fullscreen apps, toast corner and display monitor.',
-  agents: 'Model provider visibility list, idle compaction and background tasks.',
+  agents: 'Model provider visibility list, status bar usage and memory, idle compaction and background tasks.',
   orchestration: 'Worker tile visibility, orchestrate hint, and archive retention. Role chains are not changed.',
   aiActions: 'Default provider and model, and all action overrides.',
   shortcuts: 'All keyboard shortcuts back to their defaults.'

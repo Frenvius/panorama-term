@@ -6,6 +6,7 @@ import { Plus, Check, RefreshCw } from 'lucide-react';
 
 import ContextMenu from '~/components/commons/ContextMenu';
 import { useAgentUsage } from '~/usecase/hooks/useAgentUsage';
+import { useMemoryVisible, toggleMemoryVisible } from '~/usecase/hooks/useMemoryVisible';
 import { useUsageProviders, toggleUsageProvider } from '~/usecase/hooks/useUsageProviders';
 import VersionMenu from '~/components/commons/StatusBar/VersionMenu';
 import UsageSegment from '~/components/commons/StatusBar/UsageSegment';
@@ -20,6 +21,7 @@ import styles from './styles.module.scss';
 
 const StatusBar = () => {
   const enabled = useUsageProviders();
+  const memoryVisible = useMemoryVisible();
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
   const { usage, loading, refresh } = useAgentUsage(enabled);
   const remote = useRemoteStatus();
@@ -39,11 +41,17 @@ const StatusBar = () => {
 
   const closeMenu = React.useCallback(() => setMenu(null), []);
 
-  const items: ContextMenuEntry[] = USAGE_PROVIDERS.map((provider) => ({
-    onSelect: () => toggleUsageProvider(provider),
-    label: `${PROVIDER_NAMES[provider]} Usage`,
-    icon: enabled.includes(provider) ? <Check size={14} strokeWidth={2} /> : <span />
-  }));
+  const checkIcon = (checked: boolean) => (checked ? <Check size={14} strokeWidth={2} /> : <span />);
+
+  const items: ContextMenuEntry[] = [
+    ...USAGE_PROVIDERS.map((provider) => ({
+      onSelect: () => toggleUsageProvider(provider),
+      label: `${PROVIDER_NAMES[provider]} Usage`,
+      icon: checkIcon(enabled.includes(provider))
+    })),
+    'separator',
+    { label: 'Memory Usage', onSelect: toggleMemoryVisible, icon: checkIcon(memoryVisible) }
+  ];
 
   const shown = usage.filter((u) => enabled.includes(u.provider) && u.error !== 'not-installed');
 
@@ -75,7 +83,7 @@ const StatusBar = () => {
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={items} onClose={closeMenu} />}
       <div className={styles.end}>
-        <MemoryIndicator />
+        {memoryVisible && <MemoryIndicator />}
         <VersionMenu />
       </div>
     </footer>

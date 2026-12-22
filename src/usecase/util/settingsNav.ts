@@ -63,6 +63,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'agents.available', section: 'agents', label: 'Available agents', keywords: ['agent', 'enable', 'disable', 'hide'] },
   { id: 'agents.modelPicker', section: 'agents', label: 'Model providers', keywords: ['provider', 'model'] },
   { id: 'agents.usage', section: 'agents', label: 'Status bar usage', keywords: ['usage', 'limit', 'quota', 'status bar'] },
+  { id: 'agents.memory', section: 'agents', label: 'Status bar memory', keywords: ['memory', 'ram', 'usage', 'status bar'] },
   { id: 'agents.copyOnSelect', section: 'agents', label: 'Copy on select', keywords: ['chat', 'transcript', 'clipboard', 'selection'] },
   { id: 'agents.idleCompaction', section: 'agents', label: 'Idle compaction', keywords: ['compact', 'idle', 'claude'] },
   { id: 'agents.tasksOpen', section: 'agents', label: 'Background tasks', keywords: ['shell', 'task', 'background', 'tile', 'codex'] },

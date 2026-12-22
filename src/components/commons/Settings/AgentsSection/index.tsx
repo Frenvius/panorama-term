@@ -3,6 +3,7 @@ import React from 'react';
 import { getSetting, setSetting } from '~/adapter/settings/settings.client';
 import { USAGE_PROVIDERS, IDLE_COMPACTION_KEY, CHAT_COPY_ON_SELECT_KEY } from '~/usecase/util/constants';
 import { PROVIDER_NAMES } from '~/components/commons/StatusBar/constants';
+import { useMemoryVisible, toggleMemoryVisible } from '~/usecase/hooks/useMemoryVisible';
 import { useUsageProviders, toggleUsageProvider } from '~/usecase/hooks/useUsageProviders';
 import { setProviderHidden, getSeenProviders, getHiddenProviders } from '~/usecase/util/agentProviders';
 import Group from '~/components/commons/Settings/Group';
@@ -53,6 +54,7 @@ const AgentsSection = () => {
   const [providers] = React.useState(getSeenProviders);
   const [hiddenProviders, setHiddenProviders] = React.useState(getHiddenProviders);
   const usageProviders = useUsageProviders();
+  const memoryVisible = useMemoryVisible();
   const [tasksOpen, setOpen] = React.useState(getTasksOpen);
   const [tasksLink, setLink] = React.useState(getTasksLink);
   const [tasksAuto, setAuto] = React.useState(getTasksAuto);
@@ -132,6 +134,9 @@ const AgentsSection = () => {
             </Row>
           );
         })}
+        <Row settingId="agents.memory" label="Memory" description="Show Panorama and system memory in the status bar.">
+          <Switch checked={memoryVisible} onChange={toggleMemoryVisible} label="Memory" />
+        </Row>
       </Group>
       <Group label="Chat">
         <Row settingId="agents.copyOnSelect" label="Copy on select" description="Automatically copy text you select in a chat transcript.">
