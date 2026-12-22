@@ -4344,7 +4344,10 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
     let retry_of_c = retry_of.clone();
     let owner_c = owner_for_dispatch.clone();
     let merge_branch_c = merge_branch.clone();
-    let account = routed.as_ref().and_then(|_| account_for_profile(&profile));
+    let repo = state().lock().unwrap_or_else(|e| e.into_inner())
+        .runs.get(&run_id).map(|e| e.run.repo.clone()).unwrap_or_default();
+    let account = routed.as_ref().and_then(|_| account_for_profile(&profile, &repo));
+    crate::accounts::pin_tile_to_project(&tile_id, &repo);
     let mut extra_env = resolve_env(&profile.env, Some(&base));
     let native_home = worker::pin_native_home(&profile.exe, &tile_id, &mut extra_env);
     extra_env.push(("PANORAMA_RUN_ID".into(), run_id.clone()));
@@ -4547,11 +4550,11 @@ fn routed_dispatch_fields(input: RoutedFieldsInput) -> Result<Value, String> {
     }
 }
 
-fn account_for_profile(profile: &crate::orch::profiles::Profile) -> Option<String> {
+fn account_for_profile(profile: &crate::orch::profiles::Profile, cwd: &str) -> Option<String> {
     if profile.provider {
         return None;
     }
-    crate::accounts::default_account_id(&profile.exe)
+    crate::accounts::account_for_cwd(&profile.exe, cwd)
 }
 
 struct EnterWaitingInput {

@@ -164,6 +164,11 @@ impl Service {
         Ok((id, "agy"))
     }
 
+    pub(super) fn agy_login_waiting(&self) -> bool {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).values()
+            .any(|p| p.login.is_none() && matches!(p.state, PendingState::Waiting))
+    }
+
     pub fn spawn_poll(self: &std::sync::Arc<Self>, pending_id: String) {
         let svc = self.clone();
         std::thread::spawn(move || {
@@ -252,7 +257,10 @@ impl Service {
         if let Some(path) = &self.settings_path {
             let _ = crate::orch::agy::strip_model_provider(path);
         }
-        Ok(json!({ "tiles": agy_tiles() }))
+        let tiles = agy_tiles();
+        self.agy_restarting.lock().unwrap_or_else(|e| e.into_inner())
+            .extend(tiles.iter().filter_map(|tile| tile["tileId"].as_str().map(str::to_string)));
+        Ok(json!({ "tiles": tiles }))
     }
 
     pub fn live_agy(&self) -> Option<String> {
@@ -262,7 +270,7 @@ impl Service {
     }
 }
 
-fn agy_tiles() -> Vec<Value> {
+pub(super) fn agy_tiles() -> Vec<Value> {
     use std::sync::atomic::Ordering;
     let sessions: HashMap<String, std::sync::Arc<crate::Session>> =
         crate::sessions().lock().unwrap_or_else(|e| e.into_inner()).clone();

@@ -22,6 +22,7 @@ import {
   Pencil,
   Search,
   Trash2,
+  UserRound,
   Wand2,
   Circle,
   BellOff,
@@ -61,6 +62,7 @@ import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { canSleep, hasSleepableTerminal } from '~/usecase/util/dormant';
 import { frameBoards, liveBoards } from '~/usecase/util/boardProject';
 import ConfirmDialog from '~/components/commons/Settings/ConfirmDialog';
+import ProjectAccountsDialog from '~/components/commons/ProjectAccountsDialog';
 import { boardSubmenu } from '~/components/commons/ContextMenu/boardSubmenu';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
@@ -477,6 +479,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   const [tileMenu, setTileMenu] = React.useState<TileMenuState | null>(null);
   const [renamingTileId, setRenamingTileId] = React.useState<string | null>(null);
   const [terminateGroup, setTerminateGroup] = React.useState<ProjectGroup | null>(null);
+  const [accountsGroup, setAccountsGroup] = React.useState<ProjectGroup | null>(null);
   const [now, setNow] = React.useState(Date.now);
   const [ides, setIdes] = React.useState<IdeInfo[]>(cachedIdes);
   const [idesLoading, setIdesLoading] = React.useState(false);
@@ -627,6 +630,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
   const closeGroupMenu = () => setGroupMenu(null);
   const closeTileMenu = () => setTileMenu(null);
   const cancelTerminate = () => setTerminateGroup(null);
+  const closeAccounts = () => setAccountsGroup(null);
 
   const confirmTerminate = () => {
     if (!terminateGroup) return;
@@ -711,6 +715,13 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
         icon: <ClipboardCopy size={15} strokeWidth={1.75} />,
         onSelect: () => { if (group.path) void writeClipboard(group.path); }
       });
+      if (group.path !== '~') {
+        items.push({
+          label: 'Default accounts...',
+          icon: <UserRound size={15} strokeWidth={1.75} />,
+          onSelect: () => setAccountsGroup(group)
+        });
+      }
       const boardItem = groupBoardItem(group);
       if (boardItem) items.push('separator', boardItem);
     }
@@ -1070,6 +1081,9 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
           onClose={closeTileMenu}
           items={buildTileMenuItems(tileMenu.tile)}
         />
+      )}
+      {accountsGroup?.path && (
+        <ProjectAccountsDialog path={accountsGroup.path} title={accountsGroup.title} onClose={closeAccounts} />
       )}
       {terminateGroup && (
         <ConfirmDialog

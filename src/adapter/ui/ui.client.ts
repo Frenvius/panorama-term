@@ -19,6 +19,7 @@ export interface AccountsSwitchEvent {
   id: string;
   label?: string;
   tileId?: string;
+  source?: string;
   tiles?: { tileId: string; status: string | null; conversationId: string | null }[];
 }
 

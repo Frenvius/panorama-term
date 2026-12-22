@@ -601,6 +601,7 @@ pub async fn brain_main() {
     install_kimi_statusline();
     install_agy_hooks();
     install_codex_shims();
+    install_agy_shims();
     if let Err(e) = service_bridge::init() { eprintln!("[host service] {e}"); }
     mobile::boot();
     tokio::task::block_in_place(|| orch::init());
@@ -647,6 +648,10 @@ pub fn cli_main() {
     }
     if std::env::args().nth(1).as_deref() == Some("codex-launch") {
         codex_launch_cmd();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("agy-launch") {
+        accounts::agy_launch_cmd();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("orch") {
@@ -2654,7 +2659,7 @@ fn is_launchable(path: &Path) -> bool {
     matches!(ext.as_str(), "exe" | "cmd" | "bat" | "com")
 }
 
-fn original_codex(wrapper_dir: &Path) -> Option<String> {
+fn original_command(name: &str, wrapper_dir: &Path) -> Option<String> {
     let mut cmd = if cfg!(windows) {
         hidden_command("where.exe")
     } else {
@@ -2662,19 +2667,19 @@ fn original_codex(wrapper_dir: &Path) -> Option<String> {
         c.arg("-a");
         c
     };
-    cmd.arg("codex");
+    cmd.arg(name);
     if let Some(path) = orch::cli_env::cli_path() {
         cmd.env("PATH", path);
     }
     let out = cmd.output().ok()?;
-    let wrapper_dir = wrapper_dir.to_string_lossy().to_ascii_lowercase();
+    let wrapper_dir = norm_cwd(&wrapper_dir.to_string_lossy());
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .find(|l| {
             let path = Path::new(l);
-            let dir = path.parent().map(|d| d.to_string_lossy().to_ascii_lowercase());
+            let dir = path.parent().map(|d| norm_cwd(&d.to_string_lossy()));
             dir.as_deref() != Some(wrapper_dir.as_str()) && is_launchable(path)
         })
         .map(str::to_string)
@@ -2700,16 +2705,38 @@ exec \"$PANORAMA_CLI\" codex-launch \"$@\"
 ")]
 }
 
+#[cfg(windows)]
+const AGY_SHIM_FILES: &[(&str, &str)] = &[
+    ("agy.cmd", "@echo off\r\n\"%PANORAMA_CLI%\" agy-launch %*\r\nexit /b %ERRORLEVEL%\r\n"),
+    ("agy.ps1", "& $env:PANORAMA_CLI agy-launch @args\r\nexit $LASTEXITCODE\r\n"),
+];
+
+#[cfg(not(windows))]
+const AGY_SHIM_FILES: &[(&str, &str)] = &[("agy", "#!/bin/sh\nexec \"$PANORAMA_CLI\" agy-launch \"$@\"\n")];
+
+pub(crate) fn agy_shim_dir() -> Option<PathBuf> {
+    Some(panorama_dir()?.join("bin-agy"))
+}
+
 fn install_codex_shims() {
-    let Some(dir) = panorama_dir().map(|d| d.join("bin")) else {
-        return;
-    };
-    if std::fs::create_dir_all(&dir).is_err() {
+    if let Some(dir) = panorama_dir().map(|d| d.join("bin")) {
+        write_shims(&dir, &codex_shim_files());
+    }
+}
+
+fn install_agy_shims() {
+    if let Some(dir) = agy_shim_dir() {
+        write_shims(&dir, AGY_SHIM_FILES);
+    }
+}
+
+fn write_shims(dir: &Path, files: &[(&str, &str)]) {
+    if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    for (name, body) in codex_shim_files() {
+    for (name, body) in files {
         let path = dir.join(name);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(body) {
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(*body) {
             let _ = std::fs::write(&path, body);
         }
         #[cfg(unix)]
@@ -2722,7 +2749,7 @@ fn install_codex_shims() {
 
 fn codex_wrapper() -> Option<(PathBuf, String)> {
     let dir = panorama_dir()?.join("bin");
-    let original = original_codex(&dir)?;
+    let original = original_command("codex", &dir)?;
     Some((dir, original))
 }
 
@@ -4164,20 +4191,29 @@ fn spawn_session(
     env.push(("PANORAMA_TILE_ID".into(), p.tile_id.clone()));
     env.push(("PANORAMA_SIDECAR_PORT".into(), port().to_string()));
     env.push(("PANORAMA_CLI".into(), panorama_cli_path()));
+    accounts::pin_tile_to_project(&p.tile_id, &cwd);
     env.extend(accounts::tile_env(&p.tile_id));
     for (k, v) in &p.extra_env {
         env.push((k.clone(), v.clone()));
     }
+    let mut wrappers: Vec<PathBuf> = Vec::new();
     if let Some((wrapper, original)) = codex_wrapper() {
-        let path = session_path().or_else(|| std::env::var("PATH").ok()).unwrap_or_default();
-        let sep = if cfg!(windows) { ';' } else { ':' };
-        env.push(("PATH".into(), format!("{}{sep}{path}", wrapper.display())));
+        wrappers.push(wrapper);
         env.push(("PANORAMA_CODEX_ORIGINAL".into(), original));
+    }
+    if command_exists("agy") {
+        wrappers.extend(agy_shim_dir());
+    }
+    if !wrappers.is_empty() {
+        let path = session_path().or_else(|| std::env::var("PATH").ok()).unwrap_or_default();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let prefix = wrappers.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join(sep);
+        env.push(("PATH".into(), format!("{prefix}{sep}{path}")));
         if cfg!(windows) {
             let shell_name = Path::new(&shell).file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
             if p.spawn_cmd.is_none() && !p.elevated && (shell_name.starts_with("pwsh") || shell_name.starts_with("powershell")) {
-                let dir = wrapper.display().to_string().replace('\'', "''");
-                args.extend(["-NoExit".into(), "-Command".into(), format!("$env:PATH = '{dir};' + $env:PATH")]);
+                let dirs = prefix.replace('\'', "''");
+                args.extend(["-NoExit".into(), "-Command".into(), format!("$env:PATH = '{dirs};' + $env:PATH")]);
             }
         }
     }
@@ -6639,7 +6675,7 @@ mod tests {
         codex_shim_files,
         dim, resize_parser, view_shift, AtomicUsize,
         agent_event_body, agent_event_ws_msg, agent_state_ws_msg, decode_osc52, default_status_line, diff_lines, is_claude_event,
-        codex_hook_state, codex_launch_args, history, is_launchable, original_codex, merge_agent_state, merge_plugin_dirs, sanitize_event_text, seal_restored_screen, splice_saved_history, status_ws_msg,
+        codex_hook_state, codex_launch_args, history, is_launchable, original_command, merge_agent_state, merge_plugin_dirs, sanitize_event_text, seal_restored_screen, splice_saved_history, status_ws_msg,
         program_stem, strip_claude_hooks, strip_mod_owned, utf8_valid_len, Arc, AtomicBool, CwdSink, Ordering, Path, RunLog, DA1_RESPONSE, OSC_BG_RESPONSE, OSC_FG_RESPONSE,
         SCROLLBACK_LINES, render_disk_row, DEFAULT_FG,
     };
@@ -6693,7 +6729,7 @@ mod tests {
     #[ignore]
     fn original_codex_skips_wrapper_dir() {
         let wrapper_dir = crate::panorama_dir().unwrap().join("bin");
-        let original = original_codex(&wrapper_dir).expect("codex should resolve");
+        let original = original_command("codex", &wrapper_dir).expect("codex should resolve");
         eprintln!("original codex: {original}");
         assert!(!original.to_ascii_lowercase().starts_with(&wrapper_dir.to_string_lossy().to_ascii_lowercase()));
     }

@@ -2,9 +2,10 @@ mod agy;
 mod cli_login;
 mod jwt;
 mod links;
+mod projects;
 mod keyring_raw;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -15,6 +16,9 @@ use serde_json::{json, Value};
 use agy::Pending;
 use keyring_raw::{OsSecrets, SecretIo};
 use links::Sources;
+use projects::ProjectSel;
+
+pub(crate) use projects::agy_launch_cmd;
 
 const AGENTS: &[&str] = &["antigravity", "claude", "codex"];
 const SYSTEM: &str = "system";
@@ -93,6 +97,8 @@ pub struct Store {
     pub defaults: Defaults,
     #[serde(default)]
     pub tiles: BTreeMap<String, TileSel>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, ProjectSel>,
     #[serde(default, rename = "systemLabels")]
     pub system_labels: BTreeMap<String, String>,
 }
@@ -144,6 +150,7 @@ pub struct Service {
     pub(super) io: Arc<dyn SecretIo>,
     pub(super) store: Mutex<Store>,
     pub(super) pending: Mutex<HashMap<String, Pending>>,
+    pub(super) agy_restarting: Mutex<HashSet<String>>,
     pub(super) settings_path: Option<PathBuf>,
     pub(super) sources: Sources,
     pub(super) poll_every: Duration,
@@ -158,6 +165,7 @@ impl Service {
             io,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
+            agy_restarting: Mutex::new(HashSet::new()),
             settings_path,
             sources: Sources::from_env(),
             poll_every: Duration::from_secs(2),
@@ -230,6 +238,7 @@ impl Service {
                     sel.codex = None;
                 }
             }
+            projects::forget_account(store, agent, id);
             Ok(())
         })?;
         match agent {
@@ -414,6 +423,12 @@ impl Service {
                 "antigravity" => self.agy_activate(id()?),
                 _ => Err(fail("unsupported", "only antigravity supports activate")),
             },
+            "project-get" => Ok(self.project_get(s("path")?)),
+            "project-set" => {
+                let choice = if req["id"].is_null() { None } else { Some(id()?) };
+                self.project_set(s("path")?, agent()?, choice).map(|_| json!({}))
+            }
+            "agy-launch" => self.agy_launch(s("tileId")?, s("cwd")?, req["confirmed"].as_bool().unwrap_or(false)),
             "tile-get" => Ok(self.tile_get(s("tileId")?)),
             "tile-set" => self.tile_set(s("tileId")?, agent()?, id()?).map(|_| json!({})),
             _ => Err(fail("unknown_command", format!("unknown accounts command: {cmd}"))),
@@ -460,12 +475,15 @@ pub fn session_account_json(agent: &str, account: Option<&str>) -> Value {
     service().ok().map(|s| s.session_account_info(agent, account)).unwrap_or(Value::Null)
 }
 
-pub fn default_account_id(agent: &str) -> Option<String> {
-    let (claude, codex) = service().ok()?.effective_ids("");
-    match agent {
-        "claude" => Some(claude),
-        "codex" => Some(codex),
-        _ => None,
+pub fn account_for_cwd(agent: &str, cwd: &str) -> Option<String> {
+    service().ok()?.account_for_cwd(agent, cwd)
+}
+
+pub fn pin_tile_to_project(tile_id: &str, cwd: &str) {
+    if let Ok(service) = service() {
+        if let Err(error) = service.pin_tile_to_project(tile_id, cwd) {
+            eprintln!("[accounts] pin project account: {}", error.message);
+        }
     }
 }
 
@@ -601,6 +619,57 @@ mod tests {
         let store = svc.store.lock().unwrap().clone();
         assert!(store.accounts.is_empty());
         assert_eq!(store.defaults.claude, "system");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn new_tiles_keep_the_project_account_they_started_with() {
+        let (svc, _io, dir) = setup("project");
+        add_rec(&svc, "claude", "work0001");
+        add_rec(&svc, "claude", "home0001");
+        svc.set_default("claude", "home0001").unwrap();
+        svc.project_set("D:/code/app", "claude", Some("work0001")).unwrap();
+        svc.pin_tile_to_project("t1", "D:/code/app/src").unwrap();
+        svc.pin_tile_to_project("t2", "D:/elsewhere").unwrap();
+        assert_eq!(svc.tile_get("t1")["claude"], "work0001");
+        assert_eq!(svc.tile_get("t2")["claude"], "home0001");
+        assert_eq!(svc.account_for_cwd("claude", "D:/code/app").as_deref(), Some("work0001"));
+
+        svc.project_set("D:/code/app", "claude", None).unwrap();
+        svc.pin_tile_to_project("t1", "D:/code/app").unwrap();
+        assert_eq!(svc.tile_get("t1")["claude"], "work0001");
+        assert!(svc.store.lock().unwrap().projects.is_empty());
+        assert!(svc.project_set("D:/code/app", "claude", Some("missing")).is_err());
+        assert!(svc.project_set("~", "claude", Some("work0001")).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn agy_launch_switches_to_the_project_account() {
+        let (svc, io, dir) = setup("agy-launch");
+        for (id, email) in [("agy00001", "a@x.com"), ("agy00002", "b@x.com")] {
+            add_rec(&svc, "antigravity", id);
+            svc.mutate(|s| {
+                let rec = s.accounts.iter_mut().find(|a| a.id == id).unwrap();
+                rec.identity = agy::identity(&cred(email, "t"));
+                Ok(())
+            }).unwrap();
+            io.snapshot_set(id, &cred(email, "t")).unwrap();
+        }
+        io.live_set(&cred("a@x.com", "t")).unwrap();
+        assert_eq!(svc.agy_launch("t1", "D:/code/app", false).unwrap()["action"], "keep");
+        svc.project_set("D:/code/app", "antigravity", Some("agy00002")).unwrap();
+        assert_eq!(svc.agy_launch("t1", "D:/code/app", false).unwrap()["action"], "switched");
+        assert_eq!(svc.live_agy().as_deref(), Some("agy00002"));
+
+        io.live_set(&cred("stranger@x.com", "t")).unwrap();
+        let ask = svc.agy_launch("t1", "D:/code/app", false).unwrap();
+        assert_eq!((ask["action"].as_str(), ask["unsaved"].as_bool()), (Some("ask"), Some(true)));
+        assert_eq!(svc.agy_launch("t1", "D:/code/app", true).unwrap()["action"], "switched");
+
+        io.live_set(&cred("a@x.com", "t")).unwrap();
+        svc.agy_restarting.lock().unwrap().insert("t1".into());
+        assert_eq!(svc.agy_launch("t1", "D:/code/app", false).unwrap()["action"], "keep");
         std::fs::remove_dir_all(&dir).ok();
     }
 

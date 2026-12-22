@@ -5,7 +5,7 @@ mod permission_judge;
 mod queue_file;
 mod relays;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use std::collections::HashMap;
@@ -209,6 +209,18 @@ impl SelectionWire {
     }
 }
 
+pub(crate) fn default_account(provider: Provider, cwd: &Path) -> Option<String> {
+    crate::accounts::account_for_cwd(manager::provider_agent(provider), &cwd.to_string_lossy())
+}
+
+fn turn_account(mgr: &ChatSessions, session_id: SessionId, provider: Provider) -> Option<String> {
+    let session = mgr.session(session_id)?;
+    match session.provider == provider {
+        true => session.account,
+        false => default_account(provider, &session.cwd),
+    }
+}
+
 fn parse_permission_mode(value: &str) -> Option<PermissionMode> {
     match value {
         "ask" => Some(PermissionMode::Ask),
@@ -275,7 +287,7 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             },
                             None => None,
                         };
-                        let parsed_selection = match selection {
+                        let mut parsed_selection = match selection {
                             Some(wire) => match wire.into_agent_selection() {
                                 Ok(selection) => Some(selection),
                                 Err(error) => {
@@ -292,6 +304,9 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                                 .unwrap_or_else(|| PathBuf::from(".")),
                             false => PathBuf::from(cwd),
                         };
+                        if let Some(selection) = parsed_selection.as_mut().filter(|s| s.account.is_none()) {
+                            selection.account = default_account(selection.provider, &cwd_path);
+                        }
                         let request = OpenRequest {
                             session_id: parsed_id,
                             cwd: cwd_path,
@@ -332,13 +347,16 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             send_error(&mut tx, "chat sessions unavailable".to_string()).await;
                             continue;
                         };
-                        let wire = match selection.into_agent_selection() {
+                        let mut wire = match selection.into_agent_selection() {
                             Ok(selection) => selection,
                             Err(error) => {
                                 send_error(&mut tx, error).await;
                                 continue;
                             }
                         };
+                        if wire.account.is_none() {
+                            wire.account = turn_account(&mgr, session_id, wire.provider);
+                        }
                         let request = wire.into_turn(
                             text,
                             images.into_iter().map(PathBuf::from).collect(),

@@ -89,9 +89,11 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   }, [tile.id, agentStatus]);
   const mcpServers = chatState.mcpServers ?? session?.mcp_servers ?? NO_MCP_SERVERS;
 
-  const { catalog, favorites, selection, prefsReady, setSelection, refreshModels, toggleFavorite, changeSelection } = useChatSelection({
+  const { catalog, favorites, selection, prefsReady, refreshModels, toggleFavorite, adoptSelection, changeSelection } = useChatSelection({
+    cwd: tile.cwd ?? null,
     enabled: connected,
-    initial: tile.chatSelection
+    initial: tile.chatSelection,
+    started: Boolean(session?.provider_session_id)
   });
   const [selectedRowId, setSelectedRowId] = React.useState<string | null>(null);
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
@@ -139,7 +141,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (!prefsReady || !session || adoptedSessionRef.current === session.id) return;
     adoptedSessionRef.current = session.id;
     if (session.provider_session_id === null || tilePickedRef.current) return;
-    setSelection((prev) => {
+    adoptSelection((prev) => {
       const base = session.provider === prev.provider ? prev : { ...prev, account: null, model: null, effort: null };
       return {
         ...base,

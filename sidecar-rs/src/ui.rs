@@ -214,7 +214,7 @@ pub fn open_chat_tile(request: ChatTileRequest) -> Result<Value, String> {
         tile_id: Some(tile_id.clone()),
         selection: Some(AgentSelection {
             provider,
-            account: None,
+            account: crate::chat_sessions::default_account(provider, Path::new(cwd)),
             model: model.filter(|_| provider == Provider::Custom).map(str::to_string),
             effort: None,
             permission_mode: PermissionMode::Auto,

@@ -1,4 +1,5 @@
 import type {
+  ProjectAccounts,
   AccountListReply,
   AccountActivateReply,
   AccountAddStartReply,
@@ -40,6 +41,7 @@ const post = async <T>(command: string, body: unknown): Promise<T> => {
   } catch {
     throw new Error(OUTDATED);
   }
+  if (json.error?.code === 'unknown_command') throw new Error(OUTDATED);
   if (!json.ok) throw new AccountsError(json.error?.message ?? command, json.error?.code);
   return json;
 };
@@ -71,6 +73,16 @@ export const renameAccount = (ref: AccountRef & { label: string }): Promise<void
 
 export const setDefaultAccount = (ref: { id: string; agent: PerTileAccountKind }): Promise<void> =>
   post('set-default', ref).then(discard);
+
+export const getProjectAccounts = (path: string): Promise<ProjectAccounts> => post('project-get', { path });
+
+export interface SetProjectAccountOpts {
+  path: string;
+  id: string | null;
+  agent: AgentAccountKind;
+}
+
+export const setProjectAccount = (opts: SetProjectAccountOpts): Promise<void> => post('project-set', opts).then(discard);
 
 export const activateAgyAccount = (id: string): Promise<AccountActivateReply> =>
   post('activate', { agent: 'antigravity', id });

@@ -16,6 +16,14 @@ export interface AccountDefaults {
   claude: string;
 }
 
+export type ProjectAccountIds = Partial<Record<AgentAccountKind, string>>;
+
+export interface ProjectAccounts {
+  path: string;
+  own: ProjectAccountIds;
+  inherited: ProjectAccountIds;
+}
+
 export interface AccountListReply {
   ok: boolean;
   accounts: AgentAccount[];

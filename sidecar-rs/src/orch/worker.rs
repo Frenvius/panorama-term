@@ -387,7 +387,7 @@ fn codex_help() -> String {
 
 fn probe_codex_help() -> String {
     let exe = crate::panorama_dir()
-        .and_then(|d| crate::original_codex(&d.join("bin")))
+        .and_then(|d| crate::original_command("codex", &d.join("bin")))
         .unwrap_or_else(|| "codex".to_string());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

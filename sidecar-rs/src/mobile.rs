@@ -31,7 +31,7 @@ use wire::{session_key, Channel};
 use crate::local_origins::LOCAL_ORIGINS;
 
 mod desktop_routes;
-mod groups;
+pub(crate) mod groups;
 mod native_chat;
 mod presence;
 mod prompt;
@@ -1892,6 +1892,7 @@ const METHODS: &[&str] = &[
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
     "agent.attach", "agent.send", "agent.stop", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "accounts.list", "accounts.switch", "accounts.rename",
+    "accounts.project", "accounts.setProject",
 ];
 
 async fn accounts_call(cmd: &str, body: Value) -> Result<Value, String> {
@@ -2291,6 +2292,16 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let id = str_param(p, "id")?;
             let label = p["label"].as_str().unwrap_or("");
             accounts_call("rename", json!({"agent": agent, "id": id, "label": label})).await?;
+            Ok(json!({}))
+        }
+        "accounts.project" => {
+            let mut v = accounts_call("project-get", json!({ "path": str_param(p, "path")? })).await?;
+            if let Some(obj) = v.as_object_mut() { obj.remove("ok"); }
+            Ok(v)
+        }
+        "accounts.setProject" => {
+            let body = json!({ "path": str_param(p, "path")?, "agent": str_param(p, "agent")?, "id": p["id"] });
+            accounts_call("project-set", body).await?;
             Ok(json!({}))
         }
         _ => Err(format!("unknown method {method}")),

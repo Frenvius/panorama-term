@@ -1,3 +1,4 @@
+import type { SetProjectAccountOpts } from '~/adapter/accounts/accounts.client';
 import type { AccountDefaults, AgentAccount, AgentAccountKind, PerTileAccountKind } from '~/domain/interfaces/account.interface';
 
 import React from 'react';
@@ -6,7 +7,8 @@ import {
   listAccounts,
   removeAccount,
   renameAccount,
-  setDefaultAccount
+  setDefaultAccount,
+  setProjectAccount
 } from '~/adapter/accounts/accounts.client';
 
 interface AgentAccountsState {
@@ -74,7 +76,9 @@ export const agentAccountsActions = {
 
   rename: (ref: AccountRef & { label: string }): Promise<void> => mutate(renameAccount(ref)),
 
-  setDefault: (ref: { id: string; agent: PerTileAccountKind }): Promise<void> => mutate(setDefaultAccount(ref))
+  setDefault: (ref: { id: string; agent: PerTileAccountKind }): Promise<void> => mutate(setDefaultAccount(ref)),
+
+  setProjectDefault: (opts: SetProjectAccountOpts): Promise<void> => mutate(setProjectAccount(opts))
 };
 
 export const useAgentAccounts = (): AgentAccountsState => React.useSyncExternalStore(subscribe, getSnapshot);

@@ -18,7 +18,8 @@ const handleSwitch = (event: AccountsSwitchEvent): void => {
   } else if (event.tileId) {
     restartTileForAccount(event.tileId, event.agent as PerTileAccountKind);
   }
-  showToast({ kind: 'success', message: `Switched ${agentLabel} to ${label} from phone` });
+  const origin = event.source === 'project' ? 'for this project' : 'from phone';
+  showToast({ kind: 'success', message: `Switched ${agentLabel} to ${label} ${origin}` });
 };
 
 const handleChanged = (): void => {

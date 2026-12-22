@@ -45,7 +45,7 @@ const HomeView = ({ actions, activeProject, recentProjects }: HomeViewProps) => 
   const [project, setProject] = React.useState(activeProject === DEFAULT_PROJECT ? null : activeProject);
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
   const controllerRef = React.useRef<PromptEditorController | null>(null);
-  const { catalog, favorites, selection, prefsReady, refreshModels, toggleFavorite, changeSelection } = useChatSelection({ enabled: true });
+  const { catalog, favorites, selection, prefsReady, refreshModels, toggleFavorite, changeSelection } = useChatSelection({ enabled: true, cwd: project });
 
   React.useEffect(() => controllerRef.current?.focus(true), []);
 
