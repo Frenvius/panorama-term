@@ -1,6 +1,7 @@
 import { expect, test, mock } from 'bun:test';
 
 const db = new Map<string, unknown>();
+const reads: string[] = [];
 const clone = <T>(v: T): T => structuredClone(v);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 const emptyState = () => ({ version: 1, tiles: [], viewport: { zoom: 1, centerX: 0, centerY: 0 } });
@@ -11,6 +12,7 @@ mock.module('~/adapter/store/store.client', () => ({
     [...db.keys()].filter((k) => k.startsWith(`${dir}/`)).map((k) => k.slice(dir.length + 1)),
   storeDelete: async (name: string) => void db.delete(name),
   storeRead: async (name: string) => {
+    reads.push(name);
     await tick();
     return db.has(name) ? clone(db.get(name)) : null;
   },
@@ -277,4 +279,16 @@ test('alerts legacy tabId field is accepted on read', async () => {
   expect(entry!.kind).toBe('finished');
   void gp;
   void sp;
+});
+
+test('concurrent loads of a changed space read it from the store once', async () => {
+  resetService();
+  const { spaces } = await spacesService.load();
+  const id = spaces[0]!.id;
+  const key = `spaces/${id}.json`;
+  await spacesService.invalidate([key]);
+  reads.length = 0;
+  const [loaded, all] = await Promise.all([spacesService.load(), spacesService.allSpaces()]);
+  expect(reads.filter((name) => name === key)).toHaveLength(1);
+  expect(all.map((s) => s.id)).toEqual(loaded.spaces.map((s) => s.id));
 });

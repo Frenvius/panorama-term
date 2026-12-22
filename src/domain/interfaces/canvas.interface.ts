@@ -1,7 +1,7 @@
 import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
 import type { ChatProvider, ChatAgentSelection } from '~/domain/interfaces/chatSession.interface';
 
-export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch' | 'chat';
+export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' | 'browser' | 'orch' | 'chat' | 'tasks';
 
 export type ChatTilePatch = Pick<
   Tile,
@@ -44,6 +44,7 @@ export interface Tile {
   renderOnly?: boolean;
   tabClosed?: boolean;
   linkedTo?: string[];
+  taskSource?: string;
 }
 
 export interface Frame {

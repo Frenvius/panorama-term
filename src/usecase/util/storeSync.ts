@@ -31,21 +31,33 @@ export const createDeferredReload = (reload: (names: string[]) => void) => {
   };
 };
 
-export const shouldPersist = (
-  applied: { tiles: unknown; frames: unknown },
-  current: { tiles: unknown; frames: unknown },
-  remote = true
-): boolean => !remote || applied.tiles !== current.tiles || applied.frames !== current.frames;
+type Snapshot = { tiles: unknown; frames: unknown; view?: unknown };
 
+// The viewport is part of the stored state only on the host; remote screens keep it as a local pref.
+export const shouldPersist = (applied: Snapshot, current: Snapshot, remote = true): boolean =>
+  applied.tiles !== current.tiles || applied.frames !== current.frames || (!remote && applied.view !== current.view);
+
+// The release is reported after the whole pointerup dispatch, so the gesture's own handlers have
+// committed their edit before a reload held back during the gesture can replace it.
 export const listenPointerInteraction = (target: Window, start: (event: PointerEvent) => void, end: () => void): (() => void) => {
-  target.addEventListener('pointerdown', start, true);
-  target.addEventListener('pointerup', end, true);
-  target.addEventListener('pointercancel', end, true);
-  target.addEventListener('blur', end);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const press = (event: PointerEvent) => {
+    clearTimeout(timer);
+    start(event);
+  };
+  const release = () => {
+    clearTimeout(timer);
+    timer = setTimeout(end, 0);
+  };
+  target.addEventListener('pointerdown', press, true);
+  target.addEventListener('pointerup', release, true);
+  target.addEventListener('pointercancel', release, true);
+  target.addEventListener('blur', release);
   return () => {
-    target.removeEventListener('pointerdown', start, true);
-    target.removeEventListener('pointerup', end, true);
-    target.removeEventListener('pointercancel', end, true);
-    target.removeEventListener('blur', end);
+    clearTimeout(timer);
+    target.removeEventListener('pointerdown', press, true);
+    target.removeEventListener('pointerup', release, true);
+    target.removeEventListener('pointercancel', release, true);
+    target.removeEventListener('blur', release);
   };
 };

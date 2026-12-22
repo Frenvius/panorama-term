@@ -26,6 +26,7 @@ import {
   ClipboardCopy,
   SquareKanban,
   MessageSquare,
+  ListChecks,
   SquareTerminal
 } from 'lucide-react';
 
@@ -33,6 +34,7 @@ import PanelToolbar from './PanelToolbar';
 import styles from './styles.module.scss';
 import FileEditor from '~/components/FileEditor';
 import OrchBoard from '~/components/Canvas/OrchBoard';
+import TasksTile from '~/components/Canvas/TasksTile';
 import DiffViewer from '~/components/DiffViewer';
 import { tileLabel } from '~/usecase/util/title';
 import { noteTabs } from '~/usecase/util/noteTabs';
@@ -86,6 +88,7 @@ const renderTileTypeIcon = (tile: Tile, agentType: AgentType | null) => {
     const provider = tile.chatProvider ?? tile.chatResumeProvider;
     return provider ? renderAgentIcon(provider === 'custom' ? 'generic' : provider) : <MessageSquare size={13} strokeWidth={1.75} />;
   }
+  if (tile.type === 'tasks') return <ListChecks size={13} strokeWidth={1.75} />;
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };
 
@@ -642,6 +645,12 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
                 onDiff={onTermClaudeDiff(activeTile.id)}
                 controlsRef={chatControls}
               />
+            </div>
+          )}
+
+          {activeTile?.type === 'tasks' && (
+            <div className={styles.contentSlot}>
+              <TasksTile sourceId={activeTile.taskSource ?? ''} visible />
             </div>
           )}
 

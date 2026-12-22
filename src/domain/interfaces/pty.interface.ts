@@ -59,7 +59,15 @@ export interface Subagent {
   status: string;
   startedAt?: number;
   description: string;
+  // What it reports doing now, when that differs from the description; a model's text.
+  label?: string;
+  model?: string;
+  tokens?: number;
+  // Its last tool calls, one line each, newest last.
+  activity?: string[];
 }
+
+export type Ended<T> = T & { status: string };
 
 export interface BackgroundShell {
   id: string;
@@ -67,6 +75,8 @@ export interface BackgroundShell {
   startedAt?: number;
   outputFile?: string;
   description?: string;
+  // A Monitor task rather than a shell.
+  monitor?: boolean;
 }
 
 export interface ClaudeState {
@@ -104,6 +114,9 @@ export interface ClaudeState {
   viewing?: string;
   subagents?: Subagent[];
   shells?: BackgroundShell[];
+  // Tasks that ended, newest last, with how: completed, failed or killed.
+  endedShells?: Ended<BackgroundShell>[];
+  endedAgents?: Ended<Subagent>[];
 }
 
 export interface PtyClaudeMessage extends ClaudeState {

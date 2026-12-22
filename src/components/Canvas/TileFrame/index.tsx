@@ -37,6 +37,7 @@ import type { TerminalRestart } from '~/domain/interfaces/pty.interface';
 import GridTerminal from '~/components/Terminal/GridTerminal';
 import DormantTerminal from '~/components/Terminal/DormantTerminal';
 import { canSleep } from '~/usecase/util/dormant';
+import TasksTile from '~/components/Canvas/TasksTile';
 import { useRun } from '~/usecase/hooks/useRun';
 import { stopRun } from '~/adapter/run/run.client';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
@@ -195,7 +196,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const headerAgent = chat ? tile.chatProvider ?? tile.chatResumeProvider : agentType && !spinning ? agentType : undefined;
   const label = tile.runCwd
     ? tile.userTitle || tile.autoTitle || 'run'
-    : tile.type === 'orch'
+    : tile.type === 'orch' || tile.type === 'tasks'
     ? tileLabel(tile)
     : tile.userTitle
       || (agentType && oscTitle && (spinning ? oscTitle : stripSpinner(oscTitle)))
@@ -623,6 +624,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   }
 
   const orch = tile.type === 'orch';
+  const tasks = tile.type === 'tasks';
   const boardProject = orch ? null : boards.projectOf(tile.id);
   const activeBoards = boardProject ? boards.runsForTile(tile.id) : [];
 
@@ -649,6 +651,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
 
   const menuItems: ContextMenuEntry[] = note
     ? noteMenuItems
+    : tasks
+    ? [pinItem, fullscreenItem, 'separator', closeItem]
     : runView
     ? runViewMenuItems
     : [
@@ -911,7 +915,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 <History size={13} strokeWidth={2} />
               </button>
             )}
-            {!note && !runView && !fullscreen && parts.link && (
+            {!note && !tasks && !runView && !fullscreen && parts.link && (
               <button
                 className={linkedTerms.length ? `${styles.action} ${styles.linked}` : styles.action}
                 onPointerDown={startLinkDrag}
@@ -928,12 +932,12 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 {fullscreen ? <Minimize size={13} strokeWidth={2} /> : <Maximize size={13} strokeWidth={2} />}
               </button>
             )}
-            {!note && !code && !editor && !runView && canSleep(tile) && !tile.dormant && (
+            {!note && !code && !editor && !tasks && !runView && canSleep(tile) && !tile.dormant && (
               <button className={styles.action} onClick={sleepThisTile} aria-label="Stop terminal" data-tooltip="Stop terminal">
                 <Power size={13} strokeWidth={2} />
               </button>
             )}
-            {!note && !code && !editor && !runView && parts.restart && !tile.dormant && (
+            {!note && !code && !editor && !tasks && !runView && parts.restart && !tile.dormant && (
               <button
                 className={styles.action}
                 onClick={restartTile}
@@ -1013,7 +1017,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 controlsRef={chatControls}
               />
             )}
-            {!note && !code && !editor && !term && tile.type !== 'orch' && tile.type !== 'chat' && (
+            {tasks && <TasksTile sourceId={tile.taskSource ?? ''} visible={visible && !hidden} />}
+            {!note && !code && !editor && !term && !tasks && tile.type !== 'orch' && tile.type !== 'chat' && (
               <div className={styles.placeholder}>{tile.type !== 'term' ? label : ''}</div>
             )}
           </ErrorBoundary>
