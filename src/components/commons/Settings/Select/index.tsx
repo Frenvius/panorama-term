@@ -89,8 +89,8 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
         selectOption(options[cursor].value);
       }
     };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open, cursor, options]);
 
   const handleTriggerKey = (e: React.KeyboardEvent) => {
@@ -111,7 +111,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
         aria-expanded={open}
         className={`${styles.trigger} ${open ? styles.open : ''} ${size === 'sm' ? styles.small : ''}`}
       >
-        <span className={triggerClass}>
+        <span className={`${styles.value} ${triggerClass}`}>
           {selectedOpt ? selectedOpt.label : (placeholder ?? 'Select...')}
         </span>
         <ChevronDown size={size === 'sm' ? 12 : 14} strokeWidth={1.75} className={styles.chevron} />

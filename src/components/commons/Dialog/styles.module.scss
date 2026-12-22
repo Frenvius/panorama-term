@@ -28,7 +28,7 @@
   border-radius: 10px;
   background: var(--surface-2);
   box-shadow: var(--shadow-modal);
-  animation: pop-in 0.14s ease-out both;
+  animation: pop-in 0.14s ease-out backwards;
 }
 
 @keyframes pop-in {
@@ -38,7 +38,7 @@
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: none;
   }
 }
 
