@@ -154,7 +154,6 @@ const ProjectView = () => {
 
   const [hasDocker, setHasDocker] = React.useState(false);
   const [draggingTab, setDraggingTab] = React.useState<DraggingTabState | null>(null);
-  const [gridSlack, setGridSlack] = React.useState(0);
   const [commandBarOpen, setCommandBarOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const [chatFolderStart, setChatFolderStart] = React.useState<string | null>(null);
@@ -711,11 +710,8 @@ const ProjectView = () => {
     onSplitGroup: splitGroup,
     onDragStartTab: setDraggingTab,
     onDropTab: handleDropTab,
-    onResizeSplit: handleResizeSplit,
-    onGridSlack: setGridSlack
+    onResizeSplit: handleResizeSplit
   };
-
-  const bodyStyle = { '--dock-slack': `${gridSlack}px` } as React.CSSProperties;
 
   const sharedGroupState: PanelSplitTreeProps['sharedState'] = {
     spaces,
@@ -956,7 +952,7 @@ const ProjectView = () => {
   return (
     <div className={styles.root}>
       <div className={styles.bg}>
-        <div className={styles.body} style={bodyStyle}>
+        <div className={styles.body}>
           {leftHasVisible && leftOpen && (
             <DockSidebar
               side="left"

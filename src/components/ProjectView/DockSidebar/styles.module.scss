@@ -13,10 +13,10 @@
 .resizerRight {
   position: absolute;
   top: 0;
-  right: calc(-9px - var(--dock-slack, 0px));
+  right: -9px;
   bottom: 0;
   z-index: 10;
-  width: calc(8px + var(--dock-slack, 0px));
+  width: 8px;
   cursor: ew-resize;
   touch-action: none;
 
@@ -47,9 +47,9 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(-9px - var(--dock-slack, 0px));
+  left: -9px;
   z-index: 10;
-  width: calc(8px + var(--dock-slack, 0px));
+  width: 8px;
   cursor: ew-resize;
   touch-action: none;
 

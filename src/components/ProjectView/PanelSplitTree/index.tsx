@@ -5,7 +5,7 @@ import React from 'react';
 
 import styles from './styles.module.scss';
 import PanelGroupView from '../PanelGroupView';
-import { fitCells, TERM_ROW_PX, PANEL_CHROME_W, PANEL_CHROME_H, PANEL_TOOLBAR_H, layoutSplit } from '~/usecase/util/termGrid';
+import { TERM_ROW_PX, PANEL_CHROME_W, PANEL_CHROME_H, PANEL_TOOLBAR_H, layoutSplit } from '~/usecase/util/termGrid';
 import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
 
 const MIN_RATIO = 0.1;
@@ -140,32 +140,6 @@ const PanelSplitTree = (props: PanelSplitTreeProps) => {
     [groups, sharedState.tileMap]
   );
 
-  const rootRef = React.useRef<HTMLDivElement>(null);
-  const [rootPx, setRootPx] = React.useState<{ w: number; h: number } | null>(null);
-
-  React.useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) setRootPx({ w: rect.width, h: rect.height });
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const exactWidth = (w: number) => PANEL_CHROME_W + Math.max(2, fitCells(w, PANEL_CHROME_W, cellW)) * cellW;
-
-  const rootStyle = (root: PanelLayoutNode): React.CSSProperties | undefined => {
-    if (!rootPx) return undefined;
-    const sizeW = root.type === 'leaf' || root.direction === 'vertical';
-    return {
-      flex: '0 0 auto',
-      width: sizeW ? exactWidth(rootPx.w) : '100%',
-      height: '100%'
-    };
-  };
-
   const renderGroup = (groupId: string, isMaximized: boolean) => {
     const group = groups[groupId];
     if (!group) return null;
@@ -200,23 +174,9 @@ const PanelSplitTree = (props: PanelSplitTreeProps) => {
   };
 
   const maximized = maximizedGroupId && groups[maximizedGroupId] ? maximizedGroupId : null;
-  const root: PanelLayoutNode = maximized ? { type: 'leaf', groupId: maximized } : node;
-
-  const snapsWidth = root.type === 'leaf' || root.direction === 'vertical';
-  const slackX = rootPx && snapsWidth ? (rootPx.w - exactWidth(rootPx.w)) / 2 : 0;
-  const { onGridSlack } = handlers;
-
-  React.useEffect(() => {
-    onGridSlack(slackX);
-    return () => onGridSlack(0);
-  }, [slackX, onGridSlack]);
 
   return (
-    <div ref={rootRef} className={styles.treeRoot}>
-      <div className={styles.exactRoot} style={rootStyle(root)}>
-        {maximized ? renderGroup(maximized, true) : renderNode(node, [])}
-      </div>
-    </div>
+    <div className={styles.treeRoot}>{maximized ? renderGroup(maximized, true) : renderNode(node, [])}</div>
   );
 };
 
