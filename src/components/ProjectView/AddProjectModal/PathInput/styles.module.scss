@@ -1,0 +1,57 @@
+.field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-1);
+}
+
+.icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.control {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+.input,
+.ghost {
+  padding: 12px 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+}
+
+.input {
+  position: relative;
+  display: block;
+  width: 100%;
+  border: none;
+  outline: none;
+  color: var(--text-strong);
+  background: transparent;
+
+  &::placeholder {
+    color: var(--text-muted);
+    font-family: var(--font-ui);
+  }
+}
+
+.ghost {
+  position: absolute;
+  overflow: hidden;
+  inset: 0;
+  color: var(--text-dim);
+  white-space: pre;
+  pointer-events: none;
+}
+
+.typed {
+  visibility: hidden;
+}

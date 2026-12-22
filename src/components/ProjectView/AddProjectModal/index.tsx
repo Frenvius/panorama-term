@@ -1,11 +1,15 @@
-import type { DirEntry } from '~/adapter/fs/fs.client';
+import type { FolderRowItem } from '~/usecase/util/folderPicker';
 
 import React from 'react';
-import { X, Check, Clock, Folder, Search, ArrowUp, FolderPlus, ChevronRight } from 'lucide-react';
+import { X, Folder } from 'lucide-react';
 
+import { projectName } from '~/usecase/util/projectLayout';
+import { useFolderPicker } from '~/usecase/hooks/useFolderPicker';
+
+import FolderRow from './FolderRow';
+import PathInput from './PathInput';
+import Breadcrumbs from './Breadcrumbs';
 import styles from './styles.module.scss';
-import { readDir, homeDir } from '~/adapter/fs/fs.client';
-import { projectName, normalizeProjectPath } from '~/usecase/util/projectLayout';
 
 export interface FolderPickerLabels {
   title: string;
@@ -22,40 +26,32 @@ export interface AddProjectModalProps {
   onClose: () => void;
 }
 
-const parentDir = (raw: string): string => {
-  const cleaned = raw.trim().replace(/[\\/]+$/, '');
-  if (!cleaned) return 'C:\\Users';
-  if (/^[A-Za-z]:$/.test(cleaned)) return `${cleaned}\\`;
-  const idx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
-  if (idx < 0) return cleaned;
-  if (idx === 0) return cleaned.startsWith('/') ? '/' : cleaned;
-  const head = cleaned.slice(0, idx);
-  return /^[A-Za-z]:$/.test(head) ? `${head}\\` : head;
-};
-
-const DRIVES_VIEW = 'This PC';
-
-const isDriveRoot = (path: string): boolean => /^[A-Za-z]:[\\/]?$/.test(path.trim());
-
-const resolveStartDir = (initialPath?: string | null, recentProjects: string[] = []): string => {
-  if (initialPath?.trim()) return initialPath.trim();
-  if (recentProjects.length > 0 && recentProjects[0]) return parentDir(recentProjects[0]);
-  return '';
-};
-
 const PROJECT_LABELS: FolderPickerLabels = { title: 'Add project', submit: 'Add project', pickRow: 'Add' };
 
-const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProjects, initialPath, onSelect, onClose }: AddProjectModalProps) => {
-  const [inputPath, setInputPath] = React.useState(() => initialPath?.trim() ?? '');
-  const [currentPath, setCurrentPath] = React.useState(() => resolveStartDir(initialPath, recentProjects));
-  const [entries, setEntries] = React.useState<DirEntry[]>([]);
-  const [filter, setFilter] = React.useState('');
-  const [loading, setLoading] = React.useState(false);
+const rowId = (index: number): string => `folder-picker-row-${index}`;
 
-  const existingSet = React.useMemo(
-    () => new Set(existingProjects.map((p) => normalizeProjectPath(p).toLowerCase())),
-    [existingProjects]
-  );
+const emptyMessage = (status: string, needle: string): string | null => {
+  if (status === 'loading') return null;
+  if (status === 'failed') return 'This folder does not exist or cannot be opened';
+  return needle ? `No folder matches "${needle}"` : 'No folders inside this one';
+};
+
+const AddProjectModal = ({
+  labels = PROJECT_LABELS,
+  recentProjects,
+  existingProjects,
+  initialPath,
+  onSelect,
+  onClose
+}: AddProjectModalProps) => {
+  const picker = useFolderPicker({ initialPath, recentProjects, existingProjects });
+  const { at, dir, rows, query, active, needle, status, target, sections, completion } = picker;
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const listRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    inputRef.current?.focus({ preventScroll: true });
+  }, []);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -68,204 +64,151 @@ const AddProjectModal = ({ labels = PROJECT_LABELS, recentProjects, existingProj
   }, [onClose]);
 
   React.useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    if (!currentPath) {
-      void homeDir().then((home) => {
-        if (alive) setCurrentPath(home || '/');
-      });
-      return () => {
-        alive = false;
-      };
-    }
-    void readDir(currentPath === DRIVES_VIEW ? '' : currentPath).then((list) => {
-      if (!alive) return;
-      const dirs = list.filter((e) => e.dir);
-      setEntries(dirs);
-      setLoading(false);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [currentPath]);
+    if (at < 1) listRef.current?.scrollTo({ top: 0 });
+    else document.getElementById(rowId(at))?.scrollIntoView({ block: 'nearest' });
+  }, [at, dir]);
 
-  const isExisting = (path: string): boolean => existingSet.has(normalizeProjectPath(path).toLowerCase());
-
-  const choosePath = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    onSelect(trimmed);
+  const openFolder = (path: string) => {
+    picker.openFolder(path);
+    inputRef.current?.focus({ preventScroll: true });
   };
 
-  const handleDirectSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    choosePath(inputPath);
+  const confirmTarget = () => {
+    if (target) onSelect(target);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const input = inputRef.current;
+    if (e.target !== input || e.nativeEvent.isComposing) return;
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirmTarget();
+      return;
+    }
+    if (e.key === 'ArrowUp' && e.altKey) {
+      e.preventDefault();
+      picker.openParent();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      picker.moveCursor(e.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+    const caretAtEnd = input.selectionStart === input.value.length;
+    const completes = (e.key === 'Tab' && !e.shiftKey) || (e.key === 'ArrowRight' && completion && caretAtEnd);
+    if (completes && (active || needle)) {
+      e.preventDefault();
+      if (active) openFolder(active.path);
+    }
   };
 
   const handleBackdropMouseDown = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) onClose();
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => setInputPath(e.target.value);
+  const keepInputFocus = (e: React.MouseEvent) => e.preventDefault();
 
-  const handleFilterChange = (e: React.ChangeEvent<HTMLInputElement>) => setFilter(e.target.value);
-
-  const handleGoUp = () => {
-    const next = isDriveRoot(currentPath) ? DRIVES_VIEW : parentDir(currentPath);
-    if (next && next !== currentPath) {
-      setFilter('');
-      setCurrentPath(next);
-    }
+  const badgeFor = (path: string): string | undefined => {
+    if (picker.isExisting(path)) return 'Added';
+    return picker.isCurrent(path) ? 'Current' : undefined;
   };
 
-  const handleSelectCurrent = () => choosePath(currentPath);
-
-  const navigateInto = (dirPath: string) => {
-    setFilter('');
-    setCurrentPath(dirPath);
-    setInputPath(dirPath);
+  const renderRow = (row: FolderRowItem) => {
+    const index = rows.indexOf(row);
+    return (
+      <FolderRow
+        row={row}
+        key={row.path}
+        id={rowId(index)}
+        onPick={onSelect}
+        onOpen={openFolder}
+        selected={index === at}
+        pickLabel={labels.pickRow}
+        badge={badgeFor(row.path)}
+      />
+    );
   };
 
-  const handleAddSubdir = (e: React.MouseEvent, dirPath: string) => {
-    e.stopPropagation();
-    choosePath(dirPath);
-  };
-
-  const needle = filter.trim().toLowerCase();
-  const visibleDirs = React.useMemo(
-    () => (needle ? entries.filter((e) => e.name.toLowerCase().includes(needle)) : entries),
-    [entries, needle]
-  );
-
-  const uniqueRecents = React.useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const p of recentProjects) {
-      const key = normalizeProjectPath(p).toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push(p);
-    }
-    return out;
-  }, [recentProjects]);
-
-  const atDrives = currentPath === DRIVES_VIEW;
-  const canGoUp = !atDrives && (isDriveRoot(currentPath) || parentDir(currentPath) !== currentPath);
+  const folderCount = sections.find((section) => section.kind === 'folder')?.rows.length ?? 0;
+  const message = folderCount > 0 || (needle && rows.length > 0) ? null : emptyMessage(status, needle);
 
   return (
     <div className={styles.backdrop} onMouseDown={handleBackdropMouseDown}>
-      <div className={styles.modal} role="dialog" aria-modal="true" aria-label={labels.title}>
+      <div className={styles.modal} role="dialog" aria-modal="true" aria-label={labels.title} onKeyDown={handleKeyDown}>
         <header className={styles.header}>
-          <span className={styles.headerTitle}>
-            <FolderPlus size={15} strokeWidth={2} />
-            {labels.title}
-          </span>
-          <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="Close">
+          <span className={styles.title}>{labels.title}</span>
+          <button type="button" className={styles.close} onClick={onClose} aria-label="Close">
             <X size={14} strokeWidth={2} />
           </button>
         </header>
 
-        <div className={styles.body}>
-          <form className={styles.directForm} onSubmit={handleDirectSubmit}>
-            <input
-              autoFocus
-              value={inputPath}
-              onChange={handleInputChange}
-              className={styles.pathInput}
-              placeholder="Enter or paste a folder path..."
-            />
-            <button type="submit" className={styles.primaryBtn} disabled={!inputPath.trim()}>
-              <FolderPlus size={14} strokeWidth={2} />
-              {labels.submit}
-            </button>
-          </form>
+        <PathInput
+          ref={inputRef}
+          value={query}
+          completion={completion}
+          onPastePath={openFolder}
+          onChange={picker.changeQuery}
+          activeId={active ? rowId(at) : undefined}
+        />
 
-          {uniqueRecents.length > 0 && (
-            <div className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <span className={styles.sectionLabel}>
-                  <Clock size={12} strokeWidth={2} />
-                  Recent Projects
-                </span>
-              </div>
-              <div className={styles.recentList}>
-                {uniqueRecents.map((path) => {
-                  const added = isExisting(path);
-                  const pickRecent = () => choosePath(path);
-                  return (
-                    <button key={path} type="button" disabled={added} onClick={pickRecent} className={styles.recentRow}>
-                      <span className={styles.recentMeta}>
-                        <Folder size={14} strokeWidth={1.75} />
-                        <span className={styles.recentName}>{projectName(path)}</span>
-                        <span className={styles.recentPath}>{path}</span>
-                      </span>
-                      {added && (
-                        <span className={styles.addedBadge}>
-                          <Check size={11} strokeWidth={2.25} />
-                          Added
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+        <div className={styles.location} onMouseDown={keepInputFocus}>
+          <Breadcrumbs dir={dir} onOpen={openFolder} />
+        </div>
+
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-label="Folders"
+          id="folder-picker-results"
+          className={styles.results}
+          onMouseDown={keepInputFocus}
+        >
+          {sections.map(({ kind, hidden, rows: sectionRows }) => (
+            <div key={kind} role="group" aria-label={kind === 'recent' ? 'Recent projects' : 'Folders'}>
+              <div className={styles.sectionTitle}>{kind === 'recent' ? 'Recent projects' : 'Folders'}</div>
+              {sectionRows.map(renderRow)}
+              {hidden > 0 && <div className={styles.message}>{hidden} more. Keep typing to narrow the list.</div>}
+            </div>
+          ))}
+          {message && (
+            <div className={styles.message} role="status">
+              {message}
             </div>
           )}
+        </div>
 
-          <div className={styles.section}>
-            <div className={styles.sectionHeader}>
-              <span className={styles.sectionLabel}>
-                <Folder size={12} strokeWidth={2} />
-                Browse Folders
+        <footer className={styles.footer}>
+          <div className={styles.summary}>
+            <div className={styles.target} title={target ?? undefined}>
+              <Folder size={14} strokeWidth={1.75} className={styles.targetIcon} />
+              {target ? (
+                <>
+                  <span className={styles.targetName}>{projectName(target)}</span>
+                  <span className={styles.targetPath}>{target}</span>
+                </>
+              ) : (
+                <span className={styles.targetPath}>No folder selected</span>
+              )}
+            </div>
+            <div className={styles.hints}>
+              <span>
+                <kbd>Tab</kbd>Open folder
+              </span>
+              <span>
+                <kbd>Alt+Up</kbd>Parent folder
+              </span>
+              <span>
+                <kbd>Enter</kbd>
+                {labels.submit}
               </span>
             </div>
-
-            <div className={styles.browserBox}>
-              <div className={styles.browserBar}>
-                <button type="button" onClick={handleGoUp} disabled={!canGoUp} className={styles.navBtn} title="Parent folder">
-                  <ArrowUp size={13} strokeWidth={2} />
-                  Up
-                </button>
-                <span className={styles.currentDir} title={currentPath}>
-                  {currentPath}
-                </span>
-                <button type="button" className={styles.primaryBtn} onClick={handleSelectCurrent} disabled={atDrives}>
-                  Select current folder
-                </button>
-              </div>
-
-              <div className={styles.filterRow}>
-                <Search size={12} strokeWidth={2} />
-                <input value={filter} onChange={handleFilterChange} placeholder="Filter subdirectories..." />
-              </div>
-
-              <div className={styles.dirList}>
-                {visibleDirs.map((entry) => {
-                  const openSubdir = () => navigateInto(entry.path);
-                  const selectSubdir = () => choosePath(entry.path);
-                  const addSubdir = (e: React.MouseEvent) => handleAddSubdir(e, entry.path);
-                  return (
-                    <div key={entry.path} onClick={openSubdir} className={styles.dirRow} onDoubleClick={selectSubdir}>
-                      <span className={styles.dirNameWrap}>
-                        <ChevronRight size={13} strokeWidth={2} />
-                        <Folder size={14} strokeWidth={1.75} />
-                        <span className={styles.dirName}>{entry.name}</span>
-                      </span>
-                      <button type="button" className={styles.addDirBtn} onClick={addSubdir}>
-                        {labels.pickRow}
-                      </button>
-                    </div>
-                  );
-                })}
-                {!loading && visibleDirs.length === 0 && (
-                  <div className={styles.emptyDirs}>
-                    {needle ? 'No matching subdirectories' : 'No subdirectories in this folder'}
-                  </div>
-                )}
-              </div>
-            </div>
           </div>
-        </div>
+          <button type="button" className={styles.submit} disabled={!target} onClick={confirmTarget}>
+            {labels.submit}
+          </button>
+        </footer>
       </div>
     </div>
   );

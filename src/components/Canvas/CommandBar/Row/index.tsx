@@ -2,7 +2,6 @@ import type { LucideIcon } from 'lucide-react';
 import type { TileType } from '~/domain/interfaces/canvas.interface';
 import type { CommandBarRow, CommandBarKind } from '~/domain/interfaces/commandBar.interface';
 
-import React from 'react';
 import {
   Zap,
   Code,
@@ -18,6 +17,8 @@ import {
   MessageSquare,
   SquareTerminal
 } from 'lucide-react';
+
+import Highlight from '~/components/commons/Highlight';
 
 import styles from './styles.module.scss';
 
@@ -46,19 +47,6 @@ const iconOf = (row: CommandBarRow): { Icon: LucideIcon; color?: string } => {
   return { Icon: KIND_ICON[kind], color };
 };
 
-const highlight = (label: string, hits: number[]): React.ReactNode[] => {
-  const marked = new Set(hits);
-  const parts: React.ReactNode[] = [];
-  let start = 0;
-  for (let i = 1; i <= label.length; i++) {
-    if (i < label.length && marked.has(i) === marked.has(start)) continue;
-    const text = label.slice(start, i);
-    parts.push(marked.has(start) ? <mark key={start} className={styles.hit}>{text}</mark> : text);
-    start = i;
-  }
-  return parts;
-};
-
 interface RowProps {
   index: number;
   row: CommandBarRow;
@@ -83,7 +71,7 @@ const Row = ({ row, index, selected, onHover, onPick }: RowProps) => {
       onClick={() => onPick(row)}
     >
       <Icon size={14} strokeWidth={1.75} style={{ color }} className={styles.icon} />
-      <span className={styles.title}>{highlight(label, row.hits)}</span>
+      <span className={styles.title}><Highlight text={label} hits={row.hits} /></span>
       {alert && <span className={styles.alert} aria-label="Needs attention" />}
       {scope && <span className={styles.scope}>{scope}</span>}
       {hint ? <kbd className={styles.hint}>{hint}</kbd> : detail && <span className={styles.path}>{detail}</span>}

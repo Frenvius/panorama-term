@@ -15,6 +15,11 @@ export const readDir = (path: string): Promise<DirEntry[]> => {
   return isRemote() ? result : result.catch(() => [] as DirEntry[]);
 };
 
+export const listFolders = async (path: string): Promise<DirEntry[]> => {
+  const entries = await invoke<DirEntry[]>('read_dir', { path });
+  return entries.filter((entry) => entry.dir);
+};
+
 export interface CwdFileHit {
   path: string;
   dir: boolean;
