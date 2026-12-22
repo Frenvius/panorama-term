@@ -765,6 +765,9 @@ fn find_zone(name: &str) -> Option<&'static ZoneRule> {
     ZONES.iter().find(|z| z.name.eq_ignore_ascii_case(name))
 }
 
+const JUST_PASSED_MS: i64 = 30 * MS_PER_MIN;
+
+// A reset that is already over is returned as it is: the limit is gone, not a day or a year away.
 fn resolve_clock(phrase: &ClockPhrase, zone: &Zone, now_ms: i64) -> Option<i64> {
     let time_ms = (i64::from(phrase.hour) * 60 + i64::from(phrase.minute)) * MS_PER_MIN;
     let now_local_days = (now_ms + i64::from(zone.offset_min_at(now_ms)) * MS_PER_MIN)
@@ -773,19 +776,18 @@ fn resolve_clock(phrase: &ClockPhrase, zone: &Zone, now_ms: i64) -> Option<i64> 
 
     let Some((month, day)) = phrase.month_day else {
         let today = at_day(now_local_days);
-        return Some(if today > now_ms {
+        return Some(if today > now_ms - JUST_PASSED_MS {
             today
         } else {
             at_day(now_local_days + 1)
         });
     };
     if let Some(year) = phrase.year {
-        let resolved = at_day(date_days(year, month, day)?);
-        return (resolved > now_ms).then_some(resolved);
+        return Some(at_day(date_days(year, month, day)?));
     }
     let year = civil_from_days(now_local_days).0;
     let this_year = at_day(date_days(year, month, day)?);
-    if this_year > now_ms {
+    if this_year > now_ms - 180 * MS_PER_DAY {
         return Some(this_year);
     }
     Some(at_day(date_days(year + 1, month, day)?))
@@ -1188,16 +1190,19 @@ mod tests {
     }
 
     #[test]
-    fn absolute_reset_with_date_only_picks_next_occurrence() {
-        let now = utc_ms(2026, 11, 22, 12, 0);
-        let got = run(
-            "claude",
-            "agent_exited",
-            &["You've hit your limit \u{b7} resets Nov 3 at 9am (UTC)"],
-            now,
-            0,
-        );
-        assert_eq!(got.reset_at, Some(utc_ms(2027, 11, 3, 9, 0)));
+    fn absolute_reset_with_date_only_picks_the_nearest_year() {
+        let reset = |text: &str, now: i64| run("claude", "agent_exited", &[text], now, 0).reset_at;
+        let passed = reset("You've hit your limit \u{b7} resets Nov 3 at 9am (UTC)", utc_ms(2026, 11, 22, 12, 0));
+        assert_eq!(passed, Some(utc_ms(2026, 11, 3, 9, 0)));
+        let ahead = reset("You've hit your limit \u{b7} resets Jan 2 at 9am (UTC)", utc_ms(2026, 12, 30, 12, 0));
+        assert_eq!(ahead, Some(utc_ms(2027, 1, 2, 9, 0)));
+    }
+
+    #[test]
+    fn a_reset_time_that_just_passed_is_not_tomorrow() {
+        let reset = |now: i64| run("claude", "agent_exited", &["You've hit your limit \u{b7} resets 3pm (UTC)"], now, 0).reset_at;
+        assert_eq!(reset(utc_ms(2026, 11, 22, 15, 2)), Some(utc_ms(2026, 11, 22, 15, 0)));
+        assert_eq!(reset(utc_ms(2026, 11, 22, 15, 40)), Some(utc_ms(2026, 11, 23, 15, 0)));
     }
 
     #[test]

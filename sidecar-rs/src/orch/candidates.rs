@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::orch::model::FailureClass;
 
 pub const BACKOFF_STEPS_MS: [i64; 3] = [2 * 60_000, 10 * 60_000, 30 * 60_000];
+// Longer than the router's short wait, so the next candidate is used meanwhile.
+const UNKNOWN_RESET_MS: i64 = 30 * 60_000;
 pub const USAGE_SNAPSHOT_SOURCE: &str = "usage-snapshot";
 pub const USAGE_RESERVE_PERCENT: f64 = 90.0;
 
@@ -176,9 +178,9 @@ impl CandidateStates {
         let prev_consecutive = previous.as_ref().map(|p| p.consecutive).unwrap_or(0);
         let (state, until, consecutive) = match class {
             FailureClass::QuotaExhausted => (CandidateStatus::QuotaExhausted, reset_at, 0),
-            FailureClass::RateLimited => (CandidateStatus::RateLimited, reset_at, 0),
             FailureClass::AuthFailed => (CandidateStatus::AuthFailed, None, 0),
-            FailureClass::ModelUnavailable => (CandidateStatus::Unavailable, reset_at, 0),
+            FailureClass::RateLimited => (CandidateStatus::RateLimited, reset_at.or(Some(now + UNKNOWN_RESET_MS)), 0),
+            FailureClass::ModelUnavailable => (CandidateStatus::Unavailable, reset_at.or(Some(now + UNKNOWN_RESET_MS)), 0),
             FailureClass::LaunchFailed => {
                 let consecutive = prev_consecutive.saturating_add(1);
                 let step = BACKOFF_STEPS_MS[(consecutive as usize - 1).min(BACKOFF_STEPS_MS.len() - 1)];
@@ -284,10 +286,17 @@ pub fn candidates_path(base: &Path) -> PathBuf {
 }
 
 pub fn load(base: &Path) -> CandidateStates {
-    std::fs::read_to_string(candidates_path(base))
+    let mut states: CandidateStates = std::fs::read_to_string(candidates_path(base))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Older versions saved these two with no end, which blocked the candidate for good.
+    for CandidateEntry { state, .. } in &mut states.entries {
+        if matches!(state.state, CandidateStatus::RateLimited | CandidateStatus::Unavailable) && state.until.is_none() {
+            state.until = Some(state.updated_at + UNKNOWN_RESET_MS);
+        }
+    }
+    states
 }
 
 pub fn save(base: &Path, states: &CandidateStates) -> Result<(), String> {
@@ -393,6 +402,33 @@ mod tests {
             untils.push(st.until.unwrap() - now);
         }
         assert_eq!(untils, vec![120_000, 600_000, 1_800_000, 1_800_000, 1_800_000]);
+    }
+
+    #[test]
+    fn a_limit_without_reset_time_does_not_block_for_good() {
+        for (class, status) in [
+            (FailureClass::RateLimited, CandidateStatus::RateLimited),
+            (FailureClass::ModelUnavailable, CandidateStatus::Unavailable),
+        ] {
+            let mut states = CandidateStates::default();
+            let k = key("claude", Some("opus"));
+            mark(&mut states, &k, class, None, NOW);
+            assert_eq!(states.lookup(&k, NOW).state, status);
+            assert_eq!(states.lookup(&k, NOW + UNKNOWN_RESET_MS).state, CandidateStatus::Available);
+        }
+    }
+
+    #[test]
+    fn a_saved_endless_rate_limit_gets_an_end_on_load() {
+        let dir = crate::test_scratch::scratch_dir("panorama-cand-endless");
+        let mut states = CandidateStates::default();
+        for (agent, state) in [("claude", CandidateStatus::RateLimited), ("codex", CandidateStatus::AuthFailed)] {
+            states.upsert(CandidateEntry { key: key(agent, None), state: CandidateState { state, updated_at: NOW, ..CandidateState::unknown() } });
+        }
+        save(&dir, &states).unwrap();
+        let loaded = load(&dir);
+        assert_eq!(loaded.lookup(&key("claude", None), NOW + UNKNOWN_RESET_MS).state, CandidateStatus::Available);
+        assert_eq!(loaded.lookup(&key("codex", None), NOW + UNKNOWN_RESET_MS).state, CandidateStatus::AuthFailed);
     }
 
     #[test]

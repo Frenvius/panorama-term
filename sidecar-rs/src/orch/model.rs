@@ -510,6 +510,8 @@ pub struct Dispatch {
     #[serde(default)]
     pub operational_wait: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_stat: Option<String>,
 }
 

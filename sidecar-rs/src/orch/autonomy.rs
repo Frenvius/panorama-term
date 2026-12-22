@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 use crate::orch::model::*;
-use crate::orch::reducer::{Cmd, RunEntry, WakeReason};
+use crate::orch::reducer::{Cmd, RunEntry, WakeReason, MAX_WORKERS_RUNNING};
 use crate::orch::wiring;
 use super::{
     commit, handle_conflict_resolve, handle_integrate, handle_retry, handle_worker_start, send_coordinator_notice, state,
@@ -170,7 +170,9 @@ fn plan_waiting(ctx: &TaskCtx, slots: &mut usize) -> Option<Action> {
         return None;
     }
     if ctx.entry.run.autonomy.operational {
-        take_slot(slots);
+        if !take_slot(slots) {
+            return None;
+        }
         return Some(Action::Resume {
             task_id: ctx.task.id.clone(),
             resume_id: wait.resume_id.clone(),
@@ -210,7 +212,9 @@ fn plan_failed(ctx: &TaskCtx, slots: &mut usize) -> Option<Action> {
         && has_counter(task, FailureCounter::Operational)
         && task.operational_attempts < limits.max_operational_attempts
     {
-        take_slot(slots);
+        if !take_slot(slots) {
+            return None;
+        }
         let reason = if stalled { STALL_REASON } else { "operational failure, router picks the next candidate" };
         return Some(Action::Retry { task_id: task.id.clone(), stop_live: true, reason });
     }
@@ -237,7 +241,9 @@ fn plan_pending(ctx: &TaskCtx, slots: &mut usize) -> Option<Action> {
     let autonomy = entry.run.autonomy;
     let resumed = task.routing == 1 && task.attempts > 0 && has_counter(task, FailureCounter::Operational);
     if resumed && autonomy.operational {
-        take_slot(slots);
+        if !take_slot(slots) {
+            return None;
+        }
         return Some(Action::Start { task_id: task.id.clone(), retry_of, stop_live: true, reason: "resumed after an operational wait" });
     }
     if !autonomy.execution || !deps_integrated(entry, task) || !take_slot(slots) {
@@ -703,6 +709,9 @@ pub(super) async fn clear_action_failure(run_id: &str, task_id: &str) {
 
 async fn record_action_failure(run_id: &str, task_id: &str, action: (&'static str, String), target: Option<(TaskStatus, u64)>) {
     skipped(run_id, task_id, action.0, &action.1);
+    if action.1.ends_with(MAX_WORKERS_RUNNING) {
+        return;
+    }
     let Some(target) = target else { return };
     let (run, task) = (run_id.to_string(), task_id.to_string());
     commit(move |_| Ok(Cmd::TaskAutoActionFailure {
@@ -821,7 +830,7 @@ async fn stop_stalled(run_id: &str, task_id: &str, worker: Revive) {
             if entry.run.status != RunStatus::Active || task.status != TaskStatus::Failed || task.owner.as_deref() == Some("user") {
                 return None;
             }
-            plan_failed(&TaskCtx { entry, task, now: unix_ms() as i64, can_type: &can_type_into }, &mut 0)
+            plan_failed(&TaskCtx { entry, task, now: unix_ms() as i64, can_type: &can_type_into }, &mut 1)
         })
     };
     if let Some(Action::Retry { stop_live, reason, .. }) = retry {
@@ -1142,6 +1151,25 @@ mod tests {
         assert_eq!(plan_at(&s, "r1", NOW).len(), 2);
         dispatch(&mut s, "r1", "t1", None);
         assert_eq!(plan_at(&s, "r1", NOW).len(), 1);
+    }
+
+    #[test]
+    fn operational_retries_and_resumes_wait_for_a_free_slot() {
+        let mut s = new_state("r1", autonomy(true, false, false));
+        s.runs.get_mut("r1").unwrap().run.limits.max_workers = 1;
+        for id in ["t1", "t2"] {
+            add_task(&mut s, "r1", id, &["codex:f12c2"], &[]);
+            let d = dispatch(&mut s, "r1", id, None);
+            fail(&mut s, "r1", &d, FailureClass::QuotaExhausted);
+        }
+        assert_eq!(plan_at(&s, "r1", NOW).len(), 1, "one slot, one retry");
+        for id in ["t1", "t2"] {
+            wait(&mut s, "r1", id, Some(NOW), false);
+        }
+        assert!(matches!(plan_at(&s, "r1", NOW).as_slice(), [Action::Resume { .. }]));
+        add_task(&mut s, "r1", "t3", &["codex:f12c2"], &[]);
+        dispatch(&mut s, "r1", "t3", None);
+        assert!(plan_at(&s, "r1", NOW).is_empty(), "no slot, nothing is resumed");
     }
 
     #[test]

@@ -202,11 +202,33 @@ impl RunEntry {
         self.dispatches.values().filter(|d| d.status == DispatchStatus::Running).count()
     }
 
+    fn mark_applied_in_place(&mut self, task_id: &str) {
+        let has_worktree = self.latest_dispatch_for_task(task_id).is_some_and(|d| d.worktree.is_some());
+        if let Some(task) = self.tasks.get_mut(task_id) {
+            if task.status == TaskStatus::Completed && task.workspace.as_deref() == Some("main") && !has_worktree {
+                task.applied_in_place = true;
+            }
+        }
+    }
+
     pub(crate) fn latest_dispatch_for_task(&self, task_id: &str) -> Option<&Dispatch> {
         self.dispatches.values()
             .filter(|d| d.task_id == task_id)
             .max_by_key(|d| d.attempt)
     }
+}
+
+pub(crate) const MAX_WORKERS_RUNNING: &str = "max workers running";
+
+// Corrections spend attempts too, so they stop while one is left for the next candidate.
+fn keeps_attempt_for_next_candidate(entry: &RunEntry, task: &Task, failing: &Dispatch) -> bool {
+    let position = failing.chain_index.map(|i| i as usize).or_else(|| task.escalation.iter().position(|candidate| {
+        let key = crate::orch::candidates::CandidateKey::from_chain_entry(candidate);
+        failing.profile.as_ref() == Some(&key.agent) && failing.model == key.model
+    }));
+    let has_next = !task.pinned && position.is_some_and(|i| i + 1 < task.escalation.len());
+    let spent = if task.routing == 1 { task.quality_attempts + 1 } else { task.attempts.saturating_sub(task.operational_attempts) };
+    !has_next || spent + 1 < entry.run.limits.max_attempts
 }
 
 pub(crate) fn corrective_dispatches_on_entry(entry: &RunEntry, task_id: &str, dispatch_id: &str) -> u32 {
@@ -713,7 +735,7 @@ impl State {
                     return ApplyResult::Err(OrchError::Conflict("dispatch cannot be revived".into()));
                 }
                 if entry.running_dispatch_count() >= entry.run.limits.max_workers as usize {
-                    return ApplyResult::Err(OrchError::Limit("max workers running".into()));
+                    return ApplyResult::Err(OrchError::Limit(MAX_WORKERS_RUNNING.into()));
                 }
                 ApplyResult::Ok("dispatch-revive".into(), serde_json::json!({
                     "runId": run_id, "dispatchId": dispatch_id, "now": now
@@ -957,7 +979,7 @@ impl State {
                     return ApplyResult::Err(OrchError::Limit("max attempts reached".into()));
                 }
                 if entry.running_dispatch_count() >= entry.run.limits.max_workers as usize {
-                    return ApplyResult::Err(OrchError::Limit("max workers running".into()));
+                    return ApplyResult::Err(OrchError::Limit(MAX_WORKERS_RUNNING.into()));
                 }
                 let expected_attempt = task.attempts + 1;
                 if *attempt != expected_attempt {
@@ -1262,7 +1284,7 @@ impl State {
                 }
                 let retry_same_entry = {
                     let failing = entry.dispatches.get(dispatch_id.as_str());
-                    failing.is_some_and(|d| d.merge_branch.is_none())
+                    failing.is_some_and(|d| d.merge_branch.is_none() && keeps_attempt_for_next_candidate(entry, task, d))
                         && entry.run.corrective_retry
                         && corrective_dispatches_on_entry(entry, task_id, dispatch_id) < entry.run.limits.max_verify_rounds
                 };
@@ -1646,6 +1668,7 @@ impl State {
             task.max_cost_usd = Some(v);
         }
         task.updated_at = now;
+        entry.mark_applied_in_place(&task_id);
         Ok(())
     }
 
@@ -1693,7 +1716,7 @@ impl State {
             native_session: None,
             corrective_retry: data["correctiveRetry"].as_bool().unwrap_or(false),
             retry_same_entry: false,
-            operational_wait: false,
+            operational_wait: false, resumed_at: None,
             diff_stat: None,
         };
         if let Some(owner) = opt_str(data, "owner") {
@@ -2038,11 +2061,10 @@ impl State {
             if let Some(class) = parse_opt(data, "failureClass") {
                 d.failure_class = Some(class);
             }
-            if let Some(task) = entry.tasks.get_mut(&task_id) {
-                if !task.status.is_terminal() {
-                    task.status = TaskStatus::Failed;
-                    task.updated_at = now;
-                }
+            let is_latest = entry.latest_dispatch_for_task(&task_id).is_some_and(|d| d.id == dispatch_id);
+            if let Some(task) = entry.tasks.get_mut(&task_id).filter(|t| is_latest && !t.status.is_terminal()) {
+                task.status = TaskStatus::Failed;
+                task.updated_at = now;
             }
         }
         Ok(())
@@ -2194,6 +2216,7 @@ impl State {
             task.last_failure = None;
             task.updated_at = now;
         }
+        entry.mark_applied_in_place(&task_id);
         let msg_seq = data["msgSeq"].as_u64().unwrap_or(0) as u32;
         let msg = Message {
             seq: msg_seq,
@@ -2340,6 +2363,7 @@ impl State {
         let Some(entry) = self.runs.get_mut(&run_id) else { return Ok(()) };
         let Some(d) = entry.dispatches.get_mut(&dispatch_id) else { return Ok(()) };
         d.status = DispatchStatus::Running;
+        d.resumed_at = Some(now);
         d.ended_at = None;
         d.failure_class = None;
         let task_id = d.task_id.clone();
@@ -3184,7 +3208,7 @@ mod tests {
             summary: None, report: None, started_at: ts(), ended_at: None, last_heartbeat: None,
             verifications: vec![], cost_usd: None, cost_source: None,
             account: None, chain_index: None, trigger: None, decision: None, failure_class: None, by: None, start_ref: None,
-            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false,
+            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false, resumed_at: None,
             diff_stat: None,
         };
         s.runs.get_mut("r1").unwrap().dispatches.insert("r1.t1.2".into(), d2);
@@ -4380,6 +4404,78 @@ mod tests {
         let d = mk_dispatch(&mut s, "r1", "t1", 1);
         fail_dispatch(&mut s, "r1", &d);
         s
+    }
+
+    #[test]
+    fn stopping_an_old_attempt_keeps_the_task_with_the_new_one() {
+        let mut s = State::default();
+        mk_run(&mut s, "r1");
+        mk_task(&mut s, "r1", "t1", vec![]);
+        let first = mk_dispatch(&mut s, "r1", "t1", 1);
+        worker_done(&mut s, "r1", &first, "succeeded", 1);
+        s.runs.get_mut("r1").unwrap().tasks.get_mut("t1").unwrap().status = TaskStatus::Failed;
+        let second = mk_dispatch(&mut s, "r1", "t1", 2);
+        let stop = |s: &mut State, id: &str| commit_cmd(s, Cmd::DispatchUpdate {
+            run_id: "r1".into(), dispatch_id: id.into(), status: DispatchStatus::Stopped, summary: None, now: ts(),
+        }).unwrap();
+        stop(&mut s, &first);
+        assert_eq!(s.runs["r1"].tasks["t1"].status, TaskStatus::Dispatched);
+        stop(&mut s, &second);
+        assert_eq!(s.runs["r1"].tasks["t1"].status, TaskStatus::Failed);
+    }
+
+    #[test]
+    fn accepting_an_in_place_task_marks_it_applied() {
+        for (workspace, worktree, applied) in [("main", false, true), ("main", true, false), ("worktree", true, false)] {
+            let mut s = State::default();
+            mk_run(&mut s, "r1");
+            mk_task(&mut s, "r1", "t1", vec![]);
+            s.runs.get_mut("r1").unwrap().tasks.get_mut("t1").unwrap().workspace = Some(workspace.into());
+            let d = if worktree { mk_dispatch_with_worktree(&mut s, "r1", "t1", 1, "/w", "b") } else { mk_dispatch(&mut s, "r1", "t1", 1) };
+            worker_done(&mut s, "r1", &d, "succeeded", 1);
+            let task = s.runs.get_mut("r1").unwrap().tasks.get_mut("t1").unwrap();
+            (task.status, task.applied_in_place) = (TaskStatus::Failed, false);
+            commit_cmd(&mut s, Cmd::TaskAccept { run_id: "r1".into(), task_id: "t1".into(), note: "ok".into(), by: "user".into(), now: ts() }).unwrap();
+            assert_eq!(s.runs["r1"].tasks["t1"].applied_in_place, applied, "{workspace} worktree={worktree}");
+        }
+    }
+
+    #[test]
+    fn a_revived_dispatch_counts_its_time_from_the_resume() {
+        let mut s = routed_failed_task();
+        commit_cmd(&mut s, wait_cmd(Some(5))).unwrap();
+        let resume_id = s.runs["r1"].tasks["t1"].wait.as_ref().unwrap().resume_id.clone();
+        commit_cmd(&mut s, resume_cmd(&resume_id)).unwrap();
+        commit_cmd(&mut s, Cmd::DispatchRevive { run_id: "r1".into(), dispatch_id: "r1.t1.1".into(), now: 9_000_000 }).unwrap();
+        let d = &s.runs["r1"].dispatches["r1.t1.1"];
+        assert_eq!((d.started_at, d.resumed_at), (ts(), Some(9_000_000)));
+    }
+
+    #[test]
+    fn corrections_leave_one_attempt_for_the_next_candidate() {
+        let rounds = |chain: &[&str], index: usize| {
+            let mut s = State::default();
+            mk_run(&mut s, "r1");
+            mk_routed_task(&mut s, "r1", "t1");
+            s.runs.get_mut("r1").unwrap().tasks.get_mut("t1").unwrap().escalation = chain.iter().map(|c| c.to_string()).collect();
+            let mut same_entry = vec![];
+            for attempt in 1..=3 {
+                let d = mk_dispatch(&mut s, "r1", "t1", attempt);
+                let entry = s.runs.get_mut("r1").unwrap();
+                let dispatch = entry.dispatches.get_mut(&d).unwrap();
+                (dispatch.chain_index, dispatch.status) = (Some(index as u32), DispatchStatus::Reported);
+                entry.tasks.get_mut("t1").unwrap().status = TaskStatus::Verifying;
+                commit_cmd(&mut s, Cmd::TaskVerificationFailed {
+                    run_id: "r1".into(), task_id: "t1".into(), dispatch_id: d.clone(), command: "v".into(), exit_code: Some(1),
+                    timed_out: false, tail: String::new(), msg_seq: attempt, now: ts(),
+                }.with_fields(serde_json::json!({"routedFailureClass": "quality_failed"}))).unwrap();
+                same_entry.push(s.runs["r1"].dispatches[&d].retry_same_entry);
+            }
+            same_entry
+        };
+        assert_eq!(rounds(&["a", "b"], 0), [true, false, false], "the second failure moves on to b");
+        assert_eq!(rounds(&["a"], 0), [true, true, true], "nothing to move on to");
+        assert_eq!(rounds(&["a", "b"], 1), [true, true, true], "already on the last one");
     }
 
     #[test]

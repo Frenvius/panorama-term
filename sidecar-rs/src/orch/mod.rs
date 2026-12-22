@@ -2299,15 +2299,15 @@ async fn handle_task_accept(body: &[u8]) -> String {
 
     match commit_result {
         CommitResult::Ok(_) => {
-            let (dispatch_id, tile_id) = {
+            stop_task_workers(&run_id, &task_id, None);
+            let in_place = {
                 let guard = state().lock().unwrap_or_else(|e| e.into_inner());
                 guard.runs.get(&run_id)
-                    .and_then(|e| e.latest_dispatch_for_task(&task_id))
-                    .map(|d| (d.id.clone(), d.tile_id.clone().unwrap_or_default()))
-                    .unwrap_or_default()
+                    .filter(|e| e.tasks.get(&task_id).is_some_and(|t| t.applied_in_place))
+                    .and_then(|e| Some((e.latest_dispatch_for_task(&task_id)?.id.clone(), e.run.repo.clone())))
             };
-            if !tile_id.is_empty() && crate::lookup_live(&tile_id).is_some() {
-                stop_worker_session(&run_id, &dispatch_id, &tile_id);
+            if let Some((dispatch_id, repo)) = in_place {
+                record_in_place_state(&run_id, &dispatch_id, repo).await;
             }
             let coord_tile = {
                 let guard = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -2634,6 +2634,34 @@ fn commit_pending_changes(worktree: &str, title: &str) -> Result<(), String> {
     commit_task_changes(worktree, title)
 }
 
+async fn record_in_place_state(run_id: &str, dispatch_id: &str, repo: String) {
+    let result = tokio::task::spawn_blocking(move || -> Result<(String, Option<String>), String> {
+        let diff = crate::orch::git::diff_binary_head(&repo)?;
+        let fingerprint = crate::orch::git::sha256_hex(&diff);
+        let stat = if diff.is_empty() {
+            None
+        } else {
+            crate::orch::git::diff_stat_head(&repo).ok().filter(|s| !s.is_empty())
+        };
+        Ok((fingerprint, stat))
+    }).await.unwrap_or_else(|e| Err(format!("spawn panic: {e}")));
+    let (fingerprint, diff_stat) = match result {
+        Ok(state) => state,
+        Err(e) => return eprintln!("[orch] in-place state of {dispatch_id} not recorded: {e}"),
+    };
+    let (run_id_c, dispatch_id_c, now) = (run_id.to_string(), dispatch_id.to_string(), unix_ms());
+    commit(move |_| {
+        Ok(Cmd::RunSetInPlace {
+            run_id: run_id_c,
+            dispatch_id: Some(dispatch_id_c),
+            diff_stat,
+            fingerprint: Some(fingerprint),
+            applied_integration_sha: None,
+            now,
+        })
+    }, run_id.to_string()).await;
+}
+
 async fn worker_done_side_effects(run_id: String, dispatch_id: String, verification: Option<VerificationFlight>) {
     let (wt_path, base_sha, task_title, task_id, tile_id, dispatch_profile, repo, task_workspace) = {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -2657,33 +2685,7 @@ async fn worker_done_side_effects(run_id: String, dispatch_id: String, verificat
     let Some(wt) = wt_path else {
         let dispatch_in_place = task_workspace.as_deref() == Some("main");
         if dispatch_in_place {
-            let repo_c = repo.clone();
-            let dispatch_id_c = dispatch_id.clone();
-            let result = tokio::task::spawn_blocking(move || -> Result<(String, Option<String>), String> {
-                let diff = crate::orch::git::diff_binary_head(&repo_c)?;
-                let fingerprint = crate::orch::git::sha256_hex(&diff);
-                let stat = if diff.is_empty() {
-                    None
-                } else {
-                    crate::orch::git::diff_stat_head(&repo_c).ok().filter(|s| !s.is_empty())
-                };
-                Ok((fingerprint, stat))
-            }).await.unwrap_or_else(|e| Err(format!("spawn panic: {e}")));
-
-            if let Ok((fingerprint, diff_stat)) = result {
-                let run_id_c = run_id.clone();
-                let now = unix_ms();
-                commit(move |_| {
-                    Ok(Cmd::RunSetInPlace {
-                        run_id: run_id_c,
-                        dispatch_id: Some(dispatch_id_c),
-                        diff_stat,
-                        fingerprint: Some(fingerprint),
-                        applied_integration_sha: None,
-                        now,
-                    })
-                }, run_id.clone()).await;
-            }
+            record_in_place_state(&run_id, &dispatch_id, repo).await;
         }
         if let Some(flight) = verification {
             run_verification(run_id, task_id, flight, None).await;
@@ -3092,7 +3094,7 @@ async fn supervision_tick() {
                             e.run.id.clone(),
                             d.id.clone(),
                             tid,
-                            d.started_at / 1000,
+                            d.resumed_at.unwrap_or(d.started_at) / 1000,
                             limits.clone(),
                             task_timeout,
                         ))
@@ -3817,6 +3819,8 @@ async fn handle_integrate(body: &[u8]) -> String {
         }
     }
 
+    let Some(worktree_lock) = run_worktree_lock(&run_id) else { return err_resp("not_found", "run not found") };
+    let _worktree_guard = worktree_lock.lock().await;
     let int_path = git::integration_worktree_path(&repo, &run_id);
     let int_branch = git::integration_branch(&run_id);
     let repo_c = repo.clone();
@@ -3867,23 +3871,7 @@ async fn handle_integrate(body: &[u8]) -> String {
             }, run_id.clone()).await;
             match result {
                 CommitResult::Ok(_) => {
-                    let task_dispatches: Vec<(String, String)> = {
-                        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
-                        guard.runs.get(&run_id)
-                            .map(|entry| entry.dispatches.values()
-                                .filter(|d| d.task_id == task_id)
-                                .filter_map(|d| d.tile_id.clone().map(|t| (d.id.clone(), t)))
-                                .collect())
-                            .unwrap_or_default()
-                    };
-                    for (dispatch_id, tile) in &task_dispatches {
-                        if let Err(e) = save_worker_transcript(&run_id, dispatch_id, tile) {
-                            eprintln!("[orch] integrate: transcript {run_id}/{dispatch_id}: {e}");
-                        }
-                        if let Some(session) = crate::lookup_live(tile) {
-                            crate::kill_session(&session);
-                        }
-                    }
+                    stop_task_workers(&run_id, &task_id, None);
                     ok_resp(serde_json::json!({"integrated": true}))
                 }
                 CommitResult::Stale => {
@@ -4421,6 +4409,8 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
         CommitResult::Stale => return err_resp("stale", "dispatch stale"),
         CommitResult::Err(e) => return err_from_str(&e),
     };
+
+    stop_task_workers(&run_id, &task_id, Some(&dispatch_id));
 
     if by == "user" {
         let has_coordinator = {
@@ -5580,12 +5570,35 @@ async fn stop_running_dispatch(run_id: String, dispatch_id: String, tile_id: Str
             summary: None, now,
         })
     }, run_id.clone()).await;
-    match result {
-        CommitResult::Ok(_) | CommitResult::Stale => {}
-        CommitResult::Err(e) => return Err(e),
+    if let CommitResult::Err(e) = result {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        let already_ended = guard.runs.get(&run_id).and_then(|r| r.dispatches.get(&dispatch_id))
+            .is_some_and(|d| matches!(d.status, DispatchStatus::Failed | DispatchStatus::Stopped | DispatchStatus::Stale));
+        if !already_ended {
+            return Err(e);
+        }
     }
     stop_worker_session(&run_id, &dispatch_id, &tile_id);
     Ok(())
+}
+
+fn live_task_workers(entry: &reducer::RunEntry, task_id: &str, except: Option<&str>, is_live: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    entry.dispatches.values()
+        .filter(|d| d.task_id == task_id && Some(d.id.as_str()) != except)
+        .filter_map(|d| Some((d.id.clone(), d.tile_id.clone().filter(|t| is_live(t))?)))
+        .collect()
+}
+
+fn stop_task_workers(run_id: &str, task_id: &str, except: Option<&str>) {
+    let workers = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        guard.runs.get(run_id)
+            .map(|entry| live_task_workers(entry, task_id, except, |t| crate::lookup_live(t).is_some()))
+            .unwrap_or_default()
+    };
+    for (dispatch_id, tile) in workers {
+        stop_worker_session(run_id, &dispatch_id, &tile);
+    }
 }
 
 fn stop_worker_session(run_id: &str, dispatch_id: &str, tile_id: &str) {
@@ -5680,6 +5693,7 @@ async fn handle_task_cancel(body: &[u8]) -> String {
     let body_str = format!(
         "User cancelled task {task_id} ({task_title}) from the run board. Do not retry it unless the user asks."
     );
+    stop_task_workers(&run_id, &task_id, None);
     if let Err(e) = notify_coordinator_from_user(&run_id, &task_id, body_str).await {
         return err_resp("io", &format!("task cancelled, but the coordinator was not notified: {e}"));
     }
@@ -7666,7 +7680,7 @@ pub(crate) mod tests {
             cost_usd,
             cost_source: cost_source.map(str::to_string),
             account: None, chain_index: None, trigger: None, decision: None, failure_class: None, by: None, start_ref: None,
-            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false,
+            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false, resumed_at: None,
             diff_stat: None,
         }
     }
@@ -8375,7 +8389,7 @@ pub(crate) mod tests {
             started_at: 0, ended_at: None, last_heartbeat: None, verifications: vec![],
             cost_usd: Some(0.1), cost_source: Some("exact".into()),
             account: None, chain_index: None, trigger: None, decision: None, failure_class: None, by: None, start_ref: None,
-            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false,
+            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false, resumed_at: None,
             diff_stat: None,
         };
         let mut d2 = d1.clone();
@@ -9506,7 +9520,7 @@ pub(crate) mod tests {
             trigger: None, decision: None, failure_class: None, by: None, start_ref: None,
             native_home: Some(home.to_str().unwrap().to_string()),
             native_session: Some(NativeSession { agent: "codex".into(), id: "ip-session".into() }),
-            corrective_retry: false, retry_same_entry: true, operational_wait: false,
+            corrective_retry: false, retry_same_entry: true, operational_wait: false, resumed_at: None,
             diff_stat: None, effort: None,
         };
 

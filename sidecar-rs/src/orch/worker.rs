@@ -871,7 +871,7 @@ mod tests {
             cost_usd: None,
             cost_source: None,
             account: None, chain_index: None, trigger: None, decision: None, failure_class: None, by: None, start_ref: None,
-            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false,
+            native_home: None, native_session: None, corrective_retry: false, retry_same_entry: false, operational_wait: false, resumed_at: None,
             diff_stat: None,
         }
     }

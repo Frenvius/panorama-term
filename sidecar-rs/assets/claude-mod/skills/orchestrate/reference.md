@@ -457,6 +457,7 @@ Boolean. Permits `workspace: "main"` tasks in this run. Set via plan.json run ob
 ### Run `maxVerifyRounds`
 
 How many same-entry corrective retries are allowed before escalating to the next candidate.
+Corrections spend `maxAttempts` too, so they stop early to leave one attempt for the next candidate.
 Default 3. Set via plan.json run object, `run-create --max-verify-rounds N`, or `run-update`.
 
 ### Task `timeoutMin`
