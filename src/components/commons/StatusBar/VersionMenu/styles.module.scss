@@ -3,7 +3,6 @@
   align-items: center;
   gap: 4px;
   height: 16px;
-  margin-left: auto;
   padding: 0 4px;
   border: none;
   cursor: pointer;
@@ -16,6 +15,10 @@
     color: var(--text-1);
     background: var(--hover-1);
   }
+}
+
+.label {
+  text-box: trim-both cap alphabetic;
 }
 
 .spin {

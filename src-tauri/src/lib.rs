@@ -20,6 +20,7 @@ mod pi;
 mod history;
 mod ide;
 mod usage;
+mod memory;
 mod crashlog;
 #[cfg(target_os = "linux")]
 mod appimage;
@@ -1118,6 +1119,7 @@ pub fn run() {
             run_unwatch_manifests,
             open_url,
             usage::agent_usage,
+            memory::memory_usage,
             crashlog::log_ui_error,
             store::store_read,
             store::store_write,

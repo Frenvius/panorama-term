@@ -65,7 +65,7 @@ const VersionMenu = () => {
       <button onPointerDown={toggleMenu} className={styles.trigger}>
         {checking && <RefreshCw size={11} strokeWidth={1.75} className={styles.spin} />}
         {upToDate && <Check size={11} strokeWidth={2} />}
-        {upToDate ? 'Up to date' : `v${version}`}
+        <span className={styles.label}>{upToDate ? 'Up to date' : `v${version}`}</span>
       </button>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={items} onClose={closeMenu} placement="above" />}
     </>

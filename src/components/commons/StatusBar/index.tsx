@@ -9,6 +9,7 @@ import { useAgentUsage } from '~/usecase/hooks/useAgentUsage';
 import { useUsageProviders, toggleUsageProvider } from '~/usecase/hooks/useUsageProviders';
 import VersionMenu from '~/components/commons/StatusBar/VersionMenu';
 import UsageSegment from '~/components/commons/StatusBar/UsageSegment';
+import MemoryIndicator from '~/components/commons/StatusBar/MemoryIndicator';
 import { PROVIDER_NAMES } from '~/components/commons/StatusBar/constants';
 import { USAGE_PROVIDERS } from '~/usecase/util/constants';
 import { useRemoteStatus } from '~/usecase/hooks/useRemoteStatus';
@@ -73,7 +74,10 @@ const StatusBar = () => {
         </button>
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={items} onClose={closeMenu} />}
-      <VersionMenu />
+      <div className={styles.end}>
+        <MemoryIndicator />
+        <VersionMenu />
+      </div>
     </footer>
   );
 };
