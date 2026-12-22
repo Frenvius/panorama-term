@@ -57,6 +57,9 @@
 }
 
 .date {
+  min-width: 56px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
   flex-shrink: 0;
 }
