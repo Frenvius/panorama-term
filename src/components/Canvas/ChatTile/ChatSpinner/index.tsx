@@ -1,3 +1,5 @@
+import type { HookWait } from '~/usecase/converter/chatSession.converter';
+
 import React from 'react';
 import { Square } from 'lucide-react';
 
@@ -8,10 +10,13 @@ import styles from './styles.module.scss';
 interface ChatSpinnerProps {
   runningSince: number | null;
   compacting?: boolean;
+  hookWait?: HookWait | null;
   onStop?: () => void;
 }
 
-const ChatSpinner = ({ runningSince, compacting, onStop }: ChatSpinnerProps) => {
+const HOOK_LABEL_DELAY_MS = 1000;
+
+const ChatSpinner = ({ runningSince, compacting, hookWait, onStop }: ChatSpinnerProps) => {
   const [tick, setTick] = React.useState(0);
 
   React.useEffect(() => {
@@ -21,11 +26,14 @@ const ChatSpinner = ({ runningSince, compacting, onStop }: ChatSpinnerProps) => 
 
   const elapsedSecs = runningSince !== null ? Math.max(0, Math.floor((Date.now() - runningSince) / 1000)) : 0;
 
+  const slowHook = hookWait && Date.now() - hookWait.since >= HOOK_LABEL_DELAY_MS ? hookWait.hook : null;
+  const activity = slowHook ? `Running ${slowHook} hook` : spinnerVerb(tick);
+
   return (
     <div className={styles.spinner}>
       <span className={styles.glyph}>{spinnerGlyph(tick)}</span>
       <span>
-        {compacting ? 'Compacting' : spinnerVerb(tick)}
+        {compacting ? 'Compacting' : activity}
         {'…'} ({elapsedSecs}s)
       </span>
       {onStop ? (

@@ -411,6 +411,9 @@ pub enum SessionEvent {
     CompactionStarted {
         trigger: CompactionTrigger,
     },
+    HookPhase {
+        hook: Option<String>,
+    },
     Notice {
         text: String,
     },

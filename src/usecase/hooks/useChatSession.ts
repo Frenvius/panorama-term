@@ -8,13 +8,13 @@ import type {
   ChatSessionEvent,
   ChatWireEvent
 } from '~/domain/interfaces/chatSession.interface';
-import type { ChatLogRow, ChatStateFold, TurnStamp } from '~/usecase/converter/chatSession.converter';
+import type { ChatLogRow, ChatStateFold, HookWait, TurnStamp } from '~/usecase/converter/chatSession.converter';
 
 import React from 'react';
 
 import { openUrl } from '~/adapter/shell/shell.client';
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
-import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, subagentEvents } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, nextHookWait, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatOpenParams {
   sessionId?: string;
@@ -43,6 +43,7 @@ export interface UseChatSessionResult {
   error: string | null;
   runningSince: number | null;
   compacting: boolean;
+  hookWait: HookWait | null;
   restoredPrompt: { text: string; images: string[] } | null;
   questionAnswers: ChatQuestionAnswers;
   open: (params: ChatOpenParams) => void;
@@ -103,6 +104,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
   const [error, setError] = React.useState<string | null>(null);
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
   const [compacting, setCompacting] = React.useState(false);
+  const [hookWait, setHookWait] = React.useState<HookWait | null>(null);
   const [restoredPrompt, setRestoredPrompt] = React.useState<{ text: string; images: string[] } | null>(null);
   const [questionAnswers, setQuestionAnswers] = React.useState<ChatQuestionAnswers>({});
   const [focusRowId, setFocusRowId] = React.useState<string | null>(null);
@@ -131,6 +133,8 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     if (batch.length === 0) return;
     pendingRef.current = [];
     setEvents((prev) => batch.reduce(appendChatEvent, prev));
+    const flushedAt = Date.now();
+    setHookWait((prev) => batch.reduce((wait, event) => nextHookWait(wait, event, flushedAt), prev));
     let nextStamps = stampsRef.current;
     let running: number | null | undefined;
     let nextCompacting: boolean | undefined;
@@ -196,6 +200,10 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
           setQueue(frame.queue);
           setRunningSince(frame.session.status === 'running' ? Date.now() : null);
           setCompacting(deriveCompacting(frame.events));
+          const openedAt = Date.now();
+          setHookWait((prev) =>
+            frame.events.reduce((wait, wire) => nextHookWait(wait, wire.event, wire.at ?? openedAt), frame.full ? null : prev)
+          );
           setError(null);
           setConnected(true);
           attemptRef.current = 0;
@@ -293,6 +301,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
       setEvents([]);
       setSession(null);
       setRunningSince(null);
+      setHookWait(null);
       setQueued(0);
       setQueue([]);
       setRestoredPrompt(null);
@@ -438,6 +447,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
     error,
     runningSince,
     compacting,
+    hookWait,
     restoredPrompt,
     questionAnswers,
     open,

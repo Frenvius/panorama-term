@@ -17,7 +17,10 @@ pub struct Translator {
     agent_task_map: HashMap<String, String>,
     background_agents: HashSet<String>,
     announced: bool,
+    hook_phase: Option<String>,
 }
+
+const TURN_BLOCKING_HOOKS: [&str; 3] = ["SessionStart", "UserPromptSubmit", "Stop"];
 
 #[derive(Serialize, Deserialize)]
 #[serde(crate = "chat_session::serde")]
@@ -240,7 +243,15 @@ impl Translator {
         let mut agents_changed = false;
         let mut shells_changed = false;
         match value["type"].as_str().unwrap_or("") {
+            "system" if value["subtype"] == "hook_started" => {
+                let hook = value["hook_event"].as_str().unwrap_or("");
+                if TURN_BLOCKING_HOOKS.contains(&hook) && self.hook_phase.as_deref() != Some(hook) {
+                    self.hook_phase = Some(hook.to_owned());
+                    events.push(SessionEvent::HookPhase { hook: self.hook_phase.clone() });
+                }
+            }
             "system" if value["subtype"] == "init" => {
+                events.extend(self.end_hook_phase());
                 events.push(SessionEvent::SessionStarted {
                     provider_session_id: string(&value["session_id"]),
                     model: value["model"].as_str().map(str::to_owned),
@@ -306,6 +317,7 @@ impl Translator {
                 }
                 let event = &value["event"];
                 if event["type"] == "message_start" {
+                    events.extend(self.end_hook_phase());
                     self.message_id = string(&event["message"]["id"]);
                     events.extend(self.record_call(&event["message"]));
                 }
@@ -507,6 +519,7 @@ impl Translator {
                 }
             }
             "result" => {
+                self.hook_phase = None;
                 if value["is_error"].as_bool() == Some(true)
                     || value["subtype"].as_str().is_some_and(|s| s != "success")
                 {
@@ -561,6 +574,11 @@ impl Translator {
             });
         }
         events
+    }
+
+    // Async hooks report their response long after the turn moved on, so the phase ends on turn progress instead.
+    fn end_hook_phase(&mut self) -> Option<SessionEvent> {
+        self.hook_phase.take().map(|_| SessionEvent::HookPhase { hook: None })
     }
 
     fn record_call(&mut self, message: &Value) -> Option<SessionEvent> {
@@ -866,6 +884,29 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn hook_phase_opens_once_and_closes_when_the_turn_moves_on() {
+        let mut t = Translator::default();
+        let started = |hook: &str| format!(r#"{{"type":"system","subtype":"hook_started","hook_event":"{hook}"}}"#);
+        let phase = |hook: Option<&str>| SessionEvent::HookPhase { hook: hook.map(str::to_owned) };
+
+        assert_eq!(t.translate(&started("UserPromptSubmit")), vec![phase(Some("UserPromptSubmit"))]);
+        assert!(t.translate(&started("UserPromptSubmit")).is_empty());
+        assert!(t.translate(r#"{"type":"system","subtype":"hook_response","hook_event":"UserPromptSubmit"}"#).is_empty());
+        let init = t.translate(r#"{"type":"system","subtype":"init","session_id":"s"}"#);
+        assert_eq!(init[0], phase(None));
+
+        assert!(t.translate(&started("PreToolUse")).is_empty());
+        assert_eq!(t.translate(&started("Stop")), vec![phase(Some("Stop"))]);
+        let resumed = t.translate(r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m"}}}"#);
+        assert_eq!(resumed, vec![phase(None)]);
+
+        t.translate(&started("Stop"));
+        let result = t.translate(r#"{"type":"result","subtype":"success"}"#);
+        assert!(!result.iter().any(|event| matches!(event, SessionEvent::HookPhase { .. })));
+        assert_eq!(t.translate(&started("Stop")), vec![phase(Some("Stop"))]);
     }
 
     #[test]

@@ -147,6 +147,7 @@ export type ChatSessionEvent =
   | { type: 'proposed_plan'; text: string }
   | { type: 'compaction_started'; trigger: ChatCompactionTrigger }
   | { type: 'compacted'; trigger?: ChatCompactionTrigger | null; pre_tokens?: number | null }
+  | { type: 'hook_phase'; hook: string | null }
   | { type: 'notice'; text: string }
   | { type: 'title_generated'; title: string }
   | { type: 'prompt_suggestion'; text: string }

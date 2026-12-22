@@ -80,7 +80,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     [isWatching, tile.id]
   );
 
-  const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, takeBack, resolvePermission, sendAnswer, revert, sendCompact, sendMcp, authenticateMcp, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
+  const { rows, session, chatState, queued, queue, connected, error, runningSince, compacting, hookWait, restoredPrompt, open, restart, send, steer, queueRemove, queueEdit, queueSteer, interrupt, takeBack, resolvePermission, sendAnswer, revert, sendCompact, sendMcp, authenticateMcp, fork, close, viewingSubagent, viewSubagent, questionAnswers, focusRowId } =
     useChatSession({ onForked, onNewChat, onEvents: onChatEvents });
   sessionRef.current = session;
   const agentStatus = session ? chatAgentStatus(session.status) : undefined;
@@ -625,7 +625,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
       {(session?.status === 'running' || copyNotice > 0) && (
         <div className={styles.activityRow}>
-          {session?.status === 'running' && <ChatSpinner runningSince={runningSince} compacting={compacting} onStop={stopTurn} />}
+          {session?.status === 'running' && <ChatSpinner runningSince={runningSince} compacting={compacting} hookWait={hookWait} onStop={stopTurn} />}
           {copyNotice > 0 && <span key={copyNotice} role="status" className={styles.copyNotice}>Copied to clipboard</span>}
         </div>
       )}

@@ -2,7 +2,7 @@ import type { ChatSessionEvent, ChatWireEvent } from '~/domain/interfaces/chatSe
 
 import { describe, expect, test } from 'bun:test';
 
-import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq, foldChatState } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq, foldChatState, nextHookWait } from '~/usecase/converter/chatSession.converter';
 
 describe('buildChatRows reasoning', () => {
   test('merges thinking deltas of one message into a single row', () => {
@@ -247,5 +247,22 @@ describe('foldChatState mcp servers', () => {
     ];
     expect(foldChatState(events).mcpServers?.[0]?.status).toBe('connected');
     expect(buildChatRows(events)).toEqual([]);
+  });
+});
+
+describe('nextHookWait', () => {
+  const stop: ChatSessionEvent = { type: 'hook_phase', hook: 'Stop' };
+
+  test('keeps the wait through unrelated events and drops it when the phase or the turn ends', () => {
+    const waiting = nextHookWait(null, stop, 100);
+    expect(waiting).toEqual({ hook: 'Stop', since: 100 });
+    expect(nextHookWait(waiting, { type: 'context_usage', used_tokens: 1, window_tokens: null }, 200)).toBe(waiting);
+    expect(nextHookWait(waiting, { type: 'hook_phase', hook: null }, 200)).toBeNull();
+    expect(nextHookWait(waiting, { type: 'turn_completed', usage: null, cost_usd: null }, 200)).toBeNull();
+    expect(nextHookWait(waiting, { type: 'turn_interrupted' }, 200)).toBeNull();
+  });
+
+  test('adds no row to the log', () => {
+    expect(buildChatRows([stop])).toEqual([]);
   });
 });

@@ -222,6 +222,7 @@ fn claude_args(request: &StartRequest) -> Vec<String> {
         "stream-json".to_string(),
         "--verbose".to_string(),
         "--include-partial-messages".to_string(),
+        "--include-hook-events".to_string(),
         "--permission-prompt-tool".to_string(),
         "stdio".to_string(),
         "--permission-mode".to_string(),

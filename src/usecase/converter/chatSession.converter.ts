@@ -355,6 +355,7 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
         break;
       }
       case 'compaction_started':
+      case 'hook_phase':
       case 'session_started':
       case 'turn_started':
       case 'exited':
@@ -370,6 +371,24 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
     }
   }
   return rows;
+};
+
+export interface HookWait {
+  hook: string;
+  since: number;
+}
+
+export const nextHookWait = (current: HookWait | null, event: ChatSessionEvent, at: number): HookWait | null => {
+  switch (event.type) {
+    case 'hook_phase':
+      return event.hook === null ? null : { hook: event.hook, since: at };
+    case 'turn_completed':
+    case 'turn_interrupted':
+    case 'exited':
+      return null;
+    default:
+      return current;
+  }
 };
 
 export interface ChatStateFold {
