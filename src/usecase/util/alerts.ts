@@ -1,3 +1,4 @@
+import { emit } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 
 import type { NotifyKind } from '~/domain/interfaces/notify.interface';
@@ -60,6 +61,11 @@ export const clearAlert = (tileId: string): void => {
   const next = new Map(alerts);
   next.delete(tileId);
   commit(next);
+};
+
+export const clearTileNotifications = (tileId: string): void => {
+  void emit('notif:dismiss', { tileId }).catch(() => {});
+  clearAlert(tileId);
 };
 
 export const clearSpaceAlerts = (spaceId: string): void => {

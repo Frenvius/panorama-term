@@ -74,6 +74,9 @@ export const useNotifyBridge = ({ tiles, spaceId, activeTile, onOpen, onAlert, o
       const tile = tilesRef.current.find((t) => t.id === detail.tileId);
       if (notificationsMuted(tile)) return;
       const target = detail.target ?? { ...scopeRef.current, tileId: detail.tileId };
+      const runWithoutTile = Boolean(target.runId) && detail.tileId === `orch:${target.runId}`;
+      const closed = !tile && !runWithoutTile && target.spaceId === scopeRef.current.spaceId;
+      if (closed) return;
       const payload: NotifyPayload = {
         id: ++seq,
         tileId: detail.tileId,
@@ -84,9 +87,7 @@ export const useNotifyBridge = ({ tiles, spaceId, activeTile, onOpen, onAlert, o
         text: detail.text
       };
       if (getNotifToasts()) void emit('notif:show', payload);
-      if (!target.runId || detail.tileId !== `orch:${target.runId}`) {
-        onAlertRef.current(detail.tileId, detail.kind, target.spaceId);
-      }
+      if (!runWithoutTile) onAlertRef.current(detail.tileId, detail.kind, target.spaceId);
     };
     const onNotifyClear = (e: Event) => {
       const { tileId } = (e as CustomEvent<{ tileId: string }>).detail;

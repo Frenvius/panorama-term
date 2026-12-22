@@ -14,7 +14,7 @@ import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
 import { useLayoutHistory } from '~/usecase/hooks/useLayoutHistory';
 import { THEME_EVENT } from '~/usecase/util/theme';
 import { snapTermSize } from '~/usecase/util/termGrid';
-import { clearAlert } from '~/usecase/util/alerts';
+import { clearTileNotifications } from '~/usecase/util/alerts';
 import { inSameFrame } from '~/usecase/util/frameLinks';
 import { useFrameLinks } from '~/usecase/hooks/useFrameLinks';
 import { tileInFrame, withFramePatched } from '~/usecase/util/frame';
@@ -711,7 +711,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
   }, [bindKey]);
 
   const closeTile = React.useCallback((id: string) => {
-    clearAlert(id);
+    clearTileNotifications(id);
     const closing = tilesRef.current.find((t) => t.id === id);
     const isWorker = closing?.type === 'term' && (isHeadlessTile(closing) || Boolean(closing.runId));
     if (closing && !closing.runCwd && !isWorker) {

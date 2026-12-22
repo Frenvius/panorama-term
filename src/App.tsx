@@ -9,6 +9,7 @@ import { useBackgroundNotify } from '~/components/commons/Notifications/backgrou
 import { useBackgroundChatNotify } from '~/components/commons/Notifications/chatBackgroundWatch';
 import { useRemoteUpdate } from '~/usecase/hooks/useUpdater';
 import { useRemoteChangesElsewhere } from '~/usecase/hooks/useRemoteTiles';
+import { useClosedTileCleanup } from '~/usecase/hooks/useClosedTileCleanup';
 import { useRemoteAccountEvents } from '~/usecase/hooks/useRemoteAccountEvents';
 
 const App = () => {
@@ -16,6 +17,7 @@ const App = () => {
 
   useBackgroundNotify();
   useBackgroundChatNotify();
+  useClosedTileCleanup();
   useRemoteUpdate();
   useRemoteAccountEvents();
   useRemoteChangesElsewhere(activeSpaceId);

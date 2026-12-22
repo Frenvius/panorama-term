@@ -8,7 +8,7 @@ import React from 'react';
 import { listen } from '@tauri-apps/api/event';
 
 import { isRemote } from '~/adapter/transport';
-import { clearAlert } from '~/usecase/util/alerts';
+import { clearTileNotifications } from '~/usecase/util/alerts';
 import { NOTE_DEFAULT_COLOR } from '~/usecase/util/note';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { createId } from '~/usecase/util/id';
@@ -337,7 +337,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
 
   React.useEffect(() => {
     if (!activeTileId) return;
-    clearAlert(activeTileId);
+    clearTileNotifications(activeTileId);
     touchTile(activeTileId);
   }, [activeTileId]);
 
@@ -1165,7 +1165,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
 
   const closeTile = React.useCallback(
     (id: string) => {
-      clearAlert(id);
+      clearTileNotifications(id);
       const closing = tilesRef.current.find((t) => t.id === id);
       const isWorker = closing?.type === 'term' && (isHeadlessTile(closing) || Boolean(closing.runId));
       if (closing && !closing.runCwd && !isWorker) {
