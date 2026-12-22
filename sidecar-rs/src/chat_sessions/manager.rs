@@ -593,7 +593,7 @@ impl ChatSessions {
         self.revert_locked(&mut inner, session_id, turn, target)
     }
 
-    pub fn take_back(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
+    pub fn take_back(self: &Arc<Self>, session_id: SessionId) -> Result<Option<(String, Vec<String>)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.cancel_idle_timer(&mut inner, session_id);
         let rows = self.load_stored_rows_blocking(session_id)?;
@@ -602,13 +602,17 @@ impl ChatSessions {
             .rposition(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
         else {
             self.interrupt_locked(&mut inner, session_id);
-            return Ok(());
+            return Ok(None);
         };
         let answered = turn_has_output(rows[last_prompt + 1..].iter().map(|row| &row.event));
         if answered || !queued_prompts(&inner, session_id).is_empty() {
             self.interrupt_locked(&mut inner, session_id);
-            return Ok(());
+            return Ok(None);
         }
+        let taken = match &rows[last_prompt].event {
+            SessionEvent::UserMessage { text, images } => (text.clone(), images.clone()),
+            _ => (String::new(), Vec::new()),
+        };
         let turn = rows[..last_prompt]
             .iter()
             .filter(|row| matches!(row.event, SessionEvent::UserMessage { .. }))
@@ -624,7 +628,8 @@ impl ChatSessions {
                 session.status = SessionStatus::Idle;
             }
         }
-        self.revert_locked(&mut inner, session_id, turn, RevertTarget::Conversation)
+        self.revert_locked(&mut inner, session_id, turn, RevertTarget::Conversation)?;
+        Ok(Some(taken))
     }
 
     fn revert_locked(

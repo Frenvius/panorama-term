@@ -2200,6 +2200,11 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             if let Some(session_id) = native_chat_target(tile_id, subs).await? {
                 let mgr = crate::chat_sessions::manager()
                     .ok_or_else(|| "chat sessions unavailable".to_string())?;
+                if p["takeBack"].as_bool() == Some(true) {
+                    let taken = mgr.take_back(session_id)?;
+                    let taken_back = taken.map(|(text, images)| json!({ "text": text, "images": images.len() }));
+                    return Ok(json!({ "takenBack": taken_back }));
+                }
                 mgr.interrupt(session_id)?;
             } else {
                 let session = live_session(tile_id)?;

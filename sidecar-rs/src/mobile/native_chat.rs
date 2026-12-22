@@ -28,6 +28,7 @@ pub(super) struct NativeChatSub {
     queue: Value,
     status: Value,
     compacting: bool,
+    hook: Value,
     model: Value,
     effort: Value,
     context: Value,
@@ -249,6 +250,22 @@ fn derive_compacting<'a>(events: impl Iterator<Item = &'a SessionEvent>) -> bool
     compacting
 }
 
+fn derive_hook<'a>(events: impl Iterator<Item = &'a SessionEvent>) -> Value {
+    let mut hook = Value::Null;
+    for event in events {
+        match event {
+            SessionEvent::HookPhase { hook: phase } => {
+                hook = phase.as_deref().map(|name| json!(name)).unwrap_or(Value::Null);
+            }
+            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnInterrupted | SessionEvent::Exited { .. } => {
+                hook = Value::Null;
+            }
+            _ => {}
+        }
+    }
+    hook
+}
+
 fn find_pending_prompt<'a>(
     events: impl Iterator<Item = &'a SessionEvent>,
 ) -> (Value, Option<String>, Option<String>) {
@@ -293,7 +310,7 @@ fn find_pending_prompt<'a>(
 pub(super) fn empty_body() -> Value {
     json!({
         "sessionId": Value::Null, "reset": true, "offset": 0u64,
-        "items": [], "status": "idle", "compacting": false,
+        "items": [], "status": "idle", "compacting": false, "hook": Value::Null,
         "prompt": Value::Null, "model": Value::Null,
         "effort": Value::Null, "context": Value::Null,
     })
@@ -334,6 +351,7 @@ pub(super) fn subscribe(
     let items = items_from_stored(events, &cwd_path, &mut images);
     let status = status_value(&session.status);
     let compacting = derive_compacting(events.iter().map(|se| &se.event));
+    let hook = derive_hook(events.iter().map(|se| &se.event));
     let model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
     let effort = effort_value(session);
     let context = context_value(session);
@@ -348,6 +366,7 @@ pub(super) fn subscribe(
         "items": items,
         "status": shown_status(&status, &prompt),
         "compacting": compacting,
+        "hook": hook,
         "prompt": prompt,
         "model": model,
         "effort": effort,
@@ -368,6 +387,7 @@ pub(super) fn subscribe(
         queue,
         status,
         compacting,
+        hook,
         model,
         effort,
         context,
@@ -425,6 +445,7 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     sub.prompt = prompt;
     sub.pending_permission_id = perm_id;
     sub.pending_question_id = quest_id;
+    sub.hook = derive_hook(outcome.events.iter().map(|se| &se.event));
     sub.live_text.clear();
     sub.live_message_id.clear();
     sub.force_reset();
@@ -459,6 +480,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
             sub.prompt = prompt;
             sub.pending_permission_id = perm_id;
             sub.pending_question_id = quest_id;
+            sub.hook = derive_hook(events.iter().map(|we| &we.event));
             sub.live_text.clear();
             sub.live_message_id.clear();
             sub.force_reset();
@@ -490,12 +512,14 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                         }
                         if matches!(we.event, SessionEvent::TurnCompleted { .. }) {
                             clear_prompt(sub);
+                            sub.hook = Value::Null;
                         }
                         sub.compacting = false;
                         sub.dirty = true;
                     }
                     SessionEvent::TurnInterrupted | SessionEvent::Exited { .. } => {
                         clear_prompt(sub);
+                        sub.hook = Value::Null;
                         sub.compacting = false;
                         sub.dirty = true;
                         if let Some(s) = seq {
@@ -517,6 +541,10 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                     }
                     SessionEvent::CompactionStarted { .. } => {
                         sub.compacting = true;
+                        sub.dirty = true;
+                    }
+                    SessionEvent::HookPhase { ref hook } => {
+                        sub.hook = hook.as_deref().map(|name| json!(name)).unwrap_or(Value::Null);
                         sub.dirty = true;
                     }
                     SessionEvent::PermissionRequested { ref request_id, ref kind, ref title, .. } => {
@@ -621,6 +649,7 @@ pub(super) fn take_push_body(sub: &mut NativeChatSub) -> Value {
         "queue": sub.queue,
         "status": shown_status(&sub.status, &sub.prompt),
         "compacting": sub.compacting,
+        "hook": sub.hook,
         "prompt": sub.prompt,
         "model": sub.model,
         "effort": sub.effort,
@@ -712,6 +741,14 @@ mod tests {
 
     fn asked() -> Value {
         json!({ "type": "question_requested", "request_id": "q1", "questions": [{ "question": "Pick?" }] })
+    }
+
+    #[test]
+    fn hook_phase_holds_until_cleared_or_the_turn_ends() {
+        let held = |raw: Value| derive_hook(events(raw).iter());
+        assert_eq!(held(json!([{ "type": "hook_phase", "hook": "Stop" }])), json!("Stop"));
+        assert_eq!(held(json!([{ "type": "hook_phase", "hook": "Stop" }, { "type": "hook_phase", "hook": null }])), Value::Null);
+        assert_eq!(held(json!([{ "type": "hook_phase", "hook": "Stop" }, { "type": "turn_interrupted" }])), Value::Null);
     }
 
     #[test]
