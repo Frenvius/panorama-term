@@ -20,13 +20,15 @@ import DockerPanel from './DockerPanel';
 import FilesPanel from './FilesPanel';
 import NotesPanel from './NotesPanel';
 import DockSidebar from './DockSidebar';
+import SidebarSlot from './SidebarSlot';
+import SidebarReveal from './SidebarReveal';
 import PanelSplitTree from './PanelSplitTree';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import AddProjectModal from './AddProjectModal';
 import Toasts from '~/components/commons/Toasts';
-import DockRail from '~/components/commons/Dock/DockRail';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import { fileKey } from '~/usecase/util/fileTree';
+import { type FocusSidebar, setFocusSidebars } from '~/usecase/util/focusSidebars';
 import { onRefDiff } from '~/usecase/util/refDiff';
 import CommandBar from '~/components/Canvas/CommandBar';
 import { writeNote } from '~/adapter/notes/notes.client';
@@ -130,6 +132,7 @@ const ProjectView = () => {
 
   const { layout, reset } = useDockLayout('project');
 
+  const centerRef = React.useRef<HTMLElement>(null);
   const [homeOpen, setHomeOpen] = React.useState(false);
   const activeTileId = homeOpen ? null : selectedTileId;
 
@@ -177,6 +180,15 @@ const ProjectView = () => {
 
   const leftHasVisible = leftPanels.length > 0;
   const rightHasVisible = rightPanels.length > 0;
+
+  React.useLayoutEffect(() => {
+    const sidebars: FocusSidebar[] = [];
+    if (leftHasVisible) sidebars.push({ side: 'left', open: leftOpen, toggle: toggleLeftSidebar });
+    if (rightHasVisible) sidebars.push({ side: 'right', open: rightOpen, toggle: toggleRightSidebar });
+    setFocusSidebars(sidebars);
+  }, [leftHasVisible, rightHasVisible, leftOpen, rightOpen, toggleLeftSidebar, toggleRightSidebar]);
+
+  React.useLayoutEffect(() => () => setFocusSidebars([]), []);
 
   const commandBarRef = React.useRef(commandBarOpen);
   commandBarRef.current = commandBarOpen;
@@ -953,20 +965,22 @@ const ProjectView = () => {
     <div className={styles.root}>
       <div className={styles.bg}>
         <div className={styles.body}>
-          {leftHasVisible && leftOpen && (
-            <DockSidebar
-              side="left"
-              mode="project"
-              width={leftWidth}
-              panels={leftPanels}
-              onWidth={setLeftWidth}
-              onClose={handleLeftClose}
-              renderPanel={renderPanel}
-            />
+          {leftHasVisible && (
+            <SidebarSlot side="left" open={leftOpen} centerRef={centerRef}>
+              <DockSidebar
+                side="left"
+                mode="project"
+                width={leftWidth}
+                panels={leftPanels}
+                onWidth={setLeftWidth}
+                onClose={handleLeftClose}
+                renderPanel={renderPanel}
+              />
+            </SidebarSlot>
           )}
-          {leftHasVisible && !leftOpen && <DockRail mode="project" side="left" panels={leftPanels} onOpen={handleLeftOpen} />}
+          {leftHasVisible && !leftOpen && <SidebarReveal side="left" onOpen={handleLeftOpen} />}
 
-          <main className={styles.center}>
+          <main ref={centerRef} className={styles.center}>
             {panelState && hasOpenTabs && !homeOpen ? (
               <PanelSplitTree
                 node={panelState.layout}
@@ -987,20 +1001,20 @@ const ProjectView = () => {
             )}
           </main>
 
-          {rightHasVisible && rightOpen && (
-            <DockSidebar
-              side="right"
-              mode="project"
-              width={rightWidth}
-              panels={rightPanels}
-              onWidth={setRightWidth}
-              onClose={handleRightClose}
-              renderPanel={renderPanel}
-            />
+          {rightHasVisible && (
+            <SidebarSlot side="right" open={rightOpen} centerRef={centerRef}>
+              <DockSidebar
+                side="right"
+                mode="project"
+                width={rightWidth}
+                panels={rightPanels}
+                onWidth={setRightWidth}
+                onClose={handleRightClose}
+                renderPanel={renderPanel}
+              />
+            </SidebarSlot>
           )}
-          {rightHasVisible && !rightOpen && (
-            <DockRail mode="project" side="right" panels={rightPanels} onOpen={handleRightOpen} />
-          )}
+          {rightHasVisible && !rightOpen && <SidebarReveal side="right" onOpen={handleRightOpen} />}
         </div>
       </div>
 

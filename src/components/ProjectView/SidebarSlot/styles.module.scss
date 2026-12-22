@@ -1,0 +1,19 @@
+.slot {
+  display: flex;
+  flex: none;
+
+  &[data-sliding='true'] {
+    position: absolute;
+    top: 8px;
+    bottom: 8px;
+    z-index: 1;
+
+    &[data-side='left'] {
+      right: 100%;
+    }
+
+    &[data-side='right'] {
+      left: 100%;
+    }
+  }
+}

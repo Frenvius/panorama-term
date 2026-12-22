@@ -10,6 +10,7 @@ import { flushPendingSaves } from '~/usecase/util/pendingSaves';
 import UpdateIndicator from '~/components/commons/UpdateIndicator';
 import { onSettingsRequest, type SettingsSection } from '~/usecase/util/settingsNav';
 
+import SidebarToggles from './SidebarToggles';
 import styles from './styles.module.scss';
 
 const win = getCurrentWindow();
@@ -130,6 +131,7 @@ const Titlebar = () => {
           <ModeSwitch />
           {fullscreenButton}
           {IS_MAC && settingsButton}
+          <SidebarToggles />
           {!IS_MAC && (
             <>
               <button className={styles.btn} onClick={minimize} aria-label="Minimize">
