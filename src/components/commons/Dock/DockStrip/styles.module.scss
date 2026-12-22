@@ -1,15 +1,42 @@
+$tab-width: 25px;
+$tab-height: 20px;
+$tab-gap: 2px;
+
 .strip {
+  position: relative;
   display: flex;
-  gap: 2px;
+  gap: $tab-gap;
   padding: 2px;
   border-radius: 7px;
   background: var(--hover-soft);
+
+  &::before {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: $tab-width;
+    height: $tab-height;
+    content: '';
+    opacity: 0;
+    border-radius: 5px;
+    background: var(--surface-1);
+    box-shadow: var(--shadow-island);
+    transform: translateX(calc(var(--active-index) * #{$tab-width + $tab-gap}));
+    transition:
+      transform 200ms cubic-bezier(0.2, 0, 0, 1),
+      opacity 120ms ease;
+  }
+
+  &[data-has-active='true']::before {
+    opacity: 1;
+  }
 }
 
 .tab {
+  position: relative;
   display: flex;
-  width: 30px;
-  height: 20px;
+  width: $tab-width;
+  height: $tab-height;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -19,9 +46,7 @@
   border-radius: 5px;
   font-size: 0;
   background: transparent;
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
+  transition: color 0.12s ease;
 
   &:hover {
     color: var(--text-1);
@@ -29,7 +54,11 @@
 
   &[data-active='true'] {
     color: var(--text-strong);
-    background: var(--surface-1);
-    box-shadow: var(--shadow-island);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip::before {
+    transition: none;
   }
 }

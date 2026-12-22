@@ -31,6 +31,8 @@ const DockStrip = ({ mode, side, panels }: DockStripProps) => {
   const [stripMenu, setStripMenu] = React.useState<StripMenu | null>(null);
 
   const activeId = layout.active[side];
+  const activeIndex = panels.findIndex((panel) => panel.id === activeId);
+  const indicatorStyle = { ['--active-index' as string]: Math.max(activeIndex, 0) };
 
   const closeIconMenu = () => setIconMenu(null);
   const closeStripMenu = () => setStripMenu(null);
@@ -42,7 +44,12 @@ const DockStrip = ({ mode, side, panels }: DockStripProps) => {
   };
 
   return (
-    <div className={styles.strip} onContextMenu={handleStripContext}>
+    <div
+      className={styles.strip}
+      style={indicatorStyle}
+      data-has-active={activeIndex >= 0 || undefined}
+      onContextMenu={handleStripContext}
+    >
       {panels.map((panel) => {
         const handleClick = () => setActive(side, panel.id);
         const handleContext = (e: React.MouseEvent) => {
