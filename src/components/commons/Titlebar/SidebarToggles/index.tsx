@@ -27,7 +27,7 @@ const SidebarToggles = () => {
             data-tooltip-place="bottom"
             data-shortcut={formatCombo(getBinding(side === 'left' ? 'view.navigator' : 'view.inspector'))}
           >
-            <Icon size={15} strokeWidth={1.75} />
+            <Icon size={14} strokeWidth={1.75} />
           </button>
         );
       })}
