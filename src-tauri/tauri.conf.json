@@ -18,7 +18,8 @@
         "title": "Panorama",
         "width": 1280,
         "height": 820,
-        "decorations": false
+        "decorations": false,
+        "backgroundColor": "#0b0e14"
       }
     ],
     "security": {

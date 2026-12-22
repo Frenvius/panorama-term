@@ -23,6 +23,7 @@ import { emitPromptRestore } from '~/usecase/util/promptRestore';
 import { reportAgentEvent, reportModel, reportShellLines, seedActivityAt } from '~/usecase/util/tileActivity';
 import { notifyClaude, clearNotify } from '~/components/commons/Notifications/bridge';
 import { openUrl } from '~/adapter/shell/shell.client';
+import { sidecarStarted } from '~/adapter/pty/sidecar.client';
 import { cellAtPoint, urlSpanAt, orderSel, selectText, lineSelection, wordSelection } from '~/usecase/util/terminalSelection';
 import { readClipboard, writeClipboard, hasClipboardImage } from '~/adapter/clipboard/clipboard.client';
 import { sendPtyKill, sendPtyMouse, sendPtyFocus, sendPtyInput, sendPtyScroll, sendPtyResize, sendPtyVisible, openPtyConnection, sendPtyDismissAgent, sendPtyScrollTo } from '~/adapter/pty/pty.client';
@@ -514,7 +515,9 @@ const GridTerminal = ({ tileId, sessionId, readOnly, cwd, cols, rows, active, vi
         retry = setTimeout(() => scheduleConnect(connect, visibleRef.current ? 2 : 1), wanted ? 0 : 2000);
       };
     };
-    scheduleConnect(connect, visibleRef.current ? 2 : 0);
+    void sidecarStarted().then(() => {
+      if (!disposed) scheduleConnect(connect, visibleRef.current ? 2 : 0);
+    });
 
     return () => {
       disposed = true;

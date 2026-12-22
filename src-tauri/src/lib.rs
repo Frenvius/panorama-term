@@ -3,8 +3,10 @@ mod config_dir;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+use tauri::webview::PageLoadEvent;
 use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub mod remote;
@@ -101,14 +103,19 @@ use remote::{
     local_sidecar_endpoint, remote_bootstrap, remote_connect, remote_disconnect, remote_forget,
     remote_invoke, remote_invoke_bytes, remote_pair, remote_status, sidecar_endpoint,
 };
+const BRAIN_START_TIMEOUT: Duration = Duration::from_secs(5);
+const LIGHT_BACKGROUND: tauri::window::Color = tauri::window::Color(0xf4, 0xf4, 0xf4, 0xff);
 const NOTIF_WIDTH: f64 = 424.0;
 // The overlay swallows clicks even on transparent pixels, so it must not cover the main
 // window's 24px status bar.
 const NOTIF_BOTTOM_GAP: f64 = 24.0;
 
+fn port_open(port: u16, timeout: Duration) -> bool {
+    TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), timeout).is_ok()
+}
+
 fn host_alive() -> bool {
-    let addr = format!("127.0.0.1:{}", host_port()).parse().unwrap();
-    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+    port_open(host_port(), Duration::from_millis(300))
 }
 
 fn panorama_base_dir() -> Option<PathBuf> {
@@ -345,6 +352,29 @@ fn spawn_sidecar() {
     }
 }
 
+static SIDECAR_STARTING: OnceLock<tokio::sync::watch::Receiver<()>> = OnceLock::new();
+
+// Replacing an outdated host takes seconds and setup() blocks the webview, so this runs off the
+// main thread. The sender closing is the signal: it also fires if the thread panics.
+fn start_sidecar() {
+    let (starting, started) = tokio::sync::watch::channel(());
+    let _ = SIDECAR_STARTING.set(started);
+    std::thread::spawn(move || {
+        let _starting = starting;
+        spawn_sidecar();
+        let deadline = Instant::now() + BRAIN_START_TIMEOUT;
+        while Instant::now() < deadline && !port_open(sidecar_port(), Duration::from_millis(100)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
+#[tauri::command]
+async fn sidecar_started() {
+    let Some(mut started) = SIDECAR_STARTING.get().cloned() else { return };
+    while started.changed().await.is_ok() {}
+}
+
 #[tauri::command]
 fn write_temp_image(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let name = request
@@ -449,7 +479,23 @@ fn exclude_from_switcher(win: &tauri::WebviewWindow) {
     }
 }
 
+fn paint_light_background(app: &tauri::AppHandle) {
+    let Some(main) = app.get_webview_window("main") else { return };
+    let config = store::read_value("config.json").ok().flatten().unwrap_or_default();
+    let light = match config["theme"].as_str() {
+        Some("light") => true,
+        Some("dark") => false,
+        _ => matches!(main.theme(), Ok(tauri::Theme::Light)),
+    };
+    if light {
+        let _ = main.set_background_color(Some(LIGHT_BACKGROUND));
+    }
+}
+
 fn create_notif_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if app.get_webview_window("notif").is_some() {
+        return Ok(());
+    }
     let win = WebviewWindowBuilder::new(app, "notif", WebviewUrl::App("index.html".into()))
         .title("Panorama Notifications")
         .inner_size(NOTIF_WIDTH, 120.0)
@@ -1084,18 +1130,30 @@ pub fn run() {
         context.config_mut().identifier = id;
     }
     builder
+        .on_page_load(|webview, payload| {
+            if webview.label() != "main" || payload.event() != PageLoadEvent::Finished {
+                return;
+            }
+            let app = webview.app_handle().clone();
+            // building a window inside a webview callback deadlocks WebView2
+            std::thread::spawn(move || {
+                if let Err(e) = create_notif_window(&app) {
+                    eprintln!("[panorama] notification window failed: {e}");
+                }
+            });
+        })
         .setup(|app| {
             if let Err(err) = store::init() {
                 eprintln!("[store] init failed: {err}");
             }
             store::set_app(app.handle().clone());
-            spawn_sidecar();
+            paint_light_background(app.handle());
+            start_sidecar();
             service_bridge::start(app.handle().clone());
             #[cfg(target_os = "macos")]
             if let Some(main) = app.get_webview_window("main") {
                 compact_traffic_lights(main.ns_window());
             }
-            create_notif_window(app.handle())?;
             notes::start_notes_watch(app.handle().clone());
             plugins::start_plugins_watch(app.handle().clone());
             Ok(())
@@ -1115,6 +1173,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            sidecar_started,
             sidecar_endpoint,
             local_sidecar_endpoint,
             remote_bootstrap,

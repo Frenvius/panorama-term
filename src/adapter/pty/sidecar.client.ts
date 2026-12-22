@@ -35,6 +35,13 @@ export const initSidecar = async (
   LOCAL_SIDECAR_HTTP = `http://${local}`;
 };
 
+let started: Promise<void> | undefined;
+
+export const sidecarStarted = (): Promise<void> => {
+  started ??= invoke<void>('sidecar_started').catch(() => undefined);
+  return started;
+};
+
 export const killPtySession = (tileId: string): Promise<unknown> =>
   fetch(`${SIDECAR_HTTP}/kill?tileId=${encodeURIComponent(tileId)}`).catch(() => undefined);
 
