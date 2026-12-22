@@ -35,7 +35,7 @@ pub(super) enum Action {
 pub(super) struct TickInput<'a> {
     pub entry: &'a RunEntry,
     pub now: i64,
-    pub is_live: &'a dyn Fn(&str) -> bool,
+    pub can_type: &'a dyn Fn(&str) -> bool,
     pub locked_exclusive: &'a [String],
 }
 
@@ -43,7 +43,7 @@ struct TaskCtx<'a> {
     entry: &'a RunEntry,
     task: &'a Task,
     now: i64,
-    is_live: &'a dyn Fn(&str) -> bool,
+    can_type: &'a dyn Fn(&str) -> bool,
 }
 
 fn take_slot(slots: &mut usize) -> bool {
@@ -55,7 +55,7 @@ fn take_slot(slots: &mut usize) -> bool {
 }
 
 pub(super) fn plan(input: TickInput) -> Vec<Action> {
-    let TickInput { entry, now, is_live, locked_exclusive } = input;
+    let TickInput { entry, now, can_type, locked_exclusive } = input;
     if entry.run.status != RunStatus::Active {
         return Vec::new();
     }
@@ -74,7 +74,7 @@ pub(super) fn plan(input: TickInput) -> Vec<Action> {
         if starts && task_lock_names(task).any(|n| locked.iter().any(|l| l == n)) {
             continue;
         }
-        let ctx = TaskCtx { entry, task, now, is_live };
+        let ctx = TaskCtx { entry, task, now, can_type };
         let planned = match task.status {
             TaskStatus::Waiting => plan_waiting(&ctx, &mut slots),
             TaskStatus::Failed => plan_failed(&ctx, &mut slots),
@@ -125,7 +125,11 @@ fn has_chain(task: &Task) -> bool {
     !task.escalation.is_empty() || task.profile.is_some()
 }
 
-fn task_lock_names(task: &Task) -> impl Iterator<Item = &str> {
+pub(super) fn holds_locks(task: &Task) -> bool {
+    matches!(task.status, TaskStatus::Dispatched | TaskStatus::Verifying)
+}
+
+pub(super) fn task_lock_names(task: &Task) -> impl Iterator<Item = &str> {
     let in_place = task.workspace.as_deref() == Some("main");
     task.exclusive.iter().map(String::as_str).chain(in_place.then_some("main"))
 }
@@ -146,7 +150,7 @@ fn revive_target(ctx: &TaskCtx, wait: &TaskWait) -> Option<Revive> {
     if latest.status != DispatchStatus::Failed || latest.outcome.is_some() {
         return None;
     }
-    let tile_id = latest.tile_id.clone().filter(|t| (ctx.is_live)(t))?;
+    let tile_id = latest.tile_id.clone().filter(|t| (ctx.can_type)(t))?;
     Some(Revive { dispatch_id: latest.id.clone(), tile_id })
 }
 
@@ -308,7 +312,7 @@ fn plan_stalled(ctx: &TaskCtx) -> Option<Action> {
     if continuation.is_some() {
         Some(Action::StopStalled { task_id, worker })
     } else {
-        (ctx.is_live)(&worker.tile_id).then_some(Action::ContinueStalled { task_id, worker })
+        (ctx.can_type)(&worker.tile_id).then_some(Action::ContinueStalled { task_id, worker })
     }
 }
 
@@ -413,7 +417,7 @@ pub(super) fn idle_reason(entry: &RunEntry, now: i64) -> Option<IdleReport> {
     {
         return None;
     }
-    let actions = plan(TickInput { entry, now, is_live: &|_| false, locked_exclusive: &[] });
+    let actions = plan(TickInput { entry, now, can_type: &|_| false, locked_exclusive: &[] });
     if actions.iter().any(|a| !matches!(a, Action::ResumeReady { .. })) {
         return None;
     }
@@ -493,6 +497,7 @@ pub(super) fn idle_reason(entry: &RunEntry, now: i64) -> Option<IdleReport> {
 pub(super) struct CoordinatorProbe {
     pub live: bool,
     pub idle: bool,
+    pub asking: bool,
     pub tail: Vec<String>,
 }
 
@@ -541,7 +546,7 @@ pub(super) fn coordinator_step(entry: &RunEntry, now: i64, probe: &CoordinatorPr
     };
     if let Some(wait) = &entry.run.coordinator_wait {
         return match wait.reset_at {
-            Some(at) if now >= at + COORDINATOR_RESUME_GRACE_MS => {
+            Some(at) if now >= at + COORDINATOR_RESUME_GRACE_MS && !probe.asking => {
                 let (notice, unread) = coordinator_notice(entry, wait, wiring::local_offset_min());
                 CoordinatorStep::Resume {
                     resume_id: wait.resume_id.clone(), tile_id, notice, unread, detached: entry.run.detached,
@@ -587,6 +592,24 @@ fn type_into_tile(tile_id: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(test))]
+fn is_asking(tile_id: &str) -> bool {
+    super::worker::is_tile_waiting(tile_id)
+}
+
+#[cfg(test)]
+static TEST_ASKING_TILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn is_asking(tile_id: &str) -> bool {
+    TEST_ASKING_TILES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == tile_id)
+}
+
+// Text typed into an open permission prompt answers it: Enter picks the highlighted option.
+fn can_type_into(tile_id: &str) -> bool {
+    tile_is_live(tile_id) && !is_asking(tile_id)
+}
+
 fn skipped(run_id: &str, task_id: &str, action: &str, detail: &str) {
     if cfg!(debug_assertions) {
         eprintln!("[orch] autonomy {action} {run_id}/{task_id} skipped: {detail}");
@@ -620,10 +643,7 @@ pub(super) fn locked_exclusive_names(state: &crate::orch::reducer::State, repo: 
         if locked_exclusive_names_canon(&entry.run.repo) != repo_canon {
             continue;
         }
-        for task in entry.tasks.values() {
-            if !matches!(task.status, TaskStatus::Dispatched | TaskStatus::Verifying) {
-                continue;
-            }
+        for task in entry.tasks.values().filter(|t| holds_locks(t)) {
             for name in task_lock_names(task) {
                 if !names.iter().any(|n| n == name) {
                     names.push(name.to_string());
@@ -639,7 +659,7 @@ pub(super) async fn tick_run(run_id: &str, now: i64) {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = guard.runs.get(run_id) else { return };
         let locked = locked_exclusive_names(&guard, &entry.run.repo);
-        plan(TickInput { entry, now, is_live: &tile_is_live, locked_exclusive: &locked })
+        plan(TickInput { entry, now, can_type: &can_type_into, locked_exclusive: &locked })
     };
     for action in actions {
         execute(run_id, action).await;
@@ -697,6 +717,10 @@ fn response_error(response: &Value, raw: &str) -> String {
 async fn finish_dispatching(run_id: &str, task_id: &str, what: (&'static str, &str), result: (&str, Option<(TaskStatus, u64)>)) -> bool {
     let (resp, target) = result;
     let v = serde_json::from_str::<Value>(resp).unwrap_or_default();
+    if v["error"]["code"] == super::LOCK_HELD {
+        skipped(run_id, task_id, what.0, &response_error(&v, resp));
+        return false;
+    }
     if v["ok"].as_bool() != Some(true) {
         record_action_failure(run_id, task_id, (what.0, response_error(&v, resp)), target).await;
         return false;
@@ -744,7 +768,7 @@ async fn execute(run_id: &str, action: Action) {
             let current = {
                 let guard = state().lock().unwrap_or_else(|e| e.into_inner());
                 guard.runs.get(run_id).and_then(|entry| entry.tasks.get(&task_id).and_then(|task| {
-                    plan_stalled(&TaskCtx { entry, task, now: unix_ms() as i64, is_live: &tile_is_live })
+                    plan_stalled(&TaskCtx { entry, task, now: unix_ms() as i64, can_type: &can_type_into })
                 }))
             };
             if current != Some(Action::ContinueStalled { task_id: task_id.clone(), worker: worker.clone() }) {
@@ -797,7 +821,7 @@ async fn stop_stalled(run_id: &str, task_id: &str, worker: Revive) {
             if entry.run.status != RunStatus::Active || task.status != TaskStatus::Failed || task.owner.as_deref() == Some("user") {
                 return None;
             }
-            plan_failed(&TaskCtx { entry, task, now: unix_ms() as i64, is_live: &tile_is_live }, &mut 0)
+            plan_failed(&TaskCtx { entry, task, now: unix_ms() as i64, can_type: &can_type_into }, &mut 0)
         })
     };
     if let Some(Action::Retry { stop_live, reason, .. }) = retry {
@@ -865,18 +889,19 @@ async fn resume(run_id: &str, task_id: &str, resume_id: &str, revive: Option<Rev
 
 fn probe_coordinator(tile_id: &str) -> CoordinatorProbe {
     let Some(session) = crate::lookup_live(tile_id) else {
-        return CoordinatorProbe { live: false, idle: false, tail: Vec::new() };
+        return CoordinatorProbe { live: false, idle: false, asking: false, tail: Vec::new() };
     };
     let status = crate::cached_agent_state(&session)
         .and_then(|js| serde_json::from_str::<Value>(&js).ok())
         .and_then(|v| v["lastStatus"].as_str().map(str::to_string));
-    let idle = matches!(status.as_deref(), Some("idle") | Some("waiting"));
+    let asking = status.as_deref() == Some("waiting");
+    let idle = asking || status.as_deref() == Some("idle");
     let tail = if idle {
         tail_lines(&super::worker::capture_worker_screen(tile_id, SCREEN_TAIL_LINES))
     } else {
         Vec::new()
     };
-    CoordinatorProbe { live: true, idle, tail }
+    CoordinatorProbe { live: true, idle, asking, tail }
 }
 
 async fn coordinator_tick(run_id: &str, now: i64) {
@@ -981,7 +1006,7 @@ mod tests {
     }
 
     fn plan_at(s: &State, run_id: &str, now: i64) -> Vec<Action> {
-        plan(TickInput { entry: &s.runs[run_id], now, is_live: &|_| true, locked_exclusive: &[] })
+        plan(TickInput { entry: &s.runs[run_id], now, can_type: &|_| true, locked_exclusive: &[] })
     }
 
     fn install(s: State) {
@@ -1270,7 +1295,7 @@ mod tests {
     }
 
     fn probe(live: bool, idle: bool, tail: &str) -> CoordinatorProbe {
-        CoordinatorProbe { live, idle, tail: tail_lines(tail) }
+        CoordinatorProbe { live, idle, asking: false, tail: tail_lines(tail) }
     }
 
     #[test]
@@ -1292,6 +1317,8 @@ mod tests {
         assert_eq!(coordinator_step(entry, NOW + 59_000, &probe(true, true, "")), CoordinatorStep::Nothing);
         assert_eq!(coordinator_step(entry, NOW + 60_000, &probe(false, false, "")), CoordinatorStep::Nothing);
         assert!(matches!(coordinator_step(entry, NOW + 60_000, &probe(true, true, "")), CoordinatorStep::Resume { .. }));
+        let asking = CoordinatorProbe { asking: true, ..probe(true, true, "") };
+        assert_eq!(coordinator_step(entry, NOW + 60_000, &asking), CoordinatorStep::Nothing);
         let mut unknown = coordinator_state("r2", "ct");
         f12_commit(&mut unknown, Cmd::RunSetCoordinatorWait { run_id: "r2".into(), reset_at: None, reason: "q".into(), now: 5 });
         assert_eq!(coordinator_step(&unknown.runs["r2"], NOW * 10, &probe(true, true, "")), CoordinatorStep::Nothing);
@@ -1556,7 +1583,7 @@ mod tests {
                 let guard = state().lock().unwrap();
                 let entry = &guard.runs[&run_id];
                 assert!(entry.auto_action_failures.is_empty());
-                assert_eq!(plan(TickInput { entry, now, is_live: &|_| true, locked_exclusive: &[] }), expected);
+                assert_eq!(plan(TickInput { entry, now, can_type: &|_| true, locked_exclusive: &[] }), expected);
                 let conflict = entry.messages.iter().rev().find(|m| m.msg_type == "integration_conflict").unwrap();
                 assert_eq!(super::super::needs_decision(conflict, entry, now), attempt == 3);
             }
@@ -1615,6 +1642,10 @@ mod tests {
             stall("timeout");
             let replay = replayed(&run_id);
             assert_eq!(matches!(plan_at(&replay, &run_id, now).as_slice(), [Action::ContinueStalled { .. }]), operational);
+            TEST_ASKING_TILES.lock().unwrap().push(tile.clone());
+            tick_run(&run_id, now).await;
+            assert!(!TEST_TYPED.lock().unwrap().iter().any(|(t, _)| t == &tile), "a permission prompt is never answered");
+            TEST_ASKING_TILES.lock().unwrap().retain(|t| t != &tile);
             tick_run(&run_id, now).await;
             tick_run(&run_id, now).await;
             assert!(plan_at(&replayed(&run_id), &run_id, now).is_empty());
@@ -1866,7 +1897,7 @@ mod tests {
         let actions = plan(TickInput {
             entry: &s.runs["r1"],
             now: NOW,
-            is_live: &|_| true,
+            can_type: &|_| true,
             locked_exclusive: &["y".to_string()],
         });
         assert!(actions.iter().all(|a| !matches!(a, Action::Retry { ref task_id, .. } if task_id == "t1")),
@@ -1898,6 +1929,23 @@ mod tests {
         assert_eq!(t2_names, ["rail-build"], "worktree exclusive task");
         let t3_names: Vec<&str> = task_lock_names(&entry.tasks["t3"]).collect();
         assert!(t3_names.is_empty(), "plain worktree task has no locks");
+    }
+
+    #[test]
+    fn only_one_in_place_task_runs_per_repo() {
+        let mut s = new_state("r1", autonomy(true, true, true));
+        s.runs.extend(new_state("r2", autonomy(true, true, true)).runs);
+        add_in_place_task(&mut s, "r1", "t1");
+        add_in_place_task(&mut s, "r1", "t2");
+        add_in_place_task(&mut s, "r2", "t1");
+        add_task(&mut s, "r1", "t3", &["codex:f12c2"], &[]);
+        let locked = |s: &State, run: &str, task: &str| super::super::check_task_locks(s, run, task).is_err();
+        assert!(!locked(&s, "r1", "t2"));
+        dispatch(&mut s, "r1", "t1", None);
+        assert!(locked(&s, "r1", "t2") && locked(&s, "r2", "t1"), "the main checkout is taken");
+        assert!(!locked(&s, "r1", "t1") && !locked(&s, "r1", "t3"), "a retry and a worktree task are not blocked");
+        s.runs.get_mut("r1").unwrap().tasks.get_mut("t1").unwrap().status = TaskStatus::Completed;
+        assert!(!locked(&s, "r1", "t2") && !locked(&s, "r2", "t1"));
     }
 
     #[test]

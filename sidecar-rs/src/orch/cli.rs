@@ -594,7 +594,7 @@ fn parse_flags(args: &[String], command: &str) -> Result<(serde_json::Map<String
                 _ => return Err(format!("--{flag} requires on or off")),
             }
         } else {
-            coerce_value(field, raw)
+            coerce_value(field, raw).ok_or_else(|| format!("--{flag} requires a number"))?
         };
         if is_arr {
             arrays.entry(field.into()).or_default().push(json_val);
@@ -679,17 +679,19 @@ fn is_array_field(field: &str, command: &str) -> bool {
         || (field == "types" && command == "check")
 }
 
-fn coerce_value(field: &str, raw: &str) -> serde_json::Value {
-    if is_numeric_field(field) {
-        if let Ok(n) = raw.parse::<u64>() {
-            return serde_json::Value::Number(n.into());
-        }
+fn coerce_value(field: &str, raw: &str) -> Option<serde_json::Value> {
+    if is_integer_field(field) {
+        return raw.parse::<u64>().ok().map(Into::into);
     }
-    serde_json::Value::String(raw.to_string())
+    if field == "maxCostUsd" {
+        let amount = raw.parse::<f64>().ok().filter(|n| *n >= 0.0)?;
+        return serde_json::Number::from_f64(amount).map(Into::into);
+    }
+    Some(raw.into())
 }
 
-fn is_numeric_field(field: &str) -> bool {
-    matches!(field, "timeoutMs" | "maxWorkers" | "maxAttempts" | "dispatchTimeoutMin" | "verifyTimeoutMin" | "stallQuietMin" | "maxOperationalAttempts" | "workerSummaryCap" | "replyTo" | "lines" | "tail")
+fn is_integer_field(field: &str) -> bool {
+    matches!(field, "timeoutMs" | "maxWorkers" | "maxAttempts" | "dispatchTimeoutMin" | "verifyTimeoutMin" | "stallQuietMin" | "maxOperationalAttempts" | "maxVerifyRounds" | "timeoutMin" | "workerSummaryCap" | "replyTo" | "lines" | "tail")
 }
 
 pub(crate) fn http_post(port: u16, path: &str, body: &str, read_timeout_ms: u64) -> Result<String, String> {
@@ -907,6 +909,17 @@ mod tests {
         assert!(validate_required("usage-report", &report).is_ok());
         assert!(validate_required("candidate-list", &serde_json::Map::new()).is_ok());
         assert!(validate_required("metrics", &serde_json::Map::new()).is_ok());
+    }
+
+    #[test]
+    fn number_flags_are_sent_as_numbers_and_reject_anything_else() {
+        let body = parse(&["--timeout-min", "45", "--max-cost-usd", "1.5"], "task-create");
+        assert_eq!(serde_json::Value::Object(body), serde_json::json!({"timeoutMin": 45, "maxCostUsd": 1.5}));
+        assert_eq!(parse(&["--max-verify-rounds", "1"], "run-create")["maxVerifyRounds"], 1);
+        for (flag, raw) in [("--timeout-min", "soon"), ("--max-cost-usd", "NaN"), ("--max-cost-usd", "-1")] {
+            let error = parse_flags(&[flag.to_string(), raw.to_string()], "task-create").unwrap_err();
+            assert_eq!(error, format!("{flag} requires a number"));
+        }
     }
 
     #[test]

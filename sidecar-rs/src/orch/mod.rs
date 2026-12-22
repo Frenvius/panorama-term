@@ -1834,7 +1834,7 @@ async fn handle_run_update(body: &[u8]) -> String {
     let corrective = match parse_run_bool(&v, "correctiveRetry") { Ok(c) => c, Err(e) => return e };
     let summary_cap = match parse_worker_summary_cap(&v) { Ok(cap) => cap, Err(e) => return e };
     if title.is_empty() && autonomy.is_none() && max_operational.is_none() && max_verify_rounds.is_none() && detached.is_none() && corrective.is_none() && summary_cap.is_none() {
-        return err_resp("bad_request", "title, autonomy, maxOperationalAttempts, detached, correctiveRetry or workerSummaryCap required");
+        return err_resp("bad_request", "title, autonomy, maxOperationalAttempts, maxVerifyRounds, detached, correctiveRetry or workerSummaryCap required");
     }
     let now = unix_ms();
     let run_id_c = run_id.clone();
@@ -4173,33 +4173,27 @@ async fn handle_gate_resolve(body: &[u8]) -> String {
     }
 }
 
-fn find_exclusive_lock(
-    state: &crate::orch::reducer::State,
-    run_id: &str,
-    task_id: &str,
-    repo: &str,
-    exclusive: &[String],
-) -> Option<(String, String, String)> {
-    let repo_canon = autonomy::locked_exclusive_names_canon(repo);
-    for (rid, entry) in &state.runs {
-        if autonomy::locked_exclusive_names_canon(&entry.run.repo) != repo_canon {
-            continue;
-        }
-        for (tid, task) in &entry.tasks {
-            if rid == run_id && tid == task_id {
-                continue;
-            }
-            if !matches!(task.status, TaskStatus::Dispatched | TaskStatus::Verifying) {
-                continue;
-            }
-            for name in exclusive {
-                if task.exclusive.contains(name) {
-                    return Some((name.clone(), rid.clone(), tid.clone()));
-                }
-            }
-        }
+const LOCK_HELD: &str = "lock_held";
+
+fn check_task_locks(state: &State, run_id: &str, task_id: &str) -> Result<(), String> {
+    let Some((entry, task)) = state.runs.get(run_id).and_then(|e| Some((e, e.tasks.get(task_id)?))) else {
+        return Ok(());
+    };
+    let wanted: Vec<&str> = autonomy::task_lock_names(task).collect();
+    if wanted.is_empty() {
+        return Ok(());
     }
-    None
+    let repo = autonomy::locked_exclusive_names_canon(&entry.run.repo);
+    let holder = state.runs.iter()
+        .filter(|(_, other)| autonomy::locked_exclusive_names_canon(&other.run.repo) == repo)
+        .flat_map(|(rid, other)| other.tasks.iter().map(move |(tid, t)| (rid, tid, t)))
+        .filter(|(rid, tid, t)| (rid.as_str(), tid.as_str()) != (run_id, task_id) && autonomy::holds_locks(t))
+        .find_map(|(rid, tid, t)| autonomy::task_lock_names(t).find(|n| wanted.contains(n)).map(|n| (n, rid, tid)));
+    match holder {
+        Some(("main", rid, tid)) => Err(format!("{LOCK_HELD}:task {tid} of run {rid} is already working in the main checkout")),
+        Some((name, rid, tid)) => Err(format!("{LOCK_HELD}:exclusive {name} held by {rid}/{tid}")),
+        None => Ok(()),
+    }
 }
 
 async fn handle_worker_start(body: &[u8]) -> String {
@@ -4238,9 +4232,9 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
         if by != "user" && merge_branch.is_none() && task.owner.as_deref() == Some("user") {
             return err_resp("owned_by_user", "this task is owned by the user; only the user can dispatch it");
         }
-        if by != "brain" && merge_branch.is_none() && !task.exclusive.is_empty() {
-            if let Some((held_name, held_run, held_task)) = find_exclusive_lock(&guard, &run_id, &task_id, &entry.run.repo, &task.exclusive) {
-                return err_resp("conflict", &format!("exclusive {held_name} held by {held_run}/{held_task}"));
+        if merge_branch.is_none() {
+            if let Err(held) = check_task_locks(&guard, &run_id, &task_id) {
+                return err_from_str(&held);
             }
         }
         let task_role = task.role.clone();
@@ -4378,6 +4372,9 @@ async fn worker_start_inner(v: Value, merge_branch: Option<String>) -> String {
             .ok_or_else(|| "not_found:task not found".to_string())?;
         if by_c == "brain" && merge_branch_c.is_some() && !autonomy::can_resolve_conflict(entry, task) {
             return Err("conflict:task no longer eligible for automatic conflict resolution".into());
+        }
+        if merge_branch_c.is_none() {
+            check_task_locks(g, &run_id_c, &task_id_c)?;
         }
         let attempt = task.attempts + 1;
         let dispatch_id = format!("{run_id_c}.{task_id_c}.{attempt}");
@@ -9237,7 +9234,7 @@ pub(crate) mod tests {
             let entry = &guard.runs[&run_id];
             assert_eq!(entry.auto_action_failures["t1"].action, "integrate");
             assert!(entry.auto_action_failures["t1"].error.contains("integration worktree create failed"));
-            assert!(autonomy::plan(autonomy::TickInput { entry, now: unix_ms() as i64, is_live: &|_| false, locked_exclusive: &[] }).is_empty());
+            assert!(autonomy::plan(autonomy::TickInput { entry, now: unix_ms() as i64, can_type: &|_| false, locked_exclusive: &[] }).is_empty());
             let messages: Vec<_> = entry.messages.iter().filter(|m| m.msg_type == "run_idle").collect();
             assert_eq!(messages.len(), 1);
             let digest = messages[0].body.as_deref().unwrap();

@@ -344,7 +344,7 @@ same commands you use, and send you an `auto_action` message for each action:
 
 - `operational` - retries a task that failed operationally (it never spends quality attempts), and
   resumes a `waiting` task when its `resumeAt` passes. For an eligible stalled worker it first sends `continue`, then stops and retries if it remains stalled. If the worker's session is still alive it
-  types `continue` into it instead of starting a new attempt. Without this level you get
+  types `continue` into it instead of starting a new attempt. It never types into a worker that shows a permission prompt: answer that one yourself. Without this level you get
   a `run_idle` with `resumeDue` when it is due. `resume_ready` is routine.
 - `execution` - retries quality failures while attempts remain, and starts a `pending` task once
   every dependency is `completed` and integrated, up to `maxWorkers`. User-owned tasks and tasks
@@ -442,7 +442,8 @@ P2 exclusive locks and P3 in-place tasks are fully active.
 
 Array of lock names the task holds while dispatching, running, starting, or verifying. Names
 must be listed in `.panorama/worktree.json` `exclusive`. The reserved name `main` is implicit
-for in-place tasks (`workspace: "main"`).
+for in-place tasks (`workspace: "main"`). Starting a task whose lock another task holds fails with
+`lock_held`; start it again when that task stops running.
 
 ### Task `workspace`
 
