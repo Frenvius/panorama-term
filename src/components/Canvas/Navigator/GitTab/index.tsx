@@ -900,7 +900,9 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
 
   return (
     <div className={styles.root}>
-      <PillTabs value={view} options={VIEW_OPTIONS} onChange={setView} className={styles.views} />
+      <div className={styles.views}>
+        <PillTabs value={view} options={VIEW_OPTIONS} onChange={setView} />
+      </div>
 
       {view === 'history' && <Log root={primary} active={active} onOpenDiff={openCommitDiff} />}
 

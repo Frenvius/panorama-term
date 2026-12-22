@@ -2,9 +2,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border-1);
+  gap: 6px;
+  flex: none;
+  padding: 8px 8px 6px;
 }
 
 .headerActions {
@@ -16,8 +16,8 @@
 
 .iconBtn {
   display: flex;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -126,11 +126,12 @@
 }
 
 .toolbarWrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border-1);
+  flex: none;
+  padding: 6px 8px 0;
+
+  .header + & {
+    padding-top: 0;
+  }
 }
 
 .filter {
@@ -139,11 +140,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 26px;
   padding: 0 8px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--border-2);
   color: var(--text-muted);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--surface-1);
 
   &:focus-within {

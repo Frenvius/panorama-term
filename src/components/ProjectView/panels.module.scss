@@ -129,11 +129,11 @@
   min-width: 0;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 26px;
   padding: 0 8px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--border-2);
   color: var(--text-muted);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--surface-1);
 
   &:focus-within {

@@ -81,7 +81,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px;
+  height: 36px;
+  flex: none;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border-1);
 }
 

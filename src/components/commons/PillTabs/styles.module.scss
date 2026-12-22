@@ -4,8 +4,8 @@
   gap: 2px;
   height: 26px;
   padding: 2px;
-  border: 1px solid var(--border-1);
-  border-radius: 7px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
   background: var(--surface-1);
 }
 
@@ -23,7 +23,7 @@
   font-weight: 500;
   white-space: nowrap;
   gap: 4px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   transition:
     background 0.12s ease,
