@@ -176,7 +176,7 @@ mod tests {
     use super::*;
 
     fn fixture() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("panorama-files-{}", std::process::id()));
+        let root = crate::test_scratch::scratch_dir("panorama-files");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src/.git")).unwrap();
         std::fs::create_dir_all(root.join("Docs")).unwrap();
