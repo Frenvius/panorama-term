@@ -219,6 +219,7 @@ class Service {
   private cachedIndex: SpacesIndex | null = null;
   private pendingIndex: Promise<SpacesIndex> | null = null;
   private cachedSpaces = new Map<string, SpaceState>();
+  private reading = new Map<string, Promise<SpaceState | null>>();
   private loadedSpaces = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -241,10 +242,23 @@ class Service {
   private async readSpace(id: string): Promise<SpaceState | null> {
     const cached = this.cachedSpaces.get(id);
     if (cached) return structuredClone(cached);
-    const space = normalizeSpace(await storeRead<unknown>(spaceFile(id)));
-    if (!space) return null;
-    this.cachedSpaces.set(id, structuredClone(space));
-    return space;
+    const read = this.reading.get(id) ?? this.fetchSpace(id);
+    const space = await read;
+    return space && structuredClone(space);
+  }
+
+  private fetchSpace(id: string): Promise<SpaceState | null> {
+    const started: Promise<SpaceState | null> = storeRead<unknown>(spaceFile(id))
+      .then((raw) => {
+        const space = normalizeSpace(raw);
+        if (space && this.reading.get(id) === started && !this.cachedSpaces.has(id)) this.cachedSpaces.set(id, structuredClone(space));
+        return space;
+      })
+      .finally(() => {
+        if (this.reading.get(id) === started) this.reading.delete(id);
+      });
+    this.reading.set(id, started);
+    return started;
   }
 
   private async loadIndex(): Promise<SpacesIndex> {
@@ -292,11 +306,15 @@ class Service {
         if (name === '*') {
           this.cachedIndex = null;
           this.cachedSpaces.clear();
+          this.reading.clear();
           continue;
         }
         if (name === INDEX_FILE) this.cachedIndex = null;
         const matchSpaces = /^spaces\/([^/]+)\.json$/.exec(name);
-        if (matchSpaces) this.cachedSpaces.delete(matchSpaces[1]!);
+        if (matchSpaces) {
+          this.cachedSpaces.delete(matchSpaces[1]!);
+          this.reading.delete(matchSpaces[1]!);
+        }
       }
       changed();
     });

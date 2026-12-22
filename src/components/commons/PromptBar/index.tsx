@@ -71,6 +71,9 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
   const contextRef = React.useRef<HTMLDivElement>(null);
 
   const shells = state.shells ?? [];
+  const tasksTile = state.taskCount != null;
+  const taskCount = state.taskCount ?? shells.length;
+  const taskNoun = tasksTile ? 'task' : 'shell';
   const subagents = state.subagents ?? [];
   const viewing = state.viewingSubagent ?? '';
   const kind = identity.kind;
@@ -87,7 +90,7 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
       || state.progress != null
       || state.currentEffort
       || state.costUsd != null
-      || shells.length > 0
+      || taskCount > 0
       || state.permissionOptions
       || (state.accounts?.length ?? 0) > 1
       || (footerExtra != null && state.extrasVisible === true)
@@ -206,7 +209,9 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
   const toggleEffortMenu = () => setEffortMenu((o) => !o);
   const togglePermissionMenu = () => setPermissionMenu((o) => !o);
   const toggleAccountMenu = () => setAccountMenu((o) => !o);
-  const toggleShells = () => setShellsOpen((o) => !o);
+  const toggleShells = () => {
+    if (!tasksTile || !actions.openTasks?.()) setShellsOpen((o) => !o);
+  };
   const toggleContext = () => setContextOpen((o) => !o);
   const compactContext = () => {
     setContextOpen(false);
@@ -409,17 +414,17 @@ const PromptBar = ({ source, controllerRef, actionsInline, actionsExtra, footerE
                     <span className={styles.chipLabel}>focus</span>
                   </span>
                 )}
-                {shells.length > 0 && (
+                {taskCount > 0 && (
                   <button
                     type="button"
                     data-shells
                     aria-pressed={shellsOpen}
                     className={`${styles.chip} ${styles.chipShells}`}
-                    title={shellsOpen ? 'Hide background shells' : 'Show background shells'}
+                    title={tasksTile ? 'Show tasks' : shellsOpen ? 'Hide background shells' : 'Show background shells'}
                     onClick={toggleShells}
                   >
                     <span className={styles.shellDot} />
-                    <span>{shells.length === 1 ? '1 shell' : `${shells.length} shells`}</span>
+                    <span>{taskCount === 1 ? `1 ${taskNoun}` : `${taskCount} ${taskNoun}s`}</span>
                   </button>
                 )}
                 {footerExtra}

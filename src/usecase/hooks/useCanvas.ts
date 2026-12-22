@@ -37,6 +37,7 @@ import { createId } from '~/usecase/util/id';
 import { moveFrameOrder } from '~/usecase/util/projectOrder';
 import { deriveProjects, applyDeleteProject, reorderFramesByPaths } from '~/usecase/util/projects';
 import { projectName, projectRootPath, tileMatchesProject } from '~/usecase/util/projectLayout';
+import { endTasks, getTasksOpen, placeTasksTile } from '~/usecase/util/bgTasks';
 import {
   CELL,
   SNAP_PX,
@@ -193,12 +194,17 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
 
   useFrameLinks({ scope: spaceId ?? '', tiles, frames, paused: interacting });
 
-  const applied = React.useRef({ tiles, frames });
+  const applied = React.useRef({ tiles, frames, view });
+  const ownStates = React.useRef(new WeakSet<CanvasState>());
   React.useEffect(() => {
-    if (!seed || seed === staleSeedRef.current) return;
+    if (!seed || seed === staleSeedRef.current || ownStates.current.has(seed)) return;
+    if (tilesRef.current !== applied.current.tiles || framesRef.current !== applied.current.frames) {
+      persistNowRef.current();
+      return;
+    }
     const next = toRuntime(seed);
     history.rebase(next);
-    applied.current = { tiles: next.tiles, frames: next.frames };
+    applied.current = { tiles: next.tiles, frames: next.frames, view: viewRef.current };
     initial.current = { ...initial.current, projectView: next.projectView };
     setTiles(next.tiles);
     setFrames(next.frames);
@@ -229,12 +235,14 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
 
   const persistNow = () => {
     pendingSaveRef.current = false;
-    applied.current = { tiles: tilesRef.current, frames: framesRef.current };
+    applied.current = { tiles: tilesRef.current, frames: framesRef.current, view: viewRef.current };
     const projectView = initial.current.projectView && {
       ...initial.current.projectView,
       projects: deriveProjects(framesRef.current, tilesRef.current)
     };
-    onPersistRef.current(toStored({ tiles: tilesRef.current, view: viewRef.current, frames: framesRef.current, projectView }));
+    const stored = toStored({ tiles: tilesRef.current, view: viewRef.current, frames: framesRef.current, projectView });
+    ownStates.current.add(stored);
+    onPersistRef.current(stored);
   };
   const persistNowRef = React.useRef(persistNow);
   persistNowRef.current = persistNow;
@@ -245,7 +253,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
   }, [projectViewRevision]);
 
   React.useEffect(() => {
-    if (interacting || !shouldPersist(applied.current, { tiles, frames }, isRemote())) return;
+    if (interacting || !shouldPersist(applied.current, { tiles, frames, view }, isRemote())) return;
     pendingSaveRef.current = true;
     const id = setTimeout(() => persistNowRef.current(), 400);
     return () => clearTimeout(id);
@@ -621,6 +629,26 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     return id;
   }, []);
 
+  const addTasksTile = React.useCallback((sourceId: string, focus = true) => {
+    const existing = tilesRef.current.find((t) => t.type === 'tasks' && t.taskSource === sourceId);
+    if (existing) {
+      if (focus) setActiveTile(existing.id);
+      return;
+    }
+    const source = tilesRef.current.find((t) => t.id === sourceId);
+    const open = getTasksOpen();
+    if (!source || open === 'inline') return;
+    const id = createId();
+    const { x, y, width, height } = placeTasksTile(source, tilesRef.current.filter((t) => t.id !== sourceId), open);
+    // Two tasks seen in one read ask twice before the first tile is in tilesRef.
+    setTiles((prev) =>
+      prev.some((t) => t.type === 'tasks' && t.taskSource === sourceId)
+        ? prev
+        : [...prev, { id, type: 'tasks' as const, taskSource: sourceId, cwd: source.cwd, x, y, width, height, zIndex: prev.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1 }]
+    );
+    if (focus) setActiveTile(id);
+  }, []);
+
   const patchTile = React.useCallback((id: string, patch: Partial<Tile>) => {
     setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }, []);
@@ -628,7 +656,8 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
   React.useEffect(() => {
     const off = listen<{ noteId: string; content: string }>('note:changed', (e) => {
       const { noteId, content } = e.payload;
-      setTiles((prev) => prev.map((t) => (t.id === noteId && t.type === 'note' && t.content !== content ? { ...t, content } : t)));
+      const stale = (t: Tile) => t.id === noteId && t.type === 'note' && t.content !== content;
+      setTiles((prev) => (prev.some(stale) ? prev.map((t) => (stale(t) ? { ...t, content } : t)) : prev));
     });
     return () => {
       void off.then((un) => un());
@@ -711,12 +740,16 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
         .map((t) => ((t.linkedTo ?? []).includes(id) ? { ...t, linkedTo: (t.linkedTo ?? []).filter((x) => x !== id) } : t))
     );
     setActiveTile((a) => (a === id ? null : a));
-    if (!isWorker) void killPtySession(id);
+    if (!isWorker) {
+      void killPtySession(id);
+      endTasks(id);
+    }
   }, [bindKey]);
 
   const sleepTile = React.useCallback((id: string) => {
     setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, dormant: true } : t)));
     void killPtySession(id);
+    endTasks(id);
   }, []);
 
   const wakeTile = React.useCallback((id: string) => {
@@ -764,20 +797,14 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
 
   const setTileCwd = React.useCallback((id: string, cwd: string, branch?: string) => {
     const autoTitle = cwd;
-    setTiles((prev) =>
-      prev.map((t) =>
-        t.id === id && (t.cwd !== cwd || t.autoTitle !== autoTitle || t.branch !== branch)
-          ? { ...t, cwd, autoTitle, branch }
-          : t
-      )
-    );
+    const stale = (t: Tile) => t.id === id && (t.cwd !== cwd || t.autoTitle !== autoTitle || t.branch !== branch);
+    setTiles((prev) => (prev.some(stale) ? prev.map((t) => (stale(t) ? { ...t, cwd, autoTitle, branch } : t)) : prev));
   }, []);
 
   const setTileOscTitle = React.useCallback((id: string, title: string) => {
     const oscTitle = title.trim() || undefined;
-    setTiles((prev) =>
-      prev.map((t) => (t.id === id && t.oscTitle !== oscTitle ? { ...t, oscTitle } : t))
-    );
+    const stale = (t: Tile) => t.id === id && t.oscTitle !== oscTitle;
+    setTiles((prev) => (prev.some(stale) ? prev.map((t) => (stale(t) ? { ...t, oscTitle } : t)) : prev));
   }, []);
 
   const moveTile = React.useCallback((id: string, rawX: number, rawY: number) => {
@@ -1294,6 +1321,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     addNote,
     addChatTile,
     addOrchBoard,
+    addTasksTile,
     noteRenderDefault,
     focusTile,
     centerTile,

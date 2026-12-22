@@ -1,7 +1,7 @@
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 
 import React from 'react';
-import { FileCode, GitCompare, StickyNote, MessageSquare, SquareKanban, SquareTerminal } from 'lucide-react';
+import { FileCode, GitCompare, ListChecks, StickyNote, MessageSquare, SquareKanban, SquareTerminal } from 'lucide-react';
 
 import AgentLogo from '~/components/commons/AgentLogo';
 
@@ -16,6 +16,7 @@ export const renderTileIcon = (tile: Tile): React.ReactElement => {
   if (tile.type === 'code') return <GitCompare size={13} strokeWidth={1.75} />;
   if (tile.type === 'editor') return <FileCode size={13} strokeWidth={1.75} />;
   if (tile.type === 'orch') return <SquareKanban size={13} strokeWidth={1.75} />;
+  if (tile.type === 'tasks') return <ListChecks size={13} strokeWidth={1.75} />;
   if (tile.type === 'chat') return renderChatIcon(tile);
   return <SquareTerminal size={13} strokeWidth={1.75} />;
 };

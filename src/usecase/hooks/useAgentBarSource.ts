@@ -9,6 +9,7 @@ import React from 'react';
 import { subscribePromptRestore } from '~/usecase/util/promptRestore';
 import { useOrchCoordinator } from '~/usecase/hooks/useOrchCoordinator';
 import { submitPtyMessage } from '~/adapter/pty/sidecar.client';
+import { getTasksAuto, reportAgents, reportShells, requestTasksTile, tasksInTile } from '~/usecase/util/bgTasks';
 import { visibleModels, rememberProviders, getHiddenProviders, AGENT_PROVIDERS_EVENT } from '~/usecase/util/agentProviders';
 import { NO_MATCH, slashScore } from '~/components/commons/PromptBar/suggestMatch';
 import { findModel, effortDesc, contextLabel, modelEfforts, hasOptional1M } from '~/components/Terminal/AgentBar/model';
@@ -506,7 +507,34 @@ export const useAgentBarSource = ({ tileId, sessionId, active, send, getLines, g
   }, [status, scraped, structured, is1M, agentType, currentModel, liveMode]);
 
   const effort = status.effort ?? structured?.effort ?? '';
-  const orchLabel = useOrchCoordinator(tileId).label;
+  const { label: orchLabel, run: orchRun } = useOrchCoordinator(tileId);
+
+  const claudeState = agentType === 'claude' ? structured : null;
+  const shells = claudeState?.shells ?? [];
+  const liveAgents = claudeState?.subagents ?? [];
+  const endedShells = claudeState?.endedShells;
+  const endedAgents = claudeState?.endedAgents;
+  const tasksTile = tasksInTile();
+  const workerCount = tasksTile ? (orchRun?.runningDispatches ?? 0) : 0;
+
+  const autoOpenTasks = () => {
+    if (getTasksAuto() && tasksInTile()) requestTasksTile(tileId, false);
+  };
+
+  // Keyed on ids and ends: the report object is rebuilt on every poll even when nothing changed.
+  const shellsKey = JSON.stringify([shells.map((s) => s.id), endedShells?.map((s) => [s.id, s.status])]);
+  const agentsKey = JSON.stringify([liveAgents.map((a) => [a.id, a.label, a.tokens, a.activity]), endedAgents?.map((a) => [a.id, a.status])]);
+  React.useEffect(() => {
+    if (reportShells(tileId, shells, endedShells)) autoOpenTasks();
+  }, [tileId, shellsKey]);
+  React.useEffect(() => {
+    if (reportAgents(tileId, liveAgents, endedAgents)) autoOpenTasks();
+  }, [tileId, agentsKey]);
+  const prevWorkers = React.useRef(workerCount);
+  React.useEffect(() => {
+    if (workerCount > prevWorkers.current) autoOpenTasks();
+    prevWorkers.current = workerCount;
+  }, [workerCount]);
 
   const submit = (text: string, images: string[]): Promise<void> => {
     setPending((n) => n + 1);
@@ -580,7 +608,8 @@ export const useAgentBarSource = ({ tileId, sessionId, active, send, getLines, g
       statusFocus: parsed.focused,
       subagents: agentType === 'claude' ? structured?.subagents ?? [] : undefined,
       viewingSubagent: agentType === 'claude' ? structured?.viewing ?? '' : undefined,
-      shells: agentType === 'claude' ? structured?.shells ?? [] : undefined,
+      shells: agentType === 'claude' ? shells : undefined,
+      taskCount: tasksTile ? shells.length + liveAgents.length + workerCount : undefined,
       progress: parsed.progress,
       contextTokens: parsed.contextTokens,
       costUsd: structured?.costUsd,
@@ -607,6 +636,7 @@ export const useAgentBarSource = ({ tileId, sessionId, active, send, getLines, g
         void sendDraft({ text: `/effort ${id}`, images: [] });
       },
       viewSubagent,
+      openTasks: () => requestTasksTile(tileId),
       modelSubmitOverride: agentType === 'kimi' ? applyKimiModel : undefined,
       onShiftPx
     }

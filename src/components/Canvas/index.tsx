@@ -35,6 +35,7 @@ import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import { adjacentTerm, termName, flowPath } from '~/usecase/util/noteLink';
 import { isNoteTarget } from '~/usecase/util/frameLinks';
 import { useSpacesContext } from '~/usecase/context/SpacesContext';
+import { type TasksLink, useTasksLink, onTasksTileRequest } from '~/usecase/util/bgTasks';
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
@@ -88,6 +89,8 @@ const savedSplit = (): number => {
 };
 
 const DBLCLICK_MS = 400;
+
+const TASKS_LINK_CLASS: Record<TasksLink, string> = { dashed: '', solid: styles.linkSolid, highlight: styles.linkHighlight, none: '' };
 
 let pendingFocusTileId: string | null = null;
 
@@ -169,7 +172,8 @@ const Canvas = () => {
     indicatorRef,
     onBgPointerMove,
     onBgPointerDown,
-    addOrchBoard
+    addOrchBoard,
+    addTasksTile
   } = useCanvas({ seed: activeState, latestSeed: latestActiveState, spaceId: activeSpaceId, onPersist: saveActiveState });
 
   const handleShowWorkerRef = React.useRef<(req: ShowWorkerRequest) => void>(() => {});
@@ -194,6 +198,13 @@ const Canvas = () => {
 
   const [menu, setMenu] = React.useState<Menu | null>(null);
   const alerts = React.useSyncExternalStore(subscribeAlerts, getAlerts);
+  const tasksLink = useTasksLink();
+  const screenRect = (r: { x: number; y: number; width: number; height: number }) => ({
+    x: r.x * view.k + view.x,
+    y: r.y * view.k + view.y,
+    width: r.width * view.k,
+    height: r.height * view.k
+  });
   const agents = React.useSyncExternalStore(subscribeAgentStatuses, getAgentStatuses);
   const [noteEditors, setNoteEditors] = React.useState<Record<string, EditorView>>({});
   const [size, setSize] = React.useState({ w: window.innerWidth, h: window.innerHeight });
@@ -381,6 +392,15 @@ const Canvas = () => {
   );
 
   React.useEffect(() => () => clearTimeout(fsTimer.current), []);
+
+  React.useEffect(
+    () =>
+      onTasksTileRequest(({ sourceId, focus }) => {
+        if (focus && fsIdRef.current) exitFs();
+        addTasksTile(sourceId, focus);
+      }),
+    [addTasksTile, exitFs]
+  );
 
   const tidyTriggerRef = React.useRef<() => void>(() => {});
 
@@ -1344,6 +1364,11 @@ const Canvas = () => {
         {!fsId && (
           <svg className={styles.links} width={size.w} height={size.h}>
             {tiles.map((t) => {
+              if (t.type === 'tasks') {
+                const source = tiles.find((x) => x.id === t.taskSource);
+                if (!source || tasksLink === 'none') return null;
+                return <path key={t.id} d={flowPath(screenRect(source), screenRect(t))} className={`${styles.linkLine} ${TASKS_LINK_CLASS[tasksLink]}`} />;
+              }
               if ((t.type !== 'note' && t.type !== 'term') || !t.linkedTo?.length) return null;
               const srcRect = {
                 x: t.x * view.k + view.x,

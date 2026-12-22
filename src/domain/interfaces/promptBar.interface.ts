@@ -113,6 +113,7 @@ export interface PromptBarState {
   subagents?: Subagent[];
   viewingSubagent?: string;
   shells?: BackgroundShell[];
+  taskCount?: number;
   progress?: number;
   contextTokens?: number;
   costUsd?: number | null;
@@ -139,6 +140,7 @@ export interface PromptBarActions {
   setAccount?: (id: string) => void;
   viewSubagent?: (id: string) => void;
   modelSubmitOverride?: (id: string) => void;
+  openTasks?: () => boolean;
   onShiftPx?: (px: number) => void;
 }
 

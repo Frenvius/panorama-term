@@ -313,7 +313,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
   React.useEffect(() => {
     const applied = appliedRef.current;
     const changed = applied.tiles !== tiles || applied.frames !== frames || applied.projectView !== projectView;
-    if (isRemote() && !changed) return;
+    if (!changed) return;
     pendingSaveRef.current = true;
     const id = setTimeout(persistNow, 400);
     return () => clearTimeout(id);
