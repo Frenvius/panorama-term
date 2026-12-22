@@ -6,6 +6,7 @@ import { history, defaultKeymap, historyKeymap, indentWithTab } from '@codemirro
 
 import type { Tile } from '~/domain/interfaces/canvas.interface';
 import { noteTheme } from '~/usecase/util/note';
+import { overlayScroll } from '~/usecase/util/overlayScroll';
 import { tabText, withTabText } from '~/usecase/util/noteTabs';
 import { readNote, writeNote } from '~/adapter/notes/notes.client';
 import { withBody, stripFrontmatter, parseFrontTitle, applyFrontTitle } from '~/usecase/util/noteMeta';
@@ -28,15 +29,7 @@ const theme = EditorView.theme({
   '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.5' },
   '&.cm-focused': { outline: 'none' },
   '.cm-cursor': { borderLeftColor: 'var(--note-text)' },
-  '.cm-placeholder': { color: 'var(--note-text)', opacity: '0.5' },
-  '.cm-scroller::-webkit-scrollbar': { width: '8px' },
-  '.cm-scroller::-webkit-scrollbar-track': { background: 'transparent' },
-  '.cm-scroller::-webkit-scrollbar-thumb': {
-    borderRadius: '4px',
-    background: 'color-mix(in srgb, var(--note-text) 30%, transparent)'
-  },
-  '.cm-scroller::-webkit-scrollbar-thumb:hover': { background: 'color-mix(in srgb, var(--note-text) 50%, transparent)' },
-  '.cm-scroller::-webkit-scrollbar-button': { display: 'none' }
+  '.cm-placeholder': { color: 'var(--note-text)', opacity: '0.5' }
 });
 
 const NoteTile = ({ tile, tab, active, onChange, onActivate, onEditor }: NoteTileProps) => {
@@ -76,6 +69,7 @@ const NoteTile = ({ tile, tab, active, onChange, onActivate, onEditor }: NoteTil
       EditorView.lineWrapping,
       placeholder('Click to edit...'),
       theme,
+      overlayScroll,
       EditorView.updateListener.of((u) => {
         if (!u.docChanged) return;
         if (save.current) clearTimeout(save.current);

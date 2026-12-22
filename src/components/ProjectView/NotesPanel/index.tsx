@@ -5,6 +5,7 @@ import { X, Plus } from 'lucide-react';
 
 import { tileLabel } from '~/usecase/util/title';
 import { notePreview } from '~/usecase/util/noteMeta';
+import ScrollArea from '~/components/commons/ScrollArea';
 import styles from '~/components/ProjectView/panels.module.scss';
 
 export interface NotesPanelProps {
@@ -24,7 +25,7 @@ const NotesPanel = ({ notes, activeTileId, onNewNote, onFocusNote, onCloseNote }
         New note
       </button>
     </div>
-    <div className={styles.body}>
+    <ScrollArea className={styles.body}>
       {notes.length === 0 ? (
         <div className={styles.empty}>No notes for this project</div>
       ) : (
@@ -51,7 +52,7 @@ const NotesPanel = ({ notes, activeTileId, onNewNote, onFocusNote, onCloseNote }
           })}
         </div>
       )}
-    </div>
+    </ScrollArea>
   </>
 );
 

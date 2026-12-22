@@ -28,6 +28,7 @@ import Dialog from '~/components/commons/Dialog';
 import FileIcon from '~/components/commons/FileIcon';
 import { mapLimit } from '~/usecase/util/mapLimit';
 import { getPref, setPref } from '~/usecase/util/prefs';
+import ScrollArea from '~/components/commons/ScrollArea';
 import ContextMenu from '~/components/commons/ContextMenu';
 import Log from '~/components/Canvas/Navigator/GitTab/History';
 import PillTabs from '~/components/commons/PillTabs';
@@ -922,7 +923,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
           </button>
         </div>
 
-        <div ref={setList} className={styles.list} tabIndex={-1} onKeyDown={onListKeys}>
+        <ScrollArea ref={setList} className={styles.list} tabIndex={-1} onKeyDown={onListKeys}>
           {truncated && (
             <div className={styles.warning}>
               Too many repositories here. Showing the first {repos.length}; open a narrower folder to see the rest.
@@ -947,7 +948,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
               <div style={{ height: after }} />
             </>
           )}
-        </div>
+        </ScrollArea>
 
         <div className={styles.commit} ref={commitRef}>
           <div className={styles.commitBar}>
@@ -985,7 +986,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
           </div>
 
           {amendMenu && (
-            <div className={styles.history}>
+            <ScrollArea className={styles.history}>
               {amendMenu.length === 0 && <div className={styles.hint}>No commits</div>}
               {amendMenu.map((entry) => {
                 const pick = () => pickAmend(entry);
@@ -998,11 +999,11 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
                   </button>
                 );
               })}
-            </div>
+            </ScrollArea>
           )}
 
           {history && (
-            <div className={styles.history}>
+            <ScrollArea className={styles.history}>
               {history.length === 0 && <div className={styles.hint}>No commits yet</div>}
               {history.map((entry) => {
                 const pick = () => pickHistory(entry);
@@ -1015,7 +1016,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
                   </button>
                 );
               })}
-            </div>
+            </ScrollArea>
           )}
 
           <textarea

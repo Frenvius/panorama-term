@@ -1,3 +1,5 @@
+@import 'overlayscrollbars/overlayscrollbars.css' layer(overlayscrollbars);
+
 @font-face {
   font-family: 'Hack';
   src: url('/fonts/hacknerdmono-regular.ttf') format('truetype');
@@ -58,6 +60,7 @@
   --text-muted: #8894a8;
   --text-dim: #6b7688;
   --accent: #4a90d9;
+  --scrollbar-ink: var(--text-1);
   --danger: #ff6b6b;
   --chat-warning: #e5b567;
   --chat-success: #52c480;
@@ -148,6 +151,23 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--scrollbar-ink) 22%, transparent) transparent;
+}
+
+.os-theme-app {
+  --os-size: 8px;
+  --os-padding-axis: 2px;
+  --os-padding-perpendicular: 2px;
+  --os-track-bg: transparent;
+  --os-handle-min-size: 40px;
+  --os-handle-border-radius: 8px;
+  --os-handle-interactive-area-offset: 4px;
+  --os-handle-bg: color-mix(in srgb, var(--scrollbar-ink) 22%, transparent);
+  --os-handle-bg-hover: color-mix(in srgb, var(--scrollbar-ink) 38%, transparent);
+  --os-handle-bg-active: color-mix(in srgb, var(--scrollbar-ink) 50%, transparent);
+  z-index: 3;
+  margin: 0 !important;
 }
 
 html,

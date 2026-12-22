@@ -4,6 +4,7 @@ import type { DiffChunk, UnifiedRow, UnifiedVisual } from '~/domain/interfaces/d
 import React from 'react';
 
 import { highlight } from '~/usecase/service/highlight';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { LINE_HEIGHT, SKIP_HEIGHT, collapseUnified, buildUnifiedRows, COLLAPSE_CONTEXT } from '~/usecase/util/diff';
 
 import styles from './styles.module.scss';
@@ -78,7 +79,7 @@ const Unified = ({ old, next, lang, chunks, collapse }: UnifiedProps) => {
   };
 
   return (
-    <div className={styles.unified}>
+    <ScrollArea className={styles.unified}>
       {visuals.map((v, i) =>
         v.kind === 'skip' ? (
           <button
@@ -93,7 +94,7 @@ const Unified = ({ old, next, lang, chunks, collapse }: UnifiedProps) => {
           renderRow(v.row, `r${i}`)
         )
       )}
-    </div>
+    </ScrollArea>
   );
 };
 

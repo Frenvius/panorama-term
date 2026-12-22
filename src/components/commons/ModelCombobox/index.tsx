@@ -4,6 +4,7 @@ import React from 'react';
 import ReactDOM from 'react-dom';
 import { X, ChevronDown } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { orchSettingsActions } from '~/usecase/hooks/useOrchSettings';
 import styles from './styles.module.scss';
 
@@ -231,7 +232,7 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
               </button>
             )}
           </div>
-          <div ref={listRef} role="listbox" className={styles.list}>
+          <ScrollArea ref={listRef} role="listbox" className={styles.list}>
             {rows.length === 0 ? (
               <div className={styles.empty}>No matches</div>
             ) : (
@@ -282,7 +283,7 @@ const ModelCombobox = ({ agents, value, exclude, placeholder, onPick }: ModelCom
                 );
               })
             )}
-          </div>
+          </ScrollArea>
         </div>,
         document.body
       )}

@@ -2,6 +2,7 @@ import type { ChatHistoryEntry, ChatSearchHit } from '~/domain/interfaces/chatSe
 
 import React from 'react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { getChatHistory } from '~/adapter/chatSession/chatSession.client';
 import { chatSearchService } from '~/usecase/service/chatSearch.service';
 import { PROVIDER_ICON, PROVIDER_LABEL } from '../constants';
@@ -86,7 +87,7 @@ const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
 
   return (
     <div className={styles.overlay} onKeyDown={onKeyDown} onClick={onClose}>
-      <div className={styles.panel} onClick={stop}>
+      <ScrollArea className={styles.panel} onClick={stop}>
         <div className={styles.header}>Past sessions</div>
         {searchable && (
           <div className={styles.searchRow}>
@@ -148,7 +149,7 @@ const HistoryMenu = ({ cwd, onClose, onPick, onOpenHit }: HistoryMenuProps) => {
             })}
           </>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 };

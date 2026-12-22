@@ -21,6 +21,7 @@ import {
   PanelRightClose
 } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import GitTab from '~/components/Canvas/Navigator/GitTab';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import FileTree from '~/components/Canvas/Navigator/FileTree';
@@ -238,7 +239,7 @@ const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff,
           />
         )}
 
-        <div
+        <ScrollArea
           className={styles.body}
           onContextMenu={openBlankMenu}
           style={{ display: activePanel === 'files' ? undefined : 'none' }}
@@ -248,7 +249,7 @@ const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff,
           ) : (
             <div className={styles.empty}>Focus a terminal to see its folder</div>
           )}
-        </div>
+        </ScrollArea>
       </div>
 
       <div className={resizerClass} onPointerDown={startResize} />

@@ -9,6 +9,7 @@ import GateBlock from './GateBlock';
 import BoardHeader from './BoardHeader';
 import ArchivedBoards from './ArchivedBoards';
 import styles from './styles.module.scss';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { createResponseOrder } from '~/usecase/util/responseOrder';
 import { archivedProjectBoards, projectBoards } from '~/usecase/util/boardProject';
 import { projectRootPath } from '~/usecase/util/projectLayout';
@@ -194,7 +195,7 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
         costByRole={detail.costByRole}
         costByModel={detail.costByModel}
       />
-      <div className={styles.board}>
+      <ScrollArea className={styles.board}>
         {COLUMNS.map((col) => {
           const colTasks = byColumn[col];
           const count = colTasks.length + (col === 'review' ? openGates.length : 0) +
@@ -212,7 +213,7 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
                   </button>
                 )}
               </div>
-              <div className={styles.colBody}>
+              <ScrollArea className={styles.colBody}>
                 {col === 'todo' && addingTask && <TaskForm runId={runId} onClose={handleAddTaskClose} />}
                 {col === 'review' && openGates.length > 0 && (
                   <>
@@ -260,11 +261,11 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
                     Add a task
                   </button>
                 )}
-              </div>
+              </ScrollArea>
             </div>
           );
         })}
-      </div>
+      </ScrollArea>
     </div>
   );
 };

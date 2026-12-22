@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom';
 import { LoaderCircle } from 'lucide-react';
 
 import { timeAgo } from '~/usecase/util/agentHistory';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { agentHistory, agentHistorySearch } from '~/adapter/claude/claude.client';
 
 import type { ConversationEntry, ConversationSearchHit } from '~/domain/interfaces/claude.interface';
@@ -182,7 +183,7 @@ const HistoryMenu = ({ x, y, cwd, agent, tileId, onPick, onClose }: HistoryMenuP
       {noMatches && <div className={styles.status}>No matches</div>}
       {trimmed && searchError && <div className={styles.status}>{searchError}</div>}
       {displayList && displayList.length > 0 && (
-        <div className={styles.list}>
+        <ScrollArea className={styles.list}>
           {displayList.map((entry) => (
             <button key={entry.id} className={styles.item} onClick={() => pick(entry.id)} title={entry.title}>
               <div className={styles.itemMain}>
@@ -192,7 +193,7 @@ const HistoryMenu = ({ x, y, cwd, agent, tileId, onPick, onClose }: HistoryMenuP
               {entry.snippet && <span className={styles.snippet}>{highlight(entry.snippet, trimmed)}</span>}
             </button>
           ))}
-        </div>
+        </ScrollArea>
       )}
     </div>,
     document.body

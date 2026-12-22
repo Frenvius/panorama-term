@@ -2,6 +2,7 @@ import React from 'react';
 import { Play, Power, Square, RotateCw, RefreshCw, LoaderCircle } from 'lucide-react';
 
 import type { DockerAction, DockerContainer } from '~/domain/interfaces/docker.interface';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { dockerPs, dockerAction, dockerEngine } from '~/adapter/docker/docker.client';
 import { useWindowedList } from '~/usecase/hooks/useWindowedList';
 
@@ -131,7 +132,7 @@ const DockerTab = ({ query }: DockerTabProps) => {
           <Power size={13} strokeWidth={1.75} />
         </button>
       </div>
-      <div ref={attach} className={styles.list}>
+      <ScrollArea ref={attach} className={styles.list}>
         <div style={{ height: before }} />
         {visible.slice(first, end).map((container) => {
           const up = container.state === 'running';
@@ -170,7 +171,7 @@ const DockerTab = ({ query }: DockerTabProps) => {
           );
         })}
         <div style={{ height: after }} />
-      </div>
+      </ScrollArea>
     </div>
   );
 };

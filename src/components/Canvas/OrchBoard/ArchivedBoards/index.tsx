@@ -4,6 +4,7 @@ import React from 'react';
 import { ChevronDown } from 'lucide-react';
 
 import styles from './styles.module.scss';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { boardRowMeta, boardStateOf } from '~/usecase/util/boardState';
 
 interface ArchivedBoardsProps {
@@ -24,7 +25,7 @@ const ArchivedBoards = ({ runs, onOpen, onRestore }: ArchivedBoardsProps) => {
         <ChevronDown size={11} strokeWidth={2} className={`${styles.caret} ${open ? styles.caretOpen : ''}`} />
       </button>
       {open && (
-        <div className={styles.list}>
+        <ScrollArea className={styles.list}>
           {runs.map((s) => (
             <div key={s.run.id} className={styles.item}>
               <button type="button" className={styles.itemMain} onClick={() => onOpen(s.run.id)}>
@@ -39,7 +40,7 @@ const ArchivedBoards = ({ runs, onOpen, onRestore }: ArchivedBoardsProps) => {
               </button>
             </div>
           ))}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import type { MarkdownSlots } from '~/usecase/util/markdownRender';
 import React from 'react';
 
 import { openUrl } from '~/adapter/shell/shell.client';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 
 import MdImage from './MdImage';
@@ -37,9 +38,9 @@ const MarkdownView = ({ path, source }: MarkdownViewProps) => {
   }, [source, path]);
 
   return (
-    <div className={styles.view}>
+    <ScrollArea className={styles.view}>
       <article className={styles.doc}>{content}</article>
-    </div>
+    </ScrollArea>
   );
 };
 

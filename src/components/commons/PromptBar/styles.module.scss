@@ -108,7 +108,6 @@ $accent: #d97757;
   border: none;
   outline: none;
   overflow-y: auto;
-  scrollbar-width: thin;
 
   &[data-empty='true']::before {
     content: attr(data-placeholder);
@@ -208,7 +207,6 @@ $accent: #d97757;
 .menuScroll {
   max-height: 240px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .menuItem {

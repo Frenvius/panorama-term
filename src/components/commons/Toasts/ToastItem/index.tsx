@@ -3,6 +3,7 @@ import { X, Info, Check, Loader2, CircleAlert } from 'lucide-react';
 
 import type { Toast, ToastKind } from '~/usecase/util/toasts';
 import { dismissToast } from '~/usecase/util/toasts';
+import ScrollArea from '~/components/commons/ScrollArea';
 
 import styles from './styles.module.scss';
 
@@ -30,7 +31,7 @@ const ToastItem = ({ toast }: ToastItemProps) => {
       <span className={styles.icon}>{ICONS[toast.kind]}</span>
       <div className={styles.text}>
         <span className={styles.message}>{toast.message}</span>
-        {toast.detail && <span className={styles.detail}>{toast.detail}</span>}
+        {toast.detail && <ScrollArea className={styles.detail}>{toast.detail}</ScrollArea>}
       </div>
       {toast.action && (
         <button type="button" className={styles.action} onClick={runAction}>

@@ -3,6 +3,7 @@ import { Bot, Brain, File, Folder, SquareTerminal } from 'lucide-react';
 
 import type { PromptSuggestion, AgentSuggestHandle } from '../types';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import styles from './styles.module.scss';
 
 interface SuggestProps {
@@ -106,7 +107,7 @@ const Suggest = React.forwardRef<AgentSuggestHandle, SuggestProps>(
     };
 
     return (
-      <div ref={listRef} className={styles.suggest}>
+      <ScrollArea ref={listRef} className={styles.suggest}>
         {items.length === 0 ? (
           <div className={styles.empty}>No results</div>
         ) : (
@@ -128,7 +129,7 @@ const Suggest = React.forwardRef<AgentSuggestHandle, SuggestProps>(
             </div>
           ))
         )}
-      </div>
+      </ScrollArea>
     );
   }
 );

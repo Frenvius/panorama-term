@@ -6,8 +6,6 @@
   color: var(--text-1);
   font-family: var(--font-mono);
   background: var(--surface-1);
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-2) transparent;
 
   &[data-side='orig'] {
     direction: rtl;

@@ -3,6 +3,7 @@ import type { FolderRowItem } from '~/usecase/util/folderPicker';
 import React from 'react';
 import { X, Folder } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { projectName } from '~/usecase/util/projectLayout';
 import { useFolderPicker } from '~/usecase/hooks/useFolderPicker';
 
@@ -157,7 +158,7 @@ const AddProjectModal = ({
           <Breadcrumbs dir={dir} onOpen={openFolder} />
         </div>
 
-        <div
+        <ScrollArea
           ref={listRef}
           role="listbox"
           aria-label="Folders"
@@ -177,7 +178,7 @@ const AddProjectModal = ({
               {message}
             </div>
           )}
-        </div>
+        </ScrollArea>
 
         <footer className={styles.footer}>
           <div className={styles.summary}>

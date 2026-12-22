@@ -3,6 +3,7 @@ import { X, Plus, Search, Loader2, RefreshCw, ArrowUpRight, ChevronRight, Chevro
 
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import type { BranchLeaf, BranchNode, BranchAction, BranchSnapshot, RepoOperationAction } from '~/domain/interfaces/git.interface';
+import ScrollArea from '~/components/commons/ScrollArea';
 import ContextMenu from '~/components/commons/ContextMenu';
 import BranchDiff from '~/components/Canvas/TileFrame/BranchMenu/BranchDiff';
 import BranchDialog, { type DialogState } from '~/components/Canvas/TileFrame/BranchMenu/BranchDialog';
@@ -432,7 +433,7 @@ const BranchMenu = ({ k, cwd, anchor, zIndex, snapshot, loading, error, onClose,
           </div>
         )}
 
-        <div ref={bodyRef} className={styles.body}>
+        <ScrollArea ref={bodyRef} className={styles.body}>
           {loading && !snapshot ? (
             <div className={styles.hint}>Loading branches...</div>
           ) : (
@@ -443,7 +444,7 @@ const BranchMenu = ({ k, cwd, anchor, zIndex, snapshot, loading, error, onClose,
               {section('remote', 'Remote', filtered.remote, filtering ? 'No remote branches match.' : 'No remote branches.')}
             </>
           )}
-        </div>
+        </ScrollArea>
       </div>
 
       {menu && (

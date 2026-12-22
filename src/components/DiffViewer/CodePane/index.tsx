@@ -11,6 +11,7 @@ import type {
 import React from 'react';
 
 import { highlight } from '~/usecase/service/highlight';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { lineKinds, firstAfter, LINE_HEIGHT, SKIP_HEIGHT } from '~/usecase/util/diff';
 
 import styles from './styles.module.scss';
@@ -209,7 +210,7 @@ const CodePane = ({ code, lang, side, chunks, current, rows, ranges, overrides, 
   const width = React.useMemo(() => raw.reduce((n, line) => Math.max(n, visualLength(line)), 0), [raw]);
 
   return (
-    <div ref={elRef} className={styles.pane} data-side={side}>
+    <ScrollArea ref={elRef} className={styles.pane} data-side={side}>
       <div
         className={styles.content}
         style={{ height: tops[rows.length] ?? 0, minWidth: `calc(${width}ch + 24px)` }}
@@ -260,7 +261,7 @@ const CodePane = ({ code, lang, side, chunks, current, rows, ranges, overrides, 
           );
         })}
       </div>
-    </div>
+    </ScrollArea>
   );
 };
 

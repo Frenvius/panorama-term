@@ -83,8 +83,6 @@ $accent: #d97757;
   padding-right: 14px;
   overflow-y: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-3) transparent;
 
   &[data-scroll='on'] {
     overflow-y: auto;
@@ -93,29 +91,6 @@ $accent: #d97757;
     .code {
       overflow-x: auto;
     }
-  }
-
-  &::-webkit-scrollbar {
-    width: 10px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--border-3);
-    background-clip: padding-box;
-    border: 3px solid transparent;
-    border-radius: 8px;
-
-    &:hover {
-      background-color: var(--text-dim);
-    }
-  }
-
-  &::-webkit-scrollbar-button {
-    display: none;
   }
 }
 
@@ -219,7 +194,6 @@ $accent: #d97757;
 .table {
   overflow-x: auto;
   font-size: 11px;
-  scrollbar-width: thin;
 
   table {
     border-collapse: collapse;
@@ -252,23 +226,6 @@ $accent: #d97757;
   border-radius: 4px;
   font-size: 11px;
   font-family: inherit;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-3) transparent;
-
-  &::-webkit-scrollbar {
-    height: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--border-3);
-    background-clip: padding-box;
-    border: 2px solid transparent;
-    border-radius: 8px;
-  }
 }
 
 .bubble {

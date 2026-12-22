@@ -100,29 +100,6 @@
   min-height: 0;
   padding: 0 8px 8px;
   overscroll-behavior: contain;
-
-  &::-webkit-scrollbar {
-    width: 10px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--border-3);
-    background-clip: padding-box;
-    border: 3px solid transparent;
-    border-radius: 8px;
-
-    &:hover {
-      background-color: var(--text-dim);
-    }
-  }
-
-  &::-webkit-scrollbar-button {
-    display: none;
-  }
 }
 
 .sectionTitle {

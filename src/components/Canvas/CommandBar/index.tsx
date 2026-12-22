@@ -3,6 +3,7 @@ import type { CommandBarRow } from '~/domain/interfaces/commandBar.interface';
 import React from 'react';
 import { Search } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { buildSections, COMMAND_PREFIX } from '~/usecase/util/commandBar';
 import { useCommandBarItems, type CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 
@@ -106,7 +107,7 @@ const CommandBar = ({ sources, onClose }: CommandBarProps) => {
             onKeyDown={onKeyDown}
           />
         </div>
-        <div ref={listRef} id="command-bar-results" role="listbox" className={styles.results}>
+        <ScrollArea ref={listRef} id="command-bar-results" role="listbox" className={styles.results}>
           {!rows.length && <div className={styles.empty}>{empty}</div>}
           {sections.map((section) => (
             <div key={section.kind} role="group" aria-label={section.title}>
@@ -119,7 +120,7 @@ const CommandBar = ({ sources, onClose }: CommandBarProps) => {
               })}
             </div>
           ))}
-        </div>
+        </ScrollArea>
         <div className={styles.footer}>
           <span>
             <kbd>Up/Down</kbd>Move

@@ -49,6 +49,7 @@ import { useListReorder } from './useListReorder';
 import { useChildReorder } from './useChildReorder';
 import { renderTileIcon } from './tileIcon';
 import RecentRow from './RecentRow';
+import ScrollArea from '~/components/commons/ScrollArea';
 import ContextMenu from '~/components/commons/ContextMenu';
 import PillTabs from '~/components/commons/PillTabs';
 import { formatCombo, getBinding } from '~/usecase/util/keybindings';
@@ -922,7 +923,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
         <PillTabs value={sort} options={sortOptions} onChange={pickSort} />
       </div>
 
-      <div className={styles.body} {...bodyHandlers}>
+      <ScrollArea className={styles.body} {...bodyHandlers}>
         {orphanRuns.length > 0 && (
           <div className={styles.groupBlock}>
             <div className={styles.groupRow} onClick={() => toggleCollapsed('other-boards:expanded')}>
@@ -1052,7 +1053,7 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
             );
           })
         )}
-      </div>
+      </ScrollArea>
 
       {groupMenu && (
         <ContextMenu

@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom';
 import { Check, ChevronRight } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import styles from './styles.module.scss';
 
 export interface ContextMenuItem {
@@ -130,9 +131,9 @@ const SubMenu = ({ item, onClose }: SubMenuProps) => {
         <ChevronRight size={14} strokeWidth={2} className={styles.arrow} />
       </button>
       {open && (
-        <div className={`${styles.menu} ${styles.submenu}`}>
+        <ScrollArea className={`${styles.menu} ${styles.submenu}`}>
           <Entries items={item.submenu ?? []} onClose={onClose} />
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

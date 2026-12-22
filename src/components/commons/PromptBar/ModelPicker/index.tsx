@@ -4,6 +4,7 @@ import React from 'react';
 import { Check, RefreshCw, Search, Star, Zap } from 'lucide-react';
 
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { AntigravityLogo, CodexLogo, GenericAgentLogo, KimiLogo, OpenCodeLogo, PiLogo } from '~/components/commons/AgentIcons';
 
 import styles from './styles.module.scss';
@@ -184,7 +185,7 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
             Refresh failed: {refreshError}
           </div>
         )}
-        <div className={styles.rows}>
+        <ScrollArea className={styles.rows}>
           {filtered.length === 0 && <div className={styles.empty}>No models</div>}
           {filtered.map((row, index) => {
             const Icon = iconFor(row.provider);
@@ -212,7 +213,7 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
         {picker.fastAvailable && picker.onToggleFast && (
           <div className={styles.fastBar}>
             <button

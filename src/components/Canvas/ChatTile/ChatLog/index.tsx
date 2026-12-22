@@ -12,6 +12,7 @@ import styles from './styles.module.scss';
 import FindBar from './FindBar';
 import HandoffNotice from './HandoffNotice';
 import RevertChoice from './RevertChoice';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 
 interface ChatLogProps {
@@ -195,7 +196,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   };
 
   const allowFollowOnScrollbarDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) releasedRef.current = false;
+    if ((event.target as Element).closest('.os-scrollbar')) releasedRef.current = false;
   };
 
   const copyMouseSelection = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -373,7 +374,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
           onClose={findActions.onClose}
         />
       )}
-      <div
+      <ScrollArea
         ref={scrollRef}
         className={styles.log}
         onScroll={onScroll}
@@ -398,7 +399,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
             {'↓'} Jump to bottom
           </button>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 };

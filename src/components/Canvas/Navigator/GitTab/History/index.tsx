@@ -4,6 +4,7 @@ import { Copy, Search, RefreshCw, TextCursor, ExternalLink, LoaderCircle } from 
 import type { LogRow } from '~/domain/interfaces/git.interface';
 import type { GraphRow, GraphEdge } from '~/usecase/util/commitGraph';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
+import ScrollArea from '~/components/commons/ScrollArea';
 import ContextMenu from '~/components/commons/ContextMenu';
 import Files from '~/components/Canvas/Navigator/GitTab/History/Files';
 import { commitUrl } from '~/usecase/util/gitRemote';
@@ -288,7 +289,7 @@ const History = ({ root, active, onOpenDiff }: HistoryProps) => {
         <span className={styles.count}>{shown.length === 1 ? '1 commit' : `${shown.length} commits`}</span>
       </div>
 
-      <div ref={setList} className={styles.list} tabIndex={-1}>
+      <ScrollArea ref={setList} className={styles.list} tabIndex={-1}>
         <div style={{ height: before }} />
         {shown.slice(start, end).map(({ row, at }) => {
           const menuAt = (e: React.MouseEvent) => openMenu(e, row);
@@ -340,7 +341,7 @@ const History = ({ root, active, onOpenDiff }: HistoryProps) => {
             Load more
           </button>
         )}
-      </div>
+      </ScrollArea>
 
       {picked && (
         <Files root={root} commit={picked} active={active} exiting={exiting} onOpenDiff={onOpenDiff} onClose={closePanel} />

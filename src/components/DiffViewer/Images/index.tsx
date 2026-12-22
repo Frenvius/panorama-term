@@ -5,6 +5,7 @@ import { LoaderCircle } from 'lucide-react';
 
 import { humanSize } from '~/usecase/util/bytes';
 import { gitBlob } from '~/adapter/git/git.client';
+import ScrollArea from '~/components/commons/ScrollArea';
 
 import styles from './styles.module.scss';
 
@@ -77,9 +78,9 @@ const Images = ({ root, file, revision }: ImagesProps) => {
             </span>
           )}
         </div>
-        <div className={styles.canvas}>
+        <ScrollArea className={styles.canvas}>
           {side.url ? <img src={side.url} alt={label} onLoad={onLoad} /> : <span className={styles.empty}>None</span>}
-        </div>
+        </ScrollArea>
       </div>
     );
   };

@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import React from 'react';
 import { X, Bot, Bell, Users, Search, Puzzle, Palette, Workflow, Keyboard, Monitor, Sparkles, Smartphone, LayoutGrid, SquareTerminal } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { SETTINGS_SECTIONS, searchSettings, type SettingsSection } from '~/usecase/util/settingsNav';
 import { resetCanvas, resetAppearance, resetTerminal, resetNotifications, resetAgents, resetOrchestration, resetAiActions, resetShortcuts, RESET_DESCRIPTIONS } from '~/usecase/util/settingsDefaults';
 import Button from './Button';
@@ -243,7 +244,7 @@ const Settings = ({ initialSection = 'canvas', onClose }: SettingsProps) => {
               <Button variant="ghost" size="sm" onClick={openRestore}>Restore defaults</Button>
             )}
           </div>
-          <div ref={bodyRef} className={styles.sectionBody}>
+          <ScrollArea ref={bodyRef} className={styles.sectionBody}>
             {section === 'canvas' && <CanvasSection key={resetKey} />}
             {section === 'appearance' && <AppearanceSection key={resetKey} />}
             {section === 'terminal' && <TerminalSection key={resetKey} />}
@@ -256,7 +257,7 @@ const Settings = ({ initialSection = 'canvas', onClose }: SettingsProps) => {
             {section === 'remote' && <RemoteSection />}
             {section === 'plugins' && <PluginsSection />}
             {section === 'shortcuts' && <ShortcutsSection key={resetKey} />}
-          </div>
+          </ScrollArea>
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@ import type { ChatQueuedPrompt } from '~/domain/interfaces/chatSession.interface
 import React from 'react';
 import { CornerDownLeft, Pencil, X } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import styles from './styles.module.scss';
 
 interface ChatQueueProps {
@@ -62,7 +63,7 @@ const ChatQueue = ({ queue, onEdit, onRemove, onSteer }: ChatQueueProps) => {
   if (queue.length === 0) return null;
 
   return (
-    <div className={styles.queue}>
+    <ScrollArea className={styles.queue}>
       {queue.map((item) =>
         item.id === editingId ? (
           <div key={item.id} className={styles.editRow}>
@@ -111,7 +112,7 @@ const ChatQueue = ({ queue, onEdit, onRemove, onSteer }: ChatQueueProps) => {
           </div>
         )
       )}
-    </div>
+    </ScrollArea>
   );
 };
 

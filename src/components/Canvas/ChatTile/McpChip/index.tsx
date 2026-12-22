@@ -2,6 +2,7 @@ import type { ChatMcpAction, ChatMcpServer } from '~/domain/interfaces/chatSessi
 
 import React from 'react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import styles from './styles.module.scss';
 
 interface McpChipProps {
@@ -79,7 +80,7 @@ const McpChip = ({ servers, sendMcp, authenticateMcp }: McpChipProps) => {
         {`MCP ${connected}/${counted.length}`}
       </button>
       {open && (
-        <div className={styles.panel} role="dialog" aria-label="MCP servers">
+        <ScrollArea className={styles.panel} role="dialog" aria-label="MCP servers">
           <div className={styles.title}>MCP servers</div>
           {servers.map((server) => {
             const disabled = server.status === 'disabled';
@@ -115,7 +116,7 @@ const McpChip = ({ servers, sendMcp, authenticateMcp }: McpChipProps) => {
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

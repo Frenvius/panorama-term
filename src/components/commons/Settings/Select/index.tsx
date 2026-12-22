@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import styles from './styles.module.scss';
 
 export interface SelectOption {
@@ -116,7 +117,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
         <ChevronDown size={size === 'sm' ? 12 : 14} strokeWidth={1.75} className={styles.chevron} />
       </button>
       {open && (
-        <div
+        <ScrollArea
           ref={popoverRef}
           role="listbox"
           className={styles.popover}
@@ -140,7 +141,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import React from 'react';
 import { Search, Pencil, Columns2, FilePlus, FolderOpen, FolderPlus, ClipboardCopy } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { revealPath } from '~/adapter/shell/shell.client';
 import ContextMenu from '~/components/commons/ContextMenu';
 import FileTree from '~/components/Canvas/Navigator/FileTree';
@@ -116,7 +117,7 @@ const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
         </div>
       </div>
 
-      <div className={styles.body} onContextMenu={handleBlankContextMenu}>
+      <ScrollArea className={styles.body} onContextMenu={handleBlankContextMenu}>
         {activeProject ? (
           <ErrorBoundary fallback={crashFallback}>
             <FileTree query={needle} creating={creating} key={activeProject} root={activeProject} handlers={fileTreeHandlers} />
@@ -124,7 +125,7 @@ const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
         ) : (
           <div className={styles.empty}>Select a project to browse files</div>
         )}
-      </div>
+      </ScrollArea>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu} items={buildFileMenuItems(menu.entry)} />}
     </>

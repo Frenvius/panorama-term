@@ -3,6 +3,7 @@ import type { BackgroundShell } from '~/domain/interfaces/pty.interface';
 import React from 'react';
 
 import { formatElapsed } from '~/usecase/util/elapsed';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { useFileTail } from '~/usecase/hooks/useFileTail';
 
 import styles from './styles.module.scss';
@@ -17,7 +18,7 @@ const STICK_PX = 8;
 const Shells = ({ open, shells }: ShellsProps) => {
   const [now, setNow] = React.useState(Date.now);
   const [pickedId, setPickedId] = React.useState('');
-  const outRef = React.useRef<HTMLPreElement>(null);
+  const outRef = React.useRef<HTMLDivElement>(null);
   const stickRef = React.useRef(true);
 
   const selected = shells.find((s) => s.id === pickedId) ?? shells[0];
@@ -63,9 +64,9 @@ const Shells = ({ open, shells }: ShellsProps) => {
               <span className={styles.elapsed}>{shell.startedAt ? formatElapsed(now - shell.startedAt) : ''}</span>
             </button>
           ))}
-          <pre ref={outRef} className={styles.output} onScroll={handleScroll}>
+          <ScrollArea ref={outRef} className={styles.output} onScroll={handleScroll}>
             {selected?.outputFile ? error ?? text : 'Output file unknown for this shell.'}
-          </pre>
+          </ScrollArea>
           {selected?.outputFile && <div className={styles.path}>{selected.outputFile}</div>}
         </div>
       </div>

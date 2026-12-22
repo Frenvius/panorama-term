@@ -5,6 +5,7 @@ import React from 'react';
 import Dialog from '~/components/commons/Dialog';
 import FileIcon from '~/components/commons/FileIcon';
 import { requestRefDiff } from '~/usecase/util/refDiff';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { gitDiffWithRef } from '~/adapter/git/git.client';
 import { statusKey, STATUS_COLOR } from '~/usecase/util/fileTree';
 
@@ -53,7 +54,7 @@ const BranchDiff = ({ root, branch, onOpened, onClose }: BranchDiffProps) => {
 
   return (
     <Dialog title={`'${branch}' vs working tree`} footer={footer} onClose={onClose}>
-      <div className={styles.list}>
+      <ScrollArea className={styles.list}>
         {!files && !error && <span className={styles.hint}>Loading...</span>}
         {files?.length === 0 && <span className={styles.hint}>No differences with the working tree.</span>}
         {files?.map((file) => {
@@ -72,7 +73,7 @@ const BranchDiff = ({ root, branch, onOpened, onClose }: BranchDiffProps) => {
             </button>
           );
         })}
-      </div>
+      </ScrollArea>
       {error && <p className={styles.error}>{error}</p>}
     </Dialog>
   );

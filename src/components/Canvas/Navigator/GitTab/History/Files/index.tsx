@@ -6,6 +6,7 @@ import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 import type { LogRow, FileChange } from '~/domain/interfaces/git.interface';
 import FileIcon from '~/components/commons/FileIcon';
 import { getPref, setPref } from '~/usecase/util/prefs';
+import ScrollArea from '~/components/commons/ScrollArea';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { gitCommitFiles } from '~/adapter/git/git.client';
 import { useWindowedList } from '~/usecase/hooks/useWindowedList';
@@ -224,9 +225,9 @@ const Files = ({ root, commit, active, exiting, onOpenDiff, onClose }: FilesProp
           <X size={13} strokeWidth={2} />
         </button>
       </div>
-      <div ref={attach} className={styles.list}>
+      <ScrollArea ref={attach} className={styles.list}>
         {body()}
-      </div>
+      </ScrollArea>
 
       {viewMenu && <ContextMenu x={viewMenu.x} y={viewMenu.y} items={viewItems} onClose={closeViewMenu} />}
     </div>

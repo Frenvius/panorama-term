@@ -7,6 +7,7 @@ import { ChevronDown, FolderPlus, LayoutGrid, SquareTerminal } from 'lucide-reac
 
 import styles from './styles.module.scss';
 import PromptBar from '~/components/commons/PromptBar';
+import ScrollArea from '~/components/commons/ScrollArea';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { useChatSelection } from '~/usecase/hooks/useChatSelection';
 import { formatCombo, getBinding } from '~/usecase/util/keybindings';
@@ -113,7 +114,7 @@ const HomeView = ({ actions, activeProject, recentProjects }: HomeViewProps) => 
   const openTerminal = () => actions.onNewTerminal(project);
 
   return (
-    <div className={styles.root}>
+    <ScrollArea className={styles.root}>
       <div className={styles.content}>
         <img src="/logo.svg" alt="" width={56} height={56} className={styles.logo} />
         <h1 className={styles.title}>What do you want to do?</h1>
@@ -145,7 +146,7 @@ const HomeView = ({ actions, activeProject, recentProjects }: HomeViewProps) => 
         </div>
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeProjectMenu} />}
-    </div>
+    </ScrollArea>
   );
 };
 

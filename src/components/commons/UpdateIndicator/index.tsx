@@ -2,6 +2,7 @@ import React from 'react';
 import { Download, RotateCw, RefreshCw, AlertCircle } from 'lucide-react';
 
 import { useUpdater } from '~/usecase/hooks/useUpdater';
+import ScrollArea from '~/components/commons/ScrollArea';
 
 import styles from './styles.module.scss';
 
@@ -77,7 +78,7 @@ const UpdateIndicator = () => {
           {currentVersion && <div className={styles.current}>Current: v{currentVersion}</div>}
           {status === 'available' && (
             <>
-              {notes && <pre className={styles.notes}>{notes}</pre>}
+              {notes && <ScrollArea className={styles.notes}>{notes}</ScrollArea>}
               <div className={styles.actions}>
                 <button className={styles.primary} onClick={onInstall}>
                   Download & Install

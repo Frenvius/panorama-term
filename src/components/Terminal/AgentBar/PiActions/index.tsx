@@ -1,6 +1,7 @@
 import React from 'react';
 import { Brain, ChevronDown } from 'lucide-react';
 
+import ScrollArea from '~/components/commons/ScrollArea';
 import { aliasLabel } from '~/components/Terminal/AgentBar/parse';
 import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
 
@@ -135,7 +136,7 @@ const PiActions = ({ models, model, effort, efforts, contextWindow, onPick }: Pi
           <ChevronDown size={11} />
         </button>
         {modelMenu && (
-          <div className={`${styles.menu} ${styles.menuScroll}`}>
+          <ScrollArea className={`${styles.menu} ${styles.menuScroll}`}>
             {models.map((entry) => (
               <button
                 key={`${entry.provider}/${entry.id}`}
@@ -147,7 +148,7 @@ const PiActions = ({ models, model, effort, efforts, contextWindow, onPick }: Pi
                 <span className={styles.menuSub}>{entry.provider}</span>
               </button>
             ))}
-          </div>
+          </ScrollArea>
         )}
       </div>
     </div>

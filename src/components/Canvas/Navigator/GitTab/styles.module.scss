@@ -78,8 +78,6 @@
   flex: 1;
   overflow-y: auto;
   outline: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-2) transparent;
 }
 
 .caret {
@@ -270,26 +268,6 @@
   border-radius: 8px;
   background: var(--surface-2);
   box-shadow: var(--shadow-pop);
-
-  &::-webkit-scrollbar {
-    width: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: 4px;
-    background: var(--border-3);
-    background-clip: content-box;
-
-    &:hover {
-      background: var(--text-dim);
-      background-clip: content-box;
-    }
-  }
 }
 
 .historyRow {

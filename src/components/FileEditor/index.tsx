@@ -10,6 +10,8 @@ import type { EditorRequest } from '~/usecase/util/dirtyFiles';
 import { humanSize } from '~/usecase/util/bytes';
 import MarkdownView from '~/components/MarkdownView';
 import { markDirty } from '~/usecase/util/dirtyFiles';
+import ScrollArea from '~/components/commons/ScrollArea';
+import { overlayScroll } from '~/usecase/util/overlayScroll';
 import { shikiHighlight } from '~/usecase/util/shikiEditor';
 import { readFileBytes, readTextFile, writeTextFile, watchFile, unwatchFile } from '~/adapter/fs/fs.client';
 import { fileName, isImageFile, languageFor, codeHighlight, isMarkdownFile } from '~/usecase/util/codeEditor';
@@ -58,15 +60,7 @@ const theme = EditorView.theme({
   '.cm-panel.cm-search label': { color: 'var(--text-muted)' },
   '.cm-panel.cm-search label input': { border: 'none' },
   '.cm-searchMatch': { background: 'color-mix(in srgb, var(--accent) 24%, transparent)' },
-  '.cm-searchMatch.cm-searchMatch-selected': { background: 'color-mix(in srgb, var(--accent) 45%, transparent)' },
-  '.cm-scroller::-webkit-scrollbar': { width: '8px', height: '8px' },
-  '.cm-scroller::-webkit-scrollbar-track': { background: 'transparent' },
-  '.cm-scroller::-webkit-scrollbar-thumb': {
-    borderRadius: '4px',
-    background: 'color-mix(in srgb, var(--text-1) 22%, transparent)'
-  },
-  '.cm-scroller::-webkit-scrollbar-thumb:hover': { background: 'color-mix(in srgb, var(--text-1) 38%, transparent)' },
-  '.cm-scroller::-webkit-scrollbar-button': { display: 'none' }
+  '.cm-searchMatch.cm-searchMatch-selected': { background: 'color-mix(in srgb, var(--accent) 45%, transparent)' }
 });
 
 const FileEditor = ({ path, active }: FileEditorProps) => {
@@ -153,6 +147,7 @@ const FileEditor = ({ path, active }: FileEditorProps) => {
           codeHighlight(),
           shikiHighlight(path),
           theme,
+          overlayScroll,
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;
             if (renderedRef.current) setRendered(u.state.doc.toString());
@@ -295,9 +290,9 @@ const FileEditor = ({ path, active }: FileEditorProps) => {
   return (
     <div className={styles.wrap}>
       {image ? (
-        <div className={styles.preview}>
+        <ScrollArea className={styles.preview}>
           {preview && <img src={preview.url} alt={fileName(path)} onLoad={onImageLoad} />}
-        </div>
+        </ScrollArea>
       ) : (
         <div ref={host} className={rendered === null ? styles.editor : `${styles.editor} ${styles.hidden}`} />
       )}

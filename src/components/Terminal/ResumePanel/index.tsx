@@ -4,6 +4,7 @@ import { Play, Wrench, Terminal, LoaderCircle } from 'lucide-react';
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { PiLogo } from '~/components/commons/AgentIcons';
 import { timeAgo } from '~/usecase/util/agentHistory';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { miniMarkdown } from '~/usecase/util/miniMarkdown';
 import { prettyModel } from '~/components/Terminal/AgentBar/parse';
 import { agentSessionSummary } from '~/adapter/claude/claude.client';
@@ -155,12 +156,12 @@ const ResumePanel = ({ agent, sessionId, cwd, active, onResume, onSkip }: Resume
             </div>
           )}
 
-          <div className={styles.scroll} ref={scrollRef} data-scroll={active ? 'on' : undefined}>
+          <ScrollArea className={styles.scroll} ref={scrollRef} data-scroll={active ? 'on' : undefined}>
             {summary.partial && <div className={styles.older}>earlier turns not shown</div>}
             {summary.turns.map((turn, at) => (
               <TurnRow key={at} turn={turn} agentName={agentName} />
             ))}
-          </div>
+          </ScrollArea>
         </>
       ) : (
         <div className={styles.empty}>No transcript found for this session.</div>

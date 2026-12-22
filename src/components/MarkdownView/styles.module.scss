@@ -3,28 +3,6 @@
   min-height: 0;
   overflow: auto;
   background: var(--surface-1);
-
-  &::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--text-1) 22%, transparent);
-
-    &:hover {
-      background: color-mix(in srgb, var(--text-1) 38%, transparent);
-    }
-  }
-
-  &::-webkit-scrollbar-button {
-    display: none;
-  }
 }
 
 .doc {

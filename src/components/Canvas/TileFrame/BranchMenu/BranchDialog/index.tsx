@@ -3,6 +3,7 @@ import { GitBranch } from 'lucide-react';
 
 import type { CommitInfo, BranchSnapshot } from '~/domain/interfaces/git.interface';
 import Dialog from '~/components/commons/Dialog';
+import ScrollArea from '~/components/commons/ScrollArea';
 import { gitCompareWithCurrent } from '~/adapter/git/git.client';
 
 import styles from './styles.module.scss';
@@ -151,7 +152,7 @@ const BranchDialog = ({ state, cwd, current, onClose, onCreate, onRename }: Bran
       {state.kind === 'confirm' && <p className={styles.message}>{state.message}</p>}
 
       {(state.kind === 'compare' || listed) && (
-        <div className={styles.commits}>
+        <ScrollArea className={styles.commits}>
           {!shown && !error && <span className={styles.hint}>Loading...</span>}
           {shown?.length === 0 && <span className={styles.hint}>No commits unique to this branch.</span>}
           {shown?.map((commit) => (
@@ -164,7 +165,7 @@ const BranchDialog = ({ state, cwd, current, onClose, onCreate, onRename }: Bran
               </span>
             </div>
           ))}
-        </div>
+        </ScrollArea>
       )}
 
       {error && <p className={styles.error}>{error}</p>}
