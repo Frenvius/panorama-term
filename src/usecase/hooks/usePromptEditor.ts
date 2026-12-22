@@ -23,6 +23,7 @@ import {
   replaceEditor,
   serializeEditor,
   setCaretOffset,
+  withImageMarkers,
   partsToDraft,
   draftToParts,
   renderEditor
@@ -30,7 +31,7 @@ import {
 
 export interface PromptEditorController {
   focus: (caretEnd: boolean) => void;
-  setPromptText: (text: string) => void;
+  setPromptText: (text: string, images?: string[]) => void;
   getPrompt: () => DraftState;
 }
 
@@ -207,8 +208,8 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
   const undoFnRef = React.useRef({ undo: doUndo, redo: doRedo });
   undoFnRef.current = { undo: doUndo, redo: doRedo };
 
-  const applyRewoundPrompt = (text: string) => {
-    const next = { text, images: [] };
+  const applyRewoundPrompt = (text: string, images: string[] = []) => {
+    const next = withImageMarkers(text, images);
     histIdxRef.current = null;
     setSuggest(null);
     setDraft(next);

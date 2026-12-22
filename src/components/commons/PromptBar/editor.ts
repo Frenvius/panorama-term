@@ -28,6 +28,11 @@ export const partsToDraft = (parts: ContentPart[]): DraftState => {
   return { text, images };
 };
 
+export const withImageMarkers = (text: string, images: string[]): DraftState => {
+  const markers = images.map((_, i) => `[Image #${i + 1}]`).join(' ');
+  return { text: [text, markers].filter(Boolean).join(' '), images: [...images] };
+};
+
 const IMG_RE = /\[Image #(\d+)\]/g;
 
 export const draftToSendParts = (d: DraftState): ContentPart[] => {

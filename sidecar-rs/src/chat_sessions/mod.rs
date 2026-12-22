@@ -1004,8 +1004,8 @@ mod tests {
         let prompt = QueuedPrompt { id: "q1".into(), text: "t".into(), images: vec!["a.png".into()] };
         assert_eq!(serde_json::to_value(&prompt).unwrap(), json!({"id": "q1", "text": "t", "images": ["a.png"]}));
         assert_eq!(
-            serde_json::to_value(Frame::Reverted { turn: 1, prompt: "p".into() }).unwrap(),
-            json!({"type": "reverted", "turn": 1, "prompt": "p"})
+            serde_json::to_value(Frame::Reverted { turn: 1, prompt: "p".into(), images: vec!["a.png".into()] }).unwrap(),
+            json!({"type": "reverted", "turn": 1, "prompt": "p", "images": ["a.png"]})
         );
     }
 

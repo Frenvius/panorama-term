@@ -308,6 +308,7 @@ export interface ChatRevertedFrame {
   type: 'reverted';
   turn: number;
   prompt: string;
+  images?: string[];
 }
 
 export interface ChatForkedFrame {

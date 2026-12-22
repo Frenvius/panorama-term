@@ -155,7 +155,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
 
   React.useEffect(() => {
     if (restoredPrompt === null) return;
-    controllerRef.current?.setPromptText(restoredPrompt.text);
+    controllerRef.current?.setPromptText(restoredPrompt.text, restoredPrompt.images);
   }, [restoredPrompt]);
 
   React.useEffect(() => {

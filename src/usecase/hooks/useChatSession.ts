@@ -43,7 +43,7 @@ export interface UseChatSessionResult {
   error: string | null;
   runningSince: number | null;
   compacting: boolean;
-  restoredPrompt: { text: string } | null;
+  restoredPrompt: { text: string; images: string[] } | null;
   questionAnswers: ChatQuestionAnswers;
   open: (params: ChatOpenParams) => void;
   restart: (params: ChatOpenParams) => void;
@@ -103,7 +103,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
   const [error, setError] = React.useState<string | null>(null);
   const [runningSince, setRunningSince] = React.useState<number | null>(null);
   const [compacting, setCompacting] = React.useState(false);
-  const [restoredPrompt, setRestoredPrompt] = React.useState<{ text: string } | null>(null);
+  const [restoredPrompt, setRestoredPrompt] = React.useState<{ text: string; images: string[] } | null>(null);
   const [questionAnswers, setQuestionAnswers] = React.useState<ChatQuestionAnswers>({});
   const [focusRowId, setFocusRowId] = React.useState<string | null>(null);
 
@@ -235,7 +235,7 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
         } else if (frame.type === 'error') {
           setError(frame.message);
         } else if (frame.type === 'reverted') {
-          setRestoredPrompt({ text: frame.prompt });
+          setRestoredPrompt({ text: frame.prompt, images: frame.images ?? [] });
         } else if (frame.type === 'forked') {
           callbacksRef.current?.onForked?.(frame.sessionId);
         } else if (frame.type === 'new_chat') {

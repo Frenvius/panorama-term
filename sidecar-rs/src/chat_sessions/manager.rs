@@ -121,6 +121,7 @@ pub enum Frame {
     Reverted {
         turn: usize,
         prompt: String,
+        images: Vec<String>,
     },
     Forked {
         #[serde(rename = "sessionId")]
@@ -646,9 +647,9 @@ impl ChatSessions {
         let Some(user_event) = prompts.get(turn) else {
             return Err(format!("Turn {turn} has no user message to revert."));
         };
-        let prompt = match &user_event.event {
-            SessionEvent::UserMessage { text, .. } => text.clone(),
-            _ => String::new(),
+        let (prompt, images) = match &user_event.event {
+            SessionEvent::UserMessage { text, images } => (text.clone(), images.clone()),
+            _ => (String::new(), Vec::new()),
         };
         let cut_seq = user_event.seq;
 
@@ -703,7 +704,7 @@ impl ChatSessions {
         self.broadcast_locked(
             &inner,
             session_id,
-            Frame::Reverted { turn, prompt },
+            Frame::Reverted { turn, prompt, images },
         );
         let rows = self.load_stored_rows_blocking(session_id)?;
         let events = rows
