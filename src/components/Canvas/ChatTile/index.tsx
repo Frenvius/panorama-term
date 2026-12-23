@@ -27,6 +27,7 @@ import ChatLog from './ChatLog';
 import ChatQueue from './ChatQueue';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
+import { useChatAppearance } from '~/usecase/util/chatAppearance';
 import McpChip from './McpChip';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
 import { OPEN_CHAT_TILE_EVENT } from './types';
@@ -38,6 +39,7 @@ const CLEAR_RESUME: ChatTilePatch = { chatResumeProvider: undefined, chatResumeI
 const NO_MCP_SERVERS: ChatMcpServer[] = [];
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
+  const appearance = useChatAppearance();
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const activeRef = React.useRef(active);
   activeRef.current = active;
@@ -574,6 +576,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     connected,
     error,
     runningSince,
+    compacting,
+    hookWait,
+    stopTurn,
     catalog,
     favorites,
     selection,
@@ -598,6 +603,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     copySelection,
     focusComposer
   };
+
+  const showSpinner = session?.status === 'running' && appearance === 'detailed';
 
   const find: ChatFindState = { open: findOpen, query: findQuery, current: clampedCurrent, currentRowId: findCurrentRowId, matchIds: findMatchIds, focusKey: findFocusKey };
   const findActions: ChatFindActions = { onQuery: changeFindQuery, onStep: stepFind, onClose: closeFind };
@@ -625,9 +632,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       />
       <ChatStatus chat={context} />
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
-      {(session?.status === 'running' || copyNotice > 0) && (
+      {(showSpinner || copyNotice > 0) && (
         <div className={styles.activityRow}>
-          {session?.status === 'running' && <ChatSpinner runningSince={runningSince} compacting={compacting} hookWait={hookWait} onStop={stopTurn} />}
+          {showSpinner && <ChatSpinner appearance="detailed" runningSince={runningSince} compacting={compacting} hookWait={hookWait} onStop={stopTurn} />}
           {copyNotice > 0 && <span key={copyNotice} role="status" className={styles.copyNotice}>Copied to clipboard</span>}
         </div>
       )}

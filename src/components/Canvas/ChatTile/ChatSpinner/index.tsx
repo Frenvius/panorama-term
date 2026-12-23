@@ -1,13 +1,15 @@
+import type { ChatAppearance } from '~/usecase/util/chatAppearance';
 import type { HookWait } from '~/usecase/converter/chatSession.converter';
 
 import React from 'react';
 import { Square } from 'lucide-react';
 
-import { spinnerGlyph, spinnerVerb } from '~/usecase/util/chatFormat';
+import { formatDuration, spinnerGlyph, spinnerVerb } from '~/usecase/util/chatFormat';
 
 import styles from './styles.module.scss';
 
 interface ChatSpinnerProps {
+  appearance: ChatAppearance;
   runningSince: number | null;
   compacting?: boolean;
   hookWait?: HookWait | null;
@@ -16,7 +18,7 @@ interface ChatSpinnerProps {
 
 const HOOK_LABEL_DELAY_MS = 1000;
 
-const ChatSpinner = ({ runningSince, compacting, hookWait, onStop }: ChatSpinnerProps) => {
+const ChatSpinner = ({ appearance, runningSince, compacting, hookWait, onStop }: ChatSpinnerProps) => {
   const [tick, setTick] = React.useState(0);
 
   React.useEffect(() => {
@@ -24,18 +26,19 @@ const ChatSpinner = ({ runningSince, compacting, hookWait, onStop }: ChatSpinner
     return () => clearInterval(id);
   }, []);
 
-  const elapsedSecs = runningSince !== null ? Math.max(0, Math.floor((Date.now() - runningSince) / 1000)) : 0;
+  const elapsed = runningSince !== null ? Math.max(0, Date.now() - runningSince) : 0;
 
   const slowHook = hookWait && Date.now() - hookWait.since >= HOOK_LABEL_DELAY_MS ? hookWait.hook : null;
-  const activity = slowHook ? `Running ${slowHook} hook` : spinnerVerb(tick);
+  const special = compacting ? 'Compacting' : slowHook ? `Running ${slowHook} hook` : null;
+  const label =
+    appearance === 'chat'
+      ? `${special ?? 'Working'} for ${formatDuration(elapsed)}`
+      : `${special ?? spinnerVerb(tick)}… (${Math.floor(elapsed / 1000)}s)`;
 
   return (
-    <div className={styles.spinner}>
+    <div className={styles.spinner} data-appearance={appearance}>
       <span className={styles.glyph}>{spinnerGlyph(tick)}</span>
-      <span>
-        {compacting ? 'Compacting' : activity}
-        {'…'} ({elapsedSecs}s)
-      </span>
+      <span>{label}</span>
       {onStop ? (
         <button type="button" className={styles.stop} onClick={onStop} aria-label="Stop" title="Stop (Esc)">
           <Square size={10} strokeWidth={2.5} fill="currentColor" />

@@ -193,15 +193,13 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
 
   let content: React.ReactNode = null;
   let shellClass = styles.row;
+  const isBubble = row.kind === 'user' && appearance === 'chat';
 
   if (row.kind === 'user' && appearance === 'chat') {
     shellClass = `${styles.row} ${styles.bubbleRow}`;
     content = (
       <>
         <div className={styles.bubbleStack}>
-          <div className={styles.bubble}>
-            <div className={styles.bubbleText}>{highlightText(row.text, findQuery, findActive)}</div>
-          </div>
           {row.images.length > 0 && (
             <div className={styles.bubbleImages}>
               {row.images.map((path) => (
@@ -209,12 +207,21 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
               ))}
             </div>
           )}
+          <div className={styles.bubble}>
+            <div className={styles.bubbleText}>{highlightText(row.text, findQuery, findActive)}</div>
+          </div>
         </div>
-        {onRewind && (
-          <button type="button" className={styles.rewindBtn} onClick={rewindClick} aria-label="Rewind to this message" title="Rewind to this message">
-            <Undo2 size={12} strokeWidth={2} />
+        <div className={styles.bubbleActions}>
+          {sentAt !== null && <span className={styles.bubbleTime}>{formatTimeHHMM(sentAt)}</span>}
+          {onRewind && (
+            <button type="button" className={styles.bubbleAction} onClick={rewindClick} aria-label="Rewind to this message" title="Rewind to this message">
+              <Undo2 size={14} strokeWidth={1.75} />
+            </button>
+          )}
+          <button type="button" className={styles.bubbleAction} onClick={copyClick} aria-label="Copy message" title="Copy message">
+            <Copy size={14} strokeWidth={1.75} />
           </button>
-        )}
+        </div>
       </>
     );
   } else if (row.kind === 'assistant' && appearance === 'chat') {
@@ -523,10 +530,12 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
   return (
     <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={selectClick}>
       {content}
-      <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
-        <Copy size={12} strokeWidth={2} />
-      </button>
-      {sentAt !== null && <span className={styles.sentAt}>{formatTimeHHMM(sentAt)}</span>}
+      {!isBubble && (
+        <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
+          <Copy size={12} strokeWidth={2} />
+        </button>
+      )}
+      {!isBubble && sentAt !== null && <span className={styles.sentAt}>{formatTimeHHMM(sentAt)}</span>}
     </div>
   );
 };

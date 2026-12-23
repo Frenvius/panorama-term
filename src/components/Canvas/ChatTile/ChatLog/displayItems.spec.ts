@@ -38,12 +38,16 @@ describe('buildChatDisplayItems', () => {
 
   test('streams the open last turn live and folds finished ones', () => {
     const rows = [user('u1'), tool('t1'), say('a1'), turn('e1'), user('u2'), tool('t2'), say('a2'), tool('t3')];
-    expect(shape(rows, true)).toEqual(['u1', 'a1', 'work:t1', 'u2', 'working', 'group:t2', 'a2', 'group:t3']);
+    expect(shape(rows, true)).toEqual(['u1', 'a1', 'work:t1', 'u2', 'group:t2', 'a2', 'group:t3', 'working']);
   });
 
-  test('the live header starts at the user message time', () => {
+  test('counts the activity from the user message', () => {
     const items = buildChatDisplayItems([user('u'), tool('t1')], true);
-    expect(items[1]).toMatchObject({ kind: 'working', startedAt: 1000 });
+    expect(items[items.length - 1]).toMatchObject({ kind: 'working', startedAt: 1000 });
+  });
+
+  test('shows the activity last while running after a finished turn', () => {
+    expect(shape([user('u'), say('a'), turn('end')], true)).toEqual(['u', 'a', 'working']);
   });
 
   test('keeps pending permissions visible', () => {

@@ -95,13 +95,19 @@ const splitTurns = (rows: ChatLogRow[]): ChatLogRow[][] => {
 
 const buildLiveTurnItems = (rows: ChatLogRow[]): DisplayItem[] => {
   const [head, ...rest] = rows;
-  if (head?.kind !== 'user') return [{ kind: 'working', id: 'working', startedAt: null }, ...buildDisplayItems(rows)];
-  return [{ kind: 'row', row: head, at: head.at }, { kind: 'working', id: `working${head.id}`, startedAt: head.at }, ...buildDisplayItems(rest)];
+  if (head?.kind !== 'user') return buildDisplayItems(rows);
+  return [{ kind: 'row', row: head, at: head.at }, ...buildDisplayItems(rest)];
+};
+
+const hasEnded = (turnRows: ChatLogRow[]) => turnRows.some((row) => row.kind === 'turn' || row.kind === 'interrupted');
+
+const liveTurnStart = (turnRows: ChatLogRow[] | undefined): number | null => {
+  const head = turnRows?.[0];
+  return turnRows && head?.kind === 'user' && !hasEnded(turnRows) ? head.at : null;
 };
 
 const buildTurnItems = (turnRows: ChatLogRow[], running: boolean): DisplayItem[] => {
-  const ended = turnRows.some((row) => row.kind === 'turn' || row.kind === 'interrupted');
-  if (running && !ended) return buildLiveTurnItems(turnRows);
+  if (running && !hasEnded(turnRows)) return buildLiveTurnItems(turnRows);
   const rows = turnRows.filter((row) => !isEmptyReasoning(row));
   let answerStart = rows.length;
   while (answerStart > 0 && !isAnswerBoundary(rows[answerStart - 1])) answerStart--;
@@ -127,5 +133,7 @@ const buildTurnItems = (turnRows: ChatLogRow[], running: boolean): DisplayItem[]
 
 export const buildChatDisplayItems = (rows: ChatLogRow[], running: boolean): DisplayItem[] => {
   const turns = splitTurns(rows);
-  return turns.flatMap((turnRows, index) => buildTurnItems(turnRows, running && index === turns.length - 1));
+  const items = turns.flatMap((turnRows, index) => buildTurnItems(turnRows, running && index === turns.length - 1));
+  if (running) items.push({ kind: 'working', id: 'working', startedAt: liveTurnStart(turns[turns.length - 1]) });
+  return items;
 };

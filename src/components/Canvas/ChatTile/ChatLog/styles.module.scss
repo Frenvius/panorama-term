@@ -1,4 +1,5 @@
 .logWrap {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -29,6 +30,13 @@
   left: 0;
   width: 100%;
   padding-top: 4px;
+}
+
+.ghosts {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .toolGroup {
@@ -146,6 +154,10 @@
   font-family: var(--font-ui);
   font-size: 13px;
   line-height: 20px;
+
+  .log {
+    padding-bottom: 32px;
+  }
 
   .virtualItem {
     padding-top: 8px;

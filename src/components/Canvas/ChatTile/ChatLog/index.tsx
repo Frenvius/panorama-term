@@ -13,9 +13,10 @@ import LogRow from './LogRow';
 import styles from './styles.module.scss';
 import FindBar from './FindBar';
 import HandoffNotice from './HandoffNotice';
-import WorkingHeader from './WorkingHeader';
+import ChatSpinner from '../ChatSpinner';
 import RevertChoice from './RevertChoice';
 import ScrollArea from '~/components/commons/ScrollArea';
+import { useFoldAnimation } from '~/usecase/hooks/useFoldAnimation';
 import { useChatAppearance } from '~/usecase/util/chatAppearance';
 import { buildChatDisplayItems, buildDisplayItems } from './displayItems';
 
@@ -43,6 +44,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const ghostRef = React.useRef<HTMLDivElement | null>(null);
   const followRef = React.useRef(true);
   const releasedRef = React.useRef(false);
   const [atBottom, setAtBottom] = React.useState(true);
@@ -89,14 +91,13 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     []
   );
 
+  const itemKeys = React.useMemo(() => displayItems.map((item) => (item.kind === 'row' ? item.row.id : item.id)), [displayItems]);
+  const live = displayItems[displayItems.length - 1]?.kind === 'working';
+  const foldCount = displayItems.filter((item) => item.kind === 'work').length + (live ? 0 : 1);
+
   const getItemKey = React.useCallback(
-    (index: number): string | number => {
-      const item = displayItems[index];
-      if (item === undefined) return index;
-      if (item.kind === 'row') return item.row.id;
-      return item.id;
-    },
-    [displayItems]
+    (index: number): string | number => itemKeys[index] ?? index,
+    [itemKeys]
   );
 
   const measureItem = React.useCallback((element: HTMLElement) => element.offsetHeight, []);
@@ -111,6 +112,8 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   });
 
   const virtualItems = virtualizer.getVirtualItems();
+
+  useFoldAnimation({ live, listRef, ghostRef, scrollRef, followRef, foldCount, keys: itemKeys });
 
   const scrollToBottom = React.useCallback(() => {
     const el = scrollRef.current;
@@ -337,7 +340,17 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const renderDisplayItem = (display: DisplayItem) => {
     if (display.kind === 'group') return renderGroup(display);
     if (display.kind === 'work') return renderWork(display);
-    if (display.kind === 'working') return <WorkingHeader startedAt={display.startedAt} />;
+    if (display.kind === 'working') {
+      return (
+        <ChatSpinner
+          appearance="chat"
+          onStop={chat.stopTurn}
+          hookWait={chat.hookWait}
+          compacting={chat.compacting}
+          runningSince={display.startedAt ?? chat.runningSince}
+        />
+      );
+    }
     if (display.row.kind === 'user' && chat.revertRowId === display.row.id) return renderUserRow(display.row);
     return renderRow(display.row, appearance, display.at ?? null);
   };
@@ -411,6 +424,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
           </div>
         )}
       </ScrollArea>
+      <div ref={ghostRef} aria-hidden="true" className={styles.ghosts} />
     </div>
   );
 };

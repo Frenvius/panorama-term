@@ -9,7 +9,7 @@ import type {
   ChatHistoryEntry
 } from '~/domain/interfaces/chatSession.interface';
 import type { Tile, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
-import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { HookWait, ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { ChatQuestionAnswers } from '~/usecase/hooks/useChatSession';
 
 export interface ChatTileProps {
@@ -70,6 +70,9 @@ export interface ChatTileContext {
   connected: boolean;
   error: string | null;
   runningSince: number | null;
+  compacting: boolean;
+  hookWait: HookWait | null;
+  stopTurn: () => void;
   catalog: ChatCatalog | null;
   favorites: string[];
   selection: ChatAgentSelection;
