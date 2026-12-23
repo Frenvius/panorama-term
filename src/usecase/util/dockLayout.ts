@@ -1,6 +1,6 @@
 import type { DockLayout, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 
-export const DEFAULT_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 248, right: 300 };
+export const DEFAULT_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 280, right: 280 };
 
 const MAX_SIDEBAR_WIDTH = 800;
 const MIN_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 180, right: 260 };
