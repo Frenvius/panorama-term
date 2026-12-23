@@ -148,7 +148,7 @@ const PanelSplitTree = (props: PanelSplitTreeProps) => {
         state={{
           ...sharedState,
           group,
-          isFocused: group.id === activeGroupId,
+          isFocused: sharedState.isShown && group.id === activeGroupId,
           isMaximized,
           canCloseGroup: groupCount > 1
         }}

@@ -20,6 +20,7 @@ import PanelSplitTree from './PanelSplitTree';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import AddProjectModal from './AddProjectModal';
 import Toasts from '~/components/commons/Toasts';
+import RecentLayers from '~/components/commons/RecentLayers';
 import Sidebar from '~/components/commons/Dock/Sidebar';
 import GitPanel from '~/components/commons/Dock/GitPanel';
 import FilesPanel from '~/components/commons/Dock/FilesPanel';
@@ -50,7 +51,7 @@ import { useOrchNotifications } from '~/components/commons/Notifications/orchWat
 import { setAlert, getAlerts, clearAlert, subscribeAlerts } from '~/usecase/util/alerts';
 import { buildProjectGroups, tileOwnerResolver } from '~/usecase/util/projectGroups';
 import { useProjectsPanelActions } from '~/usecase/hooks/useProjectsPanelActions';
-import { DEFAULT_PROJECT, projectRootPath } from '~/usecase/util/projectLayout';
+import { GLOBAL_PANEL, DEFAULT_PROJECT, projectRootPath } from '~/usecase/util/projectLayout';
 import type { ProjectGroup } from '~/domain/interfaces/projectGroup.interface';
 import { getBinding, isCapturing, matchCommand } from '~/usecase/util/keybindings';
 import { setAgentStatus, getAgentStatuses, subscribeAgentStatuses } from '~/usecase/util/agentStatus';
@@ -72,6 +73,7 @@ import NewBoardDialog from '~/components/commons/NewBoardDialog';
 
 let pendingFocusTileId: string | null = null;
 
+const KEPT_PROJECTS = 3;
 const NO_PROJECTS: string[] = [];
 const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change chat folder', submit: 'Use folder', pickRow: 'Use' };
 
@@ -86,6 +88,7 @@ const ProjectView = () => {
     projects,
     projectView,
     panelState,
+    activePanelKey,
     activeTileId: selectedTileId,
     activeProject,
     recentProjects,
@@ -714,7 +717,7 @@ const ProjectView = () => {
     onResizeSplit: handleResizeSplit
   };
 
-  const sharedGroupState: PanelSplitTreeProps['sharedState'] = {
+  const sharedGroupState: Omit<PanelSplitTreeProps['sharedState'], 'isShown'> = {
     spaces,
     activeSpaceId,
     tileMap,
@@ -956,7 +959,37 @@ const ProjectView = () => {
     ]
   );
 
-  const hasOpenTabs = Object.values(panelState?.groups ?? {}).some((group) => group.tileIds.some((id) => tileMap.has(id)));
+  const panelHasTile = (key: string, matches: (tile: Tile) => boolean) =>
+    Object.values(projectView.byProject[key]?.groups ?? {}).some((group) =>
+      group.tileIds.some((id) => {
+        const tile = tileMap.get(id);
+        return tile !== undefined && matches(tile);
+      })
+    );
+  // the global panel holds the same tiles as the project ones, so both kinds never stay mounted together
+  const openPanelKeys = Object.keys(projectView.byProject).filter(
+    (key) => (key === GLOBAL_PANEL) === (activePanelKey === GLOBAL_PANEL) && panelHasTile(key, () => true)
+  );
+  const shownPanelKey = activePanelKey && !homeOpen && openPanelKeys.includes(activePanelKey) ? activePanelKey : null;
+
+  const hasUnsavedEdits = (key: string) =>
+    panelHasTile(key, (tile) => tile.type === 'editor' && Boolean(tile.filePath && isDirty(tile.filePath)));
+
+  const renderPanelTree = (key: string, isShown: boolean) => {
+    const panel = projectView.byProject[key];
+    if (!panel) return null;
+    return (
+      <PanelSplitTree
+        node={panel.layout}
+        groups={panel.groups}
+        handlers={splitTreeHandlers}
+        activeGroupId={panel.activeGroupId}
+        groupCount={Object.keys(panel.groups).length}
+        maximizedGroupId={panel.maximizedGroupId ?? null}
+        sharedState={{ ...sharedGroupState, isShown }}
+      />
+    );
+  };
 
   return (
     <div className={styles.root}>
@@ -975,17 +1008,10 @@ const ProjectView = () => {
           {leftHasVisible && !leftOpen && <SidebarReveal side="left" onOpen={handleLeftOpen} />}
 
           <main ref={centerRef} className={styles.center} style={centerCorners}>
-            {panelState && hasOpenTabs && !homeOpen ? (
-              <PanelSplitTree
-                node={panelState.layout}
-                groups={panelState.groups}
-                activeGroupId={panelState.activeGroupId}
-                maximizedGroupId={panelState.maximizedGroupId ?? null}
-                groupCount={Object.keys(panelState.groups).length}
-                sharedState={sharedGroupState}
-                handlers={splitTreeHandlers}
-              />
-            ) : (
+            <RecentLayers limit={KEPT_PROJECTS} activeId={shownPanelKey} openIds={openPanelKeys} isPinned={hasUnsavedEdits}>
+              {renderPanelTree}
+            </RecentLayers>
+            {!shownPanelKey && (
               <>
                 <div className={styles.homeDrag} data-window-drag />
                 <HomeView

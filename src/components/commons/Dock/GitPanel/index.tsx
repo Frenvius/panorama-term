@@ -1,6 +1,7 @@
 import GitTab from '~/components/Canvas/Navigator/GitTab';
 import CrashNotice from '~/components/commons/CrashNotice';
 import ErrorBoundary from '~/components/commons/ErrorBoundary';
+import RecentLayers from '~/components/commons/RecentLayers';
 import styles from '~/components/commons/Dock/panels.module.scss';
 
 export interface GitPanelProps {
@@ -11,6 +12,8 @@ export interface GitPanelProps {
   onOpenDiff: (root: string, filePath: string, commit?: string) => void;
 }
 
+const KEPT_REPOS = 3;
+
 const crashFallback = (retry: () => void) => (
   <CrashNotice title="Source control panel hit an error" action="Reload panel" onAction={retry} />
 );
@@ -20,20 +23,27 @@ const GitPanel = ({ activeDiff, root, onDiffFiles, onOpenDiff, onOpenFile }: Git
     if (root) onOpenFile(root, file);
   };
 
-  return root ? (
+  const renderRepo = (repoRoot: string, shown: boolean) => (
     <ErrorBoundary fallback={crashFallback}>
       <GitTab
         query=""
-        active={activeDiff}
-        key={root}
-        root={root}
+        shown={shown}
+        root={repoRoot}
         onFiles={onDiffFiles}
         onOpenDiff={onOpenDiff}
         onOpenFile={handleOpenFile}
+        active={shown ? activeDiff : null}
       />
     </ErrorBoundary>
-  ) : (
-    <div className={styles.empty}>Open a project or terminal to see source control</div>
+  );
+
+  return (
+    <div className={styles.layers}>
+      {!root && <div className={styles.empty}>Open a project or terminal to see source control</div>}
+      <RecentLayers limit={KEPT_REPOS} activeId={root} className={styles.layer}>
+        {renderRepo}
+      </RecentLayers>
+    </div>
   );
 };
 

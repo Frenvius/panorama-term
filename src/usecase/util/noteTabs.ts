@@ -1,4 +1,4 @@
-import { stripFrontmatter } from '~/usecase/util/noteMeta';
+import { parseFrontField, stripFrontmatter } from '~/usecase/util/noteMeta';
 
 export interface NoteTab {
   name: string;
@@ -54,4 +54,9 @@ export const withTabText = (body: string, index: number, text: string): string =
   const tabs = splitTabs(body);
   if (index >= tabs.length) return body;
   return joinTabs(tabs.map((t, i) => (i === index ? { ...t, text } : t)));
+};
+
+export const activeNoteTabOf = (content: string | undefined): number => {
+  const name = parseFrontField(content, 'tab');
+  return Math.max(0, noteTabs(content).findIndex((tab) => tab.name === name));
 };

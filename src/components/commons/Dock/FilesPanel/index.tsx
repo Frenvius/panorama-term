@@ -7,6 +7,7 @@ import React from 'react';
 import { Search, Pencil, Columns2, FilePlus, FolderOpen, FolderPlus, ClipboardCopy } from 'lucide-react';
 
 import ScrollArea from '~/components/commons/ScrollArea';
+import RecentLayers from '~/components/commons/RecentLayers';
 import { revealPath } from '~/adapter/shell/shell.client';
 import ContextMenu from '~/components/commons/ContextMenu';
 import FileTree from '~/components/Canvas/Navigator/FileTree';
@@ -20,6 +21,8 @@ export interface FilesPanelProps {
   onOpenSplit?: (root: string, filePath: string) => void;
   onOpenFile: (root: string, filePath: string, opts?: { preview?: boolean }) => void;
 }
+
+const KEPT_TREES = 3;
 
 interface FileMenuState {
   x: number;
@@ -113,6 +116,14 @@ const FilesPanel = ({ root, onOpenFile, onOpenSplit }: FilesPanelProps) => {
     }
   ];
 
+  const renderTree = (treeRoot: string, shown: boolean) => (
+    <ScrollArea className={styles.body} onContextMenu={handleBlankContextMenu}>
+      <ErrorBoundary fallback={crashFallback}>
+        <FileTree root={treeRoot} query={needle} shown={shown} creating={shown ? creating : null} handlers={fileTreeHandlers} />
+      </ErrorBoundary>
+    </ScrollArea>
+  );
+
   return (
     <>
       <div className={styles.searchBar}>
@@ -122,15 +133,12 @@ const FilesPanel = ({ root, onOpenFile, onOpenSplit }: FilesPanelProps) => {
         </div>
       </div>
 
-      <ScrollArea className={styles.body} onContextMenu={handleBlankContextMenu}>
-        {root ? (
-          <ErrorBoundary fallback={crashFallback}>
-            <FileTree query={needle} creating={creating} key={root} root={root} handlers={fileTreeHandlers} />
-          </ErrorBoundary>
-        ) : (
-          <div className={styles.empty}>Open a project or terminal to browse files</div>
-        )}
-      </ScrollArea>
+      <div className={styles.layers}>
+        {!root && <div className={styles.empty}>Open a project or terminal to browse files</div>}
+        <RecentLayers limit={KEPT_TREES} activeId={root} className={styles.layer}>
+          {renderTree}
+        </RecentLayers>
+      </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu} items={buildFileMenuItems(menu.entry)} />}
     </>

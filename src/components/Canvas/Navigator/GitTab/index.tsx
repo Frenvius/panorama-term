@@ -63,6 +63,7 @@ import styles from './styles.module.scss';
 interface GitTabProps {
   root: string;
   query: string;
+  shown: boolean;
   active: string | null;
   onFiles: (files: string[]) => void;
   onOpenDiff: (repo: string, file: string, commit?: string) => void;
@@ -175,7 +176,7 @@ const rollbackText = (files: FileChange[]): string => {
   return gone > 0 ? `${base} ${pluralize(gone)} not in the last commit will be deleted.` : base;
 };
 
-const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTabProps) => {
+const GitTab = ({ root, query, shown, active, onFiles, onOpenDiff, onOpenFile }: GitTabProps) => {
   const listRef = React.useRef<HTMLDivElement>(null);
   const [view, setView] = React.useState<View>(savedView);
   const [repos, setRepos] = React.useState<RepoEntry[]>([]);
@@ -219,7 +220,7 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
   const snapshots = React.useRef<Record<string, StatusSnapshot>>({});
   const polling = React.useRef(false);
   const nextPoll = React.useRef(0);
-  const sentFiles = React.useRef<string[]>([]);
+  const sentFiles = React.useRef<string[] | null>([]);
   const rowsRef = React.useRef<Row[]>([]);
 
   const primary = repos[0]?.root ?? root;
@@ -323,11 +324,19 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
 
   React.useEffect(() => {
     const timer = window.setInterval(() => {
-      if (busy || pushing || polling.current || document.hidden || view !== 'changes' || Date.now() < nextPoll.current) return;
+      if (!shown || busy || pushing || polling.current || document.hidden || view !== 'changes' || Date.now() < nextPoll.current) return;
       fetchStatus(true);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [fetchStatus, busy, pushing, view]);
+  }, [fetchStatus, shown, busy, pushing, view]);
+
+  const fetchStatusRef = React.useRef(fetchStatus);
+  fetchStatusRef.current = fetchStatus;
+  const wasShown = React.useRef(shown);
+  React.useEffect(() => {
+    if (shown && !wasShown.current) fetchStatusRef.current(true);
+    wasShown.current = shown;
+  }, [shown]);
 
   const needle = query.trim().toLowerCase();
 
@@ -411,10 +420,14 @@ const GitTab = ({ root, query, active, onFiles, onOpenDiff, onOpenFile }: GitTab
   );
 
   React.useEffect(() => {
-    if (sameList(sentFiles.current, visible)) return;
+    if (!shown) {
+      sentFiles.current = null;
+      return;
+    }
+    if (sentFiles.current && sameList(sentFiles.current, visible)) return;
     sentFiles.current = visible;
     onFiles(visible);
-  }, [visible, onFiles]);
+  }, [shown, visible, onFiles]);
 
   React.useEffect(() => {
     if (!active) return;

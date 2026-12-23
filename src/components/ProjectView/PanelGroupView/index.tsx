@@ -31,20 +31,13 @@ import {
 } from 'lucide-react';
 
 import PanelToolbar from './PanelToolbar';
+import PanelContent from './PanelContent';
 import styles from './styles.module.scss';
-import FileEditor from '~/components/FileEditor';
-import OrchBoard from '~/components/Canvas/OrchBoard';
-import TasksTile from '~/components/Canvas/TasksTile';
-import DiffViewer from '~/components/DiffViewer';
 import { tileLabel } from '~/usecase/util/title';
-import { noteTabs } from '~/usecase/util/noteTabs';
 import { toFullPath } from '~/usecase/util/folderPath';
-import ChatTile from '~/components/Canvas/ChatTile';
-import NoteTile from '~/components/Canvas/NoteTile';
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
 import { revealPath } from '~/adapter/shell/shell.client';
 import { useTabDrag } from '~/usecase/hooks/useTabDrag';
-import { parseFrontField } from '~/usecase/util/noteMeta';
 import { reportAgent } from '~/usecase/util/tileActivity';
 import { registerTileRestart } from '~/usecase/util/tileRestart';
 import ContextMenu from '~/components/commons/ContextMenu';
@@ -52,8 +45,11 @@ import CrashNotice from '~/components/commons/CrashNotice';
 import GridTerminal from '~/components/Terminal/GridTerminal';
 import DormantTerminal from '~/components/Terminal/DormantTerminal';
 import ErrorBoundary from '~/components/commons/ErrorBoundary';
+import RecentLayers from '~/components/commons/RecentLayers';
+import CrossfadeLayer from '~/components/commons/CrossfadeLayer';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
-import { fitCells, TERM_ROW_PX } from '~/usecase/util/termGrid';
+import { activeNoteTabOf } from '~/usecase/util/noteTabs';
+import { fitCells, TERM_ROW_PX, PANEL_TOOLBAR_H } from '~/usecase/util/termGrid';
 import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
 import { useWindowCenterShift } from '~/usecase/hooks/useWindowCenterShift';
 import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
@@ -65,7 +61,7 @@ export interface PanelGroupViewProps {
   handlers: PanelGroupViewHandlers;
 }
 
-const EMBED_MODE = { embedded: true };
+const KEPT_PANELS = 6;
 const DEFAULT_RESTART: TerminalRestart = { key: 0 };
 
 const panelCrash = (retry: () => void) => <CrashNotice title="This panel hit an error" action="Reload panel" onAction={retry} />;
@@ -96,7 +92,7 @@ const renderTileTypeIcon = (tile: Tile, agentType: AgentType | null) => {
 
 const PanelGroupView = (props: PanelGroupViewProps) => {
   const { state, handlers } = props;
-  const { group, tileMap, isFocused, isMaximized, canCloseGroup, alerts, agents, draggingTab } = state;
+  const { group, tileMap, isShown, isFocused, isMaximized, canCloseGroup, alerts, agents, draggingTab } = state;
   const cellW = useTermCellWidth();
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
@@ -128,25 +124,6 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     return subscribeDirty(() => setDirtyTick((n) => n + 1));
   }, []);
 
-  React.useLayoutEffect(() => {
-    const el = bodyRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      setBodySize({ w: rect.width, h: rect.height });
-    }
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) {
-        setBodySize({ w: width, h: height });
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
   React.useEffect(() => {
     if (renamingTileId) renameInputRef.current?.select();
   }, [renamingTileId]);
@@ -168,26 +145,49 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     return groupTiles[0] ?? null;
   }, [group.activeTileId, group.tileIds, tileMap, groupTiles]);
 
+  const toolbarTile = activeTile?.type === 'orch' ? null : activeTile;
+  const missingToolbarRef = React.useRef(0);
+  missingToolbarRef.current = activeTile?.type === 'orch' ? PANEL_TOOLBAR_H : 0;
+
+  React.useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const applySize = (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return;
+      const h = height - missingToolbarRef.current;
+      setBodySize((prev) => (prev?.w === width && prev.h === h ? prev : { w: width, h }));
+    };
+    const rect = el.getBoundingClientRect();
+    applySize(rect.width, rect.height);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) applySize(entry.contentRect.width, entry.contentRect.height);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const isFocusedRef = React.useRef(isFocused);
   isFocusedRef.current = isFocused;
   const activeChatId = activeTile?.type === 'chat' ? activeTile.id : null;
   useWindowCenterShift(bodyRef, activeChatId !== null && (isMaximized || !canCloseGroup));
 
   React.useEffect(() => {
-    if (activeChatId && isFocusedRef.current) requestTileFocus(activeChatId);
-  }, [activeChatId]);
+    if (activeChatId && isShown && isFocusedRef.current) requestTileFocus(activeChatId);
+  }, [activeChatId, isShown]);
 
   const termTiles = React.useMemo(() => groupTiles.filter((t) => t.type === 'term' && !t.dormant), [groupTiles]);
+
+  const panelIds = groupTiles.filter((t) => t.type !== 'term').map((t) => t.id);
+  const hasUnsavedEdits = (id: string) => {
+    const tile = tileMap.get(id);
+    return tile?.type === 'editor' && Boolean(tile.filePath && isDirty(tile.filePath));
+  };
 
   const termCols = Math.max(20, fitCells(bodySize?.w ?? 0, 8, cellW));
   const termRows = Math.max(2, fitCells(bodySize?.h ?? 0, 10, TERM_ROW_PX));
 
-  const noteSections = activeTile?.type === 'note' ? noteTabs(activeTile.content) : [];
-  const activeNoteTabName = activeTile?.type === 'note' ? parseFrontField(activeTile.content, 'tab') : '';
-  const activeNoteTab = Math.max(
-    0,
-    noteSections.findIndex((s) => s.name === activeNoteTabName)
-  );
+  const activeNoteTab = activeTile?.type === 'note' ? activeNoteTabOf(activeTile.content) : 0;
 
   const focusGroup = () => {
     if (!isFocused) handlers.onFocusGroup(group.id);
@@ -395,22 +395,24 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
     onOpenRunOutput: handlers.onOpenRunOutput
   };
 
-  const onNoteChange = (tileId: string, content: string) => {
-    handlers.onPatchTile(tileId, { content });
-  };
-
-  const onNoteActivate = (tileId: string) => {
+  const activatePanel = (tileId: string) => {
     handlers.onActivateTile(tileId, group.id);
   };
 
-  const onChatPatch = (patch: Partial<Tile>) => {
-    if (activeTile) handlers.onPatchTile(activeTile.id, patch);
-  };
-
-  const openCodeTileInEditor = () => {
-    if (!activeTile || !activeTile.filePath) return;
-    const root = activeTile.cwd ?? '';
-    handlers.onOpenFile(root, toFullPath(root, activeTile.filePath));
+  const renderPanel = (tileId: string, active: boolean) => {
+    const tile = tileMap.get(tileId);
+    if (!tile) return null;
+    return (
+      <PanelContent
+        tile={tile}
+        handlers={handlers}
+        isFocused={isFocused}
+        visible={isShown && active}
+        onActivate={activatePanel}
+        chatControls={chatControls}
+        onDiff={onTermClaudeDiff(tileId)}
+      />
+    );
   };
 
   void dirtyTick;
@@ -542,12 +544,12 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
         </div>
       </div>
 
-      {activeTile && activeTile.type !== 'orch' && (
+      {toolbarTile && (
         <PanelToolbar
-          tile={activeTile}
+          tile={toolbarTile}
           noteTab={activeNoteTab}
-          agentType={agentTypes[activeTile.id] ?? null}
-          diff={diffs[activeTile.id] ?? null}
+          agentType={agentTypes[toolbarTile.id] ?? null}
+          diff={diffs[toolbarTile.id] ?? null}
           handlers={toolbarHandlers}
         />
       )}
@@ -558,7 +560,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
             const isTermActive = termTile.id === activeTile?.id;
             const runView = Boolean(termTile.runCwd);
             return (
-              <div key={termTile.id} className={styles.termSlot} data-active={isTermActive}>
+              <CrossfadeLayer key={termTile.id} active={isTermActive} className={`${styles.slot} ${styles.termSlot}`}>
                 <GridTerminal
                   sessionId={termTile.ptySessionId}
                   readOnly={runView}
@@ -571,84 +573,33 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
                   restart={restarts[termTile.id] ?? DEFAULT_RESTART}
                   elevated={false}
                   active={isFocused && isTermActive}
-                  visible={isTermActive}
+                  visible={isShown && isTermActive}
                   tileId={termTile.id}
                   cols={termCols}
                   rows={termRows}
                 />
-              </div>
+              </CrossfadeLayer>
             );
           })}
 
           {activeTile?.type === 'term' && activeTile.dormant && (
-            <div className={styles.contentSlot}>
+            <CrossfadeLayer active>
               <DormantTerminal
                 cwd={activeTile.cwd}
                 onStart={activateTab(activeTile.id)}
               />
-            </div>
+            </CrossfadeLayer>
           )}
 
-          {activeTile?.type === 'editor' && (
-            <div className={styles.contentSlot}>
-              <FileEditor path={activeTile.filePath ?? ''} active={isFocused} />
-            </div>
-          )}
-
-          {activeTile?.type === 'code' && (
-            <div className={styles.contentSlot}>
-              <DiffViewer
-                root={activeTile.cwd ?? ''}
-                file={activeTile.filePath ?? ''}
-                mode={EMBED_MODE}
-                handlers={{ onEditFile: openCodeTileInEditor }}
-              />
-            </div>
-          )}
-
-          {activeTile?.type === 'note' && (
-            <div className={styles.contentSlot}>
-              <NoteTile
-                tile={activeTile}
-                tab={activeNoteTab}
-                active={isFocused}
-                onChange={onNoteChange}
-                onActivate={onNoteActivate}
-                onEditor={handlers.onNoteEditor}
-              />
-            </div>
-          )}
-
-          {activeTile?.type === 'orch' && (
-            <div className={styles.contentSlot}>
-              <OrchBoard
-                runId={activeTile.runId ?? ''}
-                tileId={activeTile.id}
-                cwd={activeTile.cwd ?? ''}
-                onPatchOrchTile={(patch) => handlers.onPatchTile(activeTile.id, patch)}
-              />
-            </div>
-          )}
-
-          {activeTile?.type === 'chat' && (
-            <div className={styles.contentSlot}>
-              <ChatTile
-                key={activeTile.id}
-                tile={activeTile}
-                active={isFocused}
-                onActivate={onNoteActivate}
-                onPatchTile={onChatPatch}
-                onDiff={onTermClaudeDiff(activeTile.id)}
-                controlsRef={chatControls}
-              />
-            </div>
-          )}
-
-          {activeTile?.type === 'tasks' && (
-            <div className={styles.contentSlot}>
-              <TasksTile sourceId={activeTile.taskSource ?? ''} visible />
-            </div>
-          )}
+          <RecentLayers
+            limit={KEPT_PANELS}
+            openIds={panelIds}
+            className={styles.slot}
+            isPinned={hasUnsavedEdits}
+            activeId={activeTile && activeTile.type !== 'term' ? activeTile.id : null}
+          >
+            {renderPanel}
+          </RecentLayers>
 
           {!activeTile && (
             <div className={styles.emptyGroup}>

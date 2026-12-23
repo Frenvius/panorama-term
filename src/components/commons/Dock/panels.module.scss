@@ -45,6 +45,16 @@
   padding: 0 8px 8px;
 }
 
+.layers {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.layer:not([data-active='true']) {
+  background: var(--surface-2);
+}
+
 .empty {
   padding: 24px 8px;
   color: var(--text-dim);

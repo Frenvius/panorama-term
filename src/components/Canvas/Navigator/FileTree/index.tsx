@@ -25,16 +25,18 @@ interface NodeProps {
   depth: number;
   query: string;
   entry: DirEntry;
+  revision: number;
   expanded?: boolean;
   creating: Creating | null;
   handlers: FileTreeHandlers;
 }
 
-const Node = ({ entry, depth, query, expanded, creating, handlers }: NodeProps) => {
+const Node = ({ entry, depth, query, revision, expanded, creating, handlers }: NodeProps) => {
   const { onOpen, onMenu, onCreateEnd } = handlers;
   const [open, setOpen] = React.useState(Boolean(expanded));
   const [error, setError] = React.useState<string | null>(null);
   const [children, setChildren] = React.useState<DirEntry[] | null>(null);
+  const listedRevision = React.useRef(revision);
   const [limit, setLimit] = React.useState(CHILD_PAGE);
   const adding = creating?.parent === entry.path ? creating : null;
 
@@ -44,15 +46,17 @@ const Node = ({ entry, depth, query, expanded, creating, handlers }: NodeProps) 
   }, [adding]);
 
   React.useEffect(() => {
-    if (!open || children) return;
+    if (!open || (children && listedRevision.current === revision)) return;
     let alive = true;
     void readDir(entry.path).then((list) => {
-      if (alive) setChildren(list);
+      if (!alive) return;
+      listedRevision.current = revision;
+      setChildren(list);
     });
     return () => {
       alive = false;
     };
-  }, [open, children, entry.path]);
+  }, [open, children, revision, entry.path]);
 
   const toggle = () => {
     if (entry.dir) setOpen((v) => !v);
@@ -129,7 +133,15 @@ const Node = ({ entry, depth, query, expanded, creating, handlers }: NodeProps) 
       )}
       {open &&
         shown?.map((child) => (
-          <Node key={child.path} entry={child} depth={depth + 1} query={query} creating={creating} handlers={handlers} />
+          <Node
+            key={child.path}
+            entry={child}
+            query={query}
+            depth={depth + 1}
+            revision={revision}
+            creating={creating}
+            handlers={handlers}
+          />
         ))}
       {open && rest > 0 && (
         <div className={styles.more} style={{ paddingLeft: 24 + (depth + 1) * 14 }}>
@@ -146,15 +158,24 @@ const Node = ({ entry, depth, query, expanded, creating, handlers }: NodeProps) 
 interface FileTreeProps {
   root: string;
   query: string;
+  shown: boolean;
   creating: Creating | null;
   handlers: FileTreeHandlers;
 }
 
-const FileTree = ({ root, query, creating, handlers }: FileTreeProps) => {
+const FileTree = ({ root, query, shown, creating, handlers }: FileTreeProps) => {
   const name = root.split(/[\\/]/).filter(Boolean).pop() ?? root;
   const entry: DirEntry = { name, path: root, dir: true };
 
-  return <Node expanded entry={entry} depth={0} query={query} creating={creating} handlers={handlers} />;
+  const [revision, setRevision] = React.useState(0);
+  const wasShown = React.useRef(shown);
+
+  React.useEffect(() => {
+    if (shown && !wasShown.current) setRevision((n) => n + 1);
+    wasShown.current = shown;
+  }, [shown]);
+
+  return <Node expanded entry={entry} depth={0} query={query} revision={revision} creating={creating} handlers={handlers} />;
 };
 
 export default FileTree;

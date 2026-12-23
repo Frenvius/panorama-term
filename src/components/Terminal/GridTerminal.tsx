@@ -537,9 +537,10 @@ const GridTerminal = ({ tileId, sessionId, readOnly, cwd, cols, rows, active, vi
     if (ws && ws.readyState === WebSocket.OPEN) sendPtyResize(ws, cols, rows);
   }, [cols, rows]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     dirtyRef.current = true;
-  }, [visible]);
+    if (visible) draw();
+  }, [visible, draw]);
 
   React.useEffect(() => {
     const ws = wsRef.current;

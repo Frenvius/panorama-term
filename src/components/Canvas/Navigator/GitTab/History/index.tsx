@@ -203,6 +203,7 @@ const History = ({ root, active, onOpenDiff }: HistoryProps) => {
     if (!picked) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || isCapturing() || active) return;
+      if (rootRef.current?.closest('[inert]')) return;
       const focused = document.activeElement;
       if (focused && focused !== document.body && !rootRef.current?.contains(focused)) return;
       e.preventDefault();

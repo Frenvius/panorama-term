@@ -64,6 +64,7 @@ export interface InspectorSidebarHandlers {
 
 export interface PanelGroupViewState {
   group: PanelGroup;
+  isShown: boolean;
   isFocused: boolean;
   isMaximized: boolean;
   canCloseGroup: boolean;

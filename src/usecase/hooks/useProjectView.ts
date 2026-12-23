@@ -307,9 +307,8 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
 
   const tabScope = React.useSyncExternalStore(subscribeTabScope, getTabScope);
   const activeProject = projectView.activeProject;
-  const panelState: ProjectPanelState | null = activeProject
-    ? (projectView.byProject[tabScope === 'global' ? GLOBAL_PANEL : activeProject] ?? null)
-    : null;
+  const activePanelKey = activeProject && (tabScope === 'global' ? GLOBAL_PANEL : activeProject);
+  const panelState: ProjectPanelState | null = activePanelKey ? (projectView.byProject[activePanelKey] ?? null) : null;
 
   const activeTileId = React.useMemo(() => {
     if (panelState) {
@@ -1404,6 +1403,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     setProjectsOrder,
     reorderFrameGroups,
     panelState,
+    activePanelKey,
     activeTileId,
     focusGroup,
     activateTile,
