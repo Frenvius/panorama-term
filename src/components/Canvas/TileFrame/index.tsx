@@ -1092,4 +1092,19 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   );
 };
 
-export default TileFrame;
+const sameStatus = (a: TileStatus, b: TileStatus): boolean =>
+  a.live === b.live && a.active === b.active && a.hidden === b.hidden && a.visible === b.visible &&
+  a.selected === b.selected && a.fullscreen === b.fullscreen && a.alert === b.alert;
+
+const sameLink = (a: TileLink, b: TileLink): boolean =>
+  a.active === b.active &&
+  a.target?.id === b.target?.id && a.target?.name === b.target?.name &&
+  a.linkedTerms.length === b.linkedTerms.length &&
+  a.linkedTerms.every((t, i) => t.id === b.linkedTerms[i].id && t.name === b.linkedTerms[i].name);
+
+// The canvas re-renders on every click (active tile, selection, alerts). status and link are rebuilt
+// each time, so compare them by value: only the tiles whose state changed render again.
+export default React.memo(
+  TileFrame,
+  (a, b) => a.tile === b.tile && a.view === b.view && sameStatus(a.status, b.status) && sameLink(a.link, b.link)
+);

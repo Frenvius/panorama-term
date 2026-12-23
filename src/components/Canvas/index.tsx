@@ -26,6 +26,7 @@ import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import NoteToolbar from '~/components/Canvas/NoteToolbar';
 import ContextMenu from '~/components/commons/ContextMenu';
 import { useCanvas } from '~/usecase/hooks/useCanvas';
+import { useStableActions } from '~/usecase/hooks/useStableActions';
 import { useRemoteTiles, useRemoteWake, useRemoteTileChanges } from '~/usecase/hooks/useRemoteTiles';
 import { useBackdrop } from '~/usecase/hooks/useBackdrop';
 import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
@@ -610,7 +611,9 @@ const Canvas = () => {
       : undefined;
   const splitting = fsId !== null && activeEditorTab !== null;
   const fsWidth = splitting ? Math.min(Math.max(Math.round(areaW * fsSplit), FS_MIN), areaW - FS_MIN - FS_GAP) : areaW;
-  const fsBox: FsBox = { x: navInset - dockedLeft, y: 0, width: fsWidth, height: size.h - 72 };
+  const fsX = navInset - dockedLeft;
+  const fsH = size.h - 72;
+  const fsBox: FsBox = React.useMemo(() => ({ x: fsX, y: 0, width: fsWidth, height: fsH }), [fsX, fsWidth, fsH]);
   const benchOffset = { ['--bench-offset' as string]: splitting ? `${fsWidth + FS_GAP}px` : '0px' };
 
   const moveSplit = (clientX: number) => {
@@ -1295,52 +1298,56 @@ const Canvas = () => {
         (tile.y + inset) * view.k + view.y < size.h && (tile.y + tile.height - inset) * view.k + view.y > 0))
   });
 
-  const actions = React.useMemo(
-    () => ({
-      onSnap: snapTile,
-      onClose: requestCloseTile,
-      onSleep: sleepTile,
-      onWake: wakeTile,
-      onReveal: revealTilePath,
-      onLink: linkNoteTo,
-      onCwd: setTileCwd,
-      onMove: moveTile,
-      onRename: setTileTitle,
-      onResize: resizeTile,
-      onActivate: activateAndClear,
-      onCopyNote: copyNote,
-      onCopyPath: copyTilePath,
-      onPasteNote: pasteNote,
-      onNoteTitle: setNoteTitle,
-      onOscTitle: setTileOscTitle,
-      onDuplicate: duplicateTile,
-      onFocusTile: focusTile,
-      onTogglePin: togglePin,
-      onToggleRaw: toggleNoteRaw,
-      onToggleNotifyMute: toggleNotifyMute,
-      onMoveToSpace: moveTileToSpaceWrapper,
-      onPatchOrchTile: patchOrchTile,
-      onPatchChatTile: patchChatTile,
-      onNoteChange: setNoteContent,
-      onNoteEditor: registerEditor,
-      onAgentState: setAgentState,
-      onLinkDragStart: startLinkDrag,
-      onOpenRunOutput: addRunView,
-      onToggleSelect: toggleSelect,
-      onToggleFullscreen: toggleFs,
-      onCopyNoteSelection: copyNoteSelection,
-      unlinkTerm: unlinkTermFrom,
-      unlinkNote: unlinkNoteFrom
-    }),
-    [
-      snapTile, requestCloseTile, sleepTile, wakeTile, revealTilePath, linkNoteTo, setTileCwd, moveTile,
-      setTileTitle, resizeTile, activateAndClear, copyNote, copyTilePath, pasteNote,
-      setNoteTitle, setTileOscTitle, duplicateTile, focusTile, togglePin, toggleNoteRaw, toggleNotifyMute,
-      moveTileToSpaceWrapper, patchOrchTile, patchChatTile, setNoteContent, registerEditor, setAgentState,
-      startLinkDrag, addRunView, toggleSelect, toggleFs, copyNoteSelection,
-      unlinkTermFrom, unlinkNoteFrom
-    ]
-  );
+  // Stable for the whole canvas life: many handlers here are plain functions recreated on every
+  // render, and a new object would re-render every tile through the context on each click.
+  const actions = useStableActions({
+    onSnap: snapTile,
+    onClose: requestCloseTile,
+    onSleep: sleepTile,
+    onWake: wakeTile,
+    onReveal: revealTilePath,
+    onLink: linkNoteTo,
+    onCwd: setTileCwd,
+    onMove: moveTile,
+    onRename: setTileTitle,
+    onResize: resizeTile,
+    onActivate: activateAndClear,
+    onCopyNote: copyNote,
+    onCopyPath: copyTilePath,
+    onPasteNote: pasteNote,
+    onNoteTitle: setNoteTitle,
+    onOscTitle: setTileOscTitle,
+    onDuplicate: duplicateTile,
+    onFocusTile: focusTile,
+    onTogglePin: togglePin,
+    onToggleRaw: toggleNoteRaw,
+    onToggleNotifyMute: toggleNotifyMute,
+    onMoveToSpace: moveTileToSpaceWrapper,
+    onPatchOrchTile: patchOrchTile,
+    onPatchChatTile: patchChatTile,
+    onNoteChange: setNoteContent,
+    onNoteEditor: registerEditor,
+    onAgentState: setAgentState,
+    onLinkDragStart: startLinkDrag,
+    onOpenRunOutput: addRunView,
+    onToggleSelect: toggleSelect,
+    onToggleFullscreen: toggleFs,
+    onCopyNoteSelection: copyNoteSelection,
+    unlinkTerm: unlinkTermFrom,
+    unlinkNote: unlinkNoteFrom
+  });
+
+  // Reverse links and an id index, built once per tiles change instead of a scan per tile.
+  const { linkedBy, tileById } = React.useMemo(() => {
+    const terms = new Map<string, string[]>();
+    const notes = new Map<string, string[]>();
+    for (const x of tiles) {
+      const into = x.type === 'term' ? terms : x.type === 'note' ? notes : null;
+      if (!into) continue;
+      for (const id of x.linkedTo ?? []) into.set(id, [...(into.get(id) ?? []), x.id]);
+    }
+    return { linkedBy: { terms, notes }, tileById: new Map(tiles.map((x) => [x.id, x])) };
+  }, [tiles]);
 
   const tileHostValue = React.useMemo(
     () => ({ fsBox, spaces, exiting: fsExit, actions, activeSpaceId, boards }),
@@ -1444,20 +1451,15 @@ const Canvas = () => {
               t.type === 'note'
                 ? (t.linkedTo ?? [])
                 : t.type === 'term' && !t.runCwd
-                  ? [
-                      ...new Set([
-                        ...(t.linkedTo ?? []),
-                        ...tiles.filter((x) => x.type === 'term' && (x.linkedTo ?? []).includes(t.id)).map((x) => x.id)
-                      ])
-                    ]
+                  ? [...new Set([...(t.linkedTo ?? []), ...(linkedBy.terms.get(t.id) ?? [])])]
                   : t.type === 'chat'
-                    ? tiles.filter((x) => x.type === 'note' && (x.linkedTo ?? []).includes(t.id)).map((x) => x.id)
+                    ? (linkedBy.notes.get(t.id) ?? [])
                     : [];
             const linkActive = t.type === 'note' && linkedIds.some((id) => id === activeTile || selected.has(id));
             const cand = t.type === 'note' ? adjacentTerm(t, tiles) : null;
             const linkCand = cand && !linkedIds.includes(cand.id) ? cand : null;
             const linkedTerms = linkedIds
-              .map((id) => tiles.find((x) => x.id === id))
+              .map((id) => tileById.get(id))
               .filter((x): x is (typeof tiles)[number] => Boolean(x))
               .map((term) => ({ id: term.id, name: termName(term) }));
             return (
