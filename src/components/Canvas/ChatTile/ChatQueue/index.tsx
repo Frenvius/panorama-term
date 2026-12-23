@@ -64,9 +64,9 @@ const ChatQueue = ({ queue, onEdit, onRemove, onSteer }: ChatQueueProps) => {
 
   return (
     <ScrollArea className={styles.queue}>
-      {queue.map((item) =>
+      {queue.map((item, index) =>
         item.id === editingId ? (
-          <div key={item.id} className={styles.editRow}>
+          <div key={item.id} className={`${styles.entry} ${styles.editRow}`}>
             <textarea
               ref={editRef}
               className={styles.editInput}
@@ -78,7 +78,8 @@ const ChatQueue = ({ queue, onEdit, onRemove, onSteer }: ChatQueueProps) => {
             />
           </div>
         ) : (
-          <div key={item.id} className={styles.row}>
+          <div key={item.id} className={`${styles.entry} ${styles.row}`}>
+            {queue.length > 1 && <span className={styles.order}>{index + 1}</span>}
             <span className={styles.text}>{item.text}</span>
             <span className={styles.actions}>
               <button
