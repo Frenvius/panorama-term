@@ -61,9 +61,9 @@
   z-index: 100;
   min-width: 240px;
   padding: 12px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 6px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 
@@ -117,7 +117,7 @@
 .breakdownCoverage {
   margin-top: 4px;
   padding-top: 8px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
   color: var(--text-dim);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -172,9 +172,9 @@
   min-width: 200px;
   max-width: 320px;
   padding: 4px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 6px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 
@@ -236,7 +236,7 @@
 .switcherDivider {
   margin: 4px 0;
   border: none;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
 }
 
 .newBoardBtn,
@@ -263,7 +263,8 @@
 .archivedBadge {
   flex: none;
   padding: 2px 6px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
+  background: var(--control-fill);
   border-radius: 4px;
   color: var(--text-dim);
   font-size: 10px;
@@ -362,7 +363,7 @@
 
 .coordinatorBanner {
   padding: 4px 16px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
   color: #f59e0b;
   font-size: 11px;
   background: rgba(245, 158, 11, 0.12);
@@ -370,7 +371,7 @@
 
 .headerError {
   padding: 4px 12px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
   color: var(--danger);
   font-size: 11px;
   background: var(--hover-1);

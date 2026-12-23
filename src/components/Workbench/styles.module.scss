@@ -8,7 +8,7 @@
   display: flex;
   overflow: hidden;
   flex-direction: column;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-island);
   border-radius: 8px;
   background: var(--surface-3);
   box-shadow: var(--shadow-pop);
@@ -49,7 +49,7 @@
   display: flex;
   padding: 0 calc(8px + var(--corner-right, 0px)) 0 calc(8px + var(--bench-corner-left, 0px));
   align-items: center;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .tabs {

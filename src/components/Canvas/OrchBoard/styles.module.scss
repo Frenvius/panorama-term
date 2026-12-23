@@ -126,17 +126,17 @@
   justify-content: center;
   gap: 4px;
   height: 56px;
-  border: 1px dashed var(--border-2);
+  border: 1px dashed var(--line-control);
   border-radius: 6px;
   cursor: pointer;
   color: var(--text-dim);
   font-size: 11.5px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
     color: var(--text-1);
-    background: var(--hover-1);
+    background: var(--hover-3);
   }
 }
 
@@ -168,17 +168,17 @@
   height: 28px;
   margin: 0 16px;
   padding: 0 12px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 5px;
   cursor: pointer;
   color: var(--text-muted);
   font-size: 12px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
     color: var(--text-1);
-    background: var(--hover-1);
+    background: var(--hover-3);
   }
 }
 
@@ -212,15 +212,15 @@
 .newBoardBtn {
   height: 32px;
   padding: 0 16px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
   font-size: 12.5px;
   cursor: pointer;
   color: var(--text-1);
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
-    background: var(--hover-1);
+    border-color: var(--line-control-active);
+    background: var(--hover-3);
   }
 }

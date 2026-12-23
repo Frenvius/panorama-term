@@ -152,7 +152,7 @@
   }
 
   &[data-active='true'] {
-    background: var(--hover-3);
+    background: var(--selected-fill);
   }
 }
 
@@ -212,7 +212,7 @@
   flex-direction: column;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
 }
 
 .commitBar {
@@ -264,9 +264,9 @@
   margin-bottom: 4px;
   padding: 4px;
   overflow-y: auto;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 8px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
 }
 
@@ -305,17 +305,17 @@
 .message {
   min-height: 96px;
   padding: 8px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-field);
   outline: none;
   resize: vertical;
   color: var(--text-strong);
   border-radius: 6px;
   font-size: 12px;
   font-family: inherit;
-  background: var(--surface-1);
+  background: var(--field-fill);
 
   &:focus {
-    border-color: var(--border-3);
+    border-color: var(--line-field-active);
   }
 
   &::placeholder {
@@ -388,17 +388,17 @@
   height: 28px;
   flex: none;
   padding: 0 12px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
   border-radius: 6px;
   font-size: 12px;
   white-space: nowrap;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
-    background: var(--hover-1);
+    border-color: var(--line-control-active);
+    background: var(--hover-3);
   }
 
   &:disabled {
@@ -418,16 +418,16 @@
 .dlgBtn {
   height: 30px;
   padding: 0 14px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
   border-radius: 6px;
   font-size: 12px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
-    background: var(--hover-1);
+    border-color: var(--line-control-active);
+    background: var(--hover-3);
   }
 
   &:disabled {

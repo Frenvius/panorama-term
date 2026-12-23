@@ -8,7 +8,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-island);
   border-radius: 8px;
   background: var(--surface-3);
   box-shadow: var(--shadow-pop);
@@ -56,7 +56,7 @@
   height: 34px;
   flex: none;
   padding: 0 8px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 
   > svg {
     flex: none;
@@ -120,7 +120,7 @@
   height: 32px;
   flex: none;
   padding: 0 8px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .tool {
@@ -206,7 +206,7 @@
   gap: 8px;
   align-items: center;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--border-2);
+  border-bottom: 1px solid var(--line-divider);
   color: var(--text-1);
   background: var(--surface-2);
   font-size: 11.5px;

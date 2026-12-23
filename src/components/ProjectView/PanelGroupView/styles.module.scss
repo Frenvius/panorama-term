@@ -8,13 +8,13 @@
   min-height: 0;
   overflow: hidden;
   background: var(--surface-2);
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-island);
   border-radius: 8px;
   box-shadow: var(--shadow-island);
 }
 
 .focused {
-  border-color: var(--border-3);
+  border-color: var(--line-island-active);
 }
 
 .tabBar {
@@ -26,7 +26,7 @@
   padding: 0 calc(6px + var(--corner-right, 0px)) 0 calc(6px + var(--corner-left, 0px));
   user-select: none;
   background: transparent;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .tabList {
@@ -85,12 +85,26 @@
 
 .tabActive {
   color: var(--text-strong);
-  background: var(--hover-2);
-  border-color: var(--border-2);
+  background: var(--selected-fill);
 
   .tabClose {
     opacity: 0.7;
   }
+}
+
+.panelGroup:not(.focused) .tabActive {
+  color: var(--text-muted);
+  background: var(--hover-soft);
+}
+
+.tab:not(.tabActive, :hover) + .tab:not(.tabActive, :hover)::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 1px;
+  background: var(--border-2);
 }
 
 .tabDragOver {
@@ -237,7 +251,7 @@
   padding: 0 8px;
   user-select: none;
   background: transparent;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .noteToolbar {
@@ -290,7 +304,7 @@
   font-family: var(--font-mono);
   cursor: pointer;
   background: var(--surface-3);
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
 
   &:hover {
@@ -338,7 +352,7 @@
   &:hover {
     color: var(--text-1);
     background: var(--hover-2);
-    border-color: var(--border-1);
+    border-color: var(--line-control);
   }
 
   &[data-operation='true'] {
@@ -445,7 +459,7 @@
   font-family: inherit;
   cursor: pointer;
   background: var(--surface-3);
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
 
   &:hover:not(:disabled) {
@@ -647,13 +661,13 @@
   font-size: 12px;
   font-family: inherit;
   cursor: pointer;
-  background: var(--surface-2);
-  border: 1px solid var(--border-2);
+  background: var(--surface-3);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
 
   &:hover {
     background: var(--hover-2);
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
   }
 }
 

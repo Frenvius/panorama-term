@@ -13,7 +13,7 @@
   transition: background 0.1s ease;
 
   & + & {
-    border-top: 1px solid var(--border-1);
+    border-top: 1px solid var(--line-divider);
   }
 
   &:hover {
@@ -58,7 +58,7 @@
 
 .form {
   padding: 16px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
   background: var(--hover-soft);
 }
 
@@ -101,16 +101,17 @@
 
 .effortToggle {
   padding: 4px 8px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 5px;
-  background: var(--surface-1);
+  background: var(--control-fill);
   color: var(--text-1);
   font-size: 12px;
   cursor: pointer;
   transition: border-color 0.12s ease;
 
   &:hover {
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
+    background: var(--surface-3);
   }
 
   &:focus-visible {

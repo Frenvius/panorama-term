@@ -5,9 +5,9 @@
   width: 320px;
   flex-direction: column;
   padding: 4px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-popup);
   border-radius: 8px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
   animation: menu-in 0.11s ease-out both;
 }
@@ -46,7 +46,7 @@
   height: 28px;
   padding: 0 7px;
   margin-bottom: 2px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .searchInput {

@@ -27,7 +27,7 @@
   height: 520px;
   max-height: calc(100vh - 64px);
   flex-direction: column;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 10px;
   background: var(--surface-2);
   box-shadow: var(--shadow-modal);
@@ -58,7 +58,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 8px 8px 16px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .title {
@@ -122,7 +122,7 @@
   align-items: center;
   gap: 16px;
   padding: 12px 16px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
 }
 
 .summary {
@@ -175,7 +175,8 @@
   kbd {
     margin-right: 4px;
     padding: 0 4px;
-    border: 1px solid var(--border-2);
+    border: 1px solid var(--line-control);
+    background: var(--control-fill);
     font-family: inherit;
     font-size: 10.5px;
     border-radius: 4px;
@@ -186,21 +187,21 @@
   height: 32px;
   flex: none;
   padding: 0 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border-2));
+  border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-strong);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 22%, var(--surface-1));
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
   transition:
     background 0.12s ease,
     border-color 0.12s ease;
 
   &:hover:not(:disabled) {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 32%, var(--surface-1));
+    background: color-mix(in srgb, var(--accent) 32%, var(--surface-2));
   }
 
   &:focus-visible {

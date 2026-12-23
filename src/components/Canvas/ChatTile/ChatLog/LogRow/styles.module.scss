@@ -490,7 +490,7 @@
 .feedbackInput {
   background: none;
   border: none;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
   padding: 2px 4px;
   font: inherit;
   font-size: 12px;
@@ -519,8 +519,8 @@
   margin: 2px 0;
   padding: 6px 8px;
   border-radius: 4px;
-  border: 1px solid var(--border-1);
-  background: var(--surface-2);
+  border: 1px solid var(--line-control);
+  background: var(--surface-3);
   display: flex;
   flex-direction: column;
   gap: 4px;

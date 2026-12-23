@@ -27,9 +27,9 @@
   height: fit-content;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 10px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-modal);
   animation: pop-in 0.14s ease-out both;
 }
@@ -50,7 +50,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .searchIcon {
@@ -98,14 +98,15 @@
   display: flex;
   gap: 16px;
   padding: 8px 16px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
   color: var(--text-muted);
   font-size: 11px;
 
   kbd {
     margin-right: 4px;
     padding: 0 4px;
-    border: 1px solid var(--border-2);
+    border: 1px solid var(--line-control);
+    background: var(--control-fill);
     border-radius: 4px;
     font-family: inherit;
     font-size: 10.5px;

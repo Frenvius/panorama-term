@@ -11,7 +11,7 @@
   user-select: none;
 
   &[data-side='orig'] {
-    border-left: 1px solid var(--border-1);
+    border-left: 1px solid var(--line-divider);
     text-align: right;
 
     .row {
@@ -20,7 +20,7 @@
   }
 
   &[data-side='mod'] {
-    border-right: 1px solid var(--border-1);
+    border-right: 1px solid var(--line-divider);
     text-align: left;
 
     .row {

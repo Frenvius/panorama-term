@@ -6,9 +6,9 @@
   gap: 1px;
   min-width: 168px;
   padding: 4px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-popup);
   border-radius: 8px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
   transform-origin: top left;
   animation: menu-in 0.11s ease-out both;

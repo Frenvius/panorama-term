@@ -24,7 +24,7 @@
   gap: 2px;
   padding: 4px 0;
   margin-top: 2px;
-  border-top: 1px solid var(--border-2);
+  border-top: 1px solid var(--line-divider);
   user-select: none;
 }
 
@@ -94,7 +94,7 @@
   word-break: break-all;
   user-select: text;
   background: var(--hover-1);
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
 }
 

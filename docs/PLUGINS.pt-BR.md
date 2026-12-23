@@ -88,7 +88,7 @@ que muda. **Settings → Appearance** mostra a escolha do tema escuro e do claro
 que um plugin traz algum; *System* alterna entre os dois. Se o plugin for desligado ou
 removido, o Panorama volta para o próprio tema.
 
-Cores que um tema pode definir: `surface-1..3`, `border-1..3`, `text-1`, `text-strong`,
+Cores que um tema pode definir: `surface-1..3`, `surface-popup`, `border-1..3`, as cores de linha abaixo, `text-1`, `text-strong`,
 `text-muted`, `text-dim`, `accent`, `danger`, `run-glyph`, `run-fill`, `run-on-fill`,
 `stop-fill`, `stop-on-fill`, `fill-hover`, `fill-press`, `hover-1..3`, `hover-soft`,
 `pill-bg`, `minimap-bg`, `note-surface`, `note-ink`, `shadow-island`, `shadow-tile`, `shadow-pop`, `shadow-modal`,
@@ -96,6 +96,33 @@ e as cores de código `shiki-foreground`, `shiki-token-comment`, `shiki-token-pu
 `shiki-token-link`, `shiki-token-keyword`, `shiki-token-string`,
 `shiki-token-string-expression`, `shiki-token-constant`, `shiki-token-parameter`,
 `shiki-token-function`. Qualquer outro nome torna o manifesto inválido.
+
+### Bordas
+
+Os temas embutidos só desenham linhas bem finas nos painéis e menus. Um tema que define qualquer uma das
+cores `border-1..3` recebe contornos completos em tudo, sem mais nada a fazer:
+
+```json
+"colors": { "border-1": "#262e3d", "border-2": "#2f384a", "border-3": "#3c485f" }
+```
+
+Para escolher onde as linhas aparecem, defina por função. Estes valores vencem os de
+cima, e `transparent` esconde a linha:
+
+| Nome | Desenha | Com `border-1..3` definido |
+| --- | --- | --- |
+| `line-island` | o contorno do canvas, dos painéis e dos tiles | `border-1` |
+| `line-island-active` | o contorno do painel em foco | `border-3` |
+| `line-divider` | linhas sob cabeçalhos e entre itens | `border-1` |
+| `line-control` | o contorno de botões e chips | `border-2` |
+| `line-control-active` | esse contorno com o mouse em cima | `border-3` |
+| `line-field` | o contorno dos campos de texto e dos seletores de aba | `border-2` |
+| `line-field-active` | esse contorno durante a digitação | `border-3` |
+| `line-popup` | o contorno de menus, diálogos e tooltips | `border-2` |
+| `control-fill` | o preenchimento dos botões que dependem dele para aparecer | `transparent` |
+| `field-fill` | o preenchimento dos campos de texto e dos seletores de aba | `surface-1`, igual a sem elas |
+
+Por exemplo, para marcar só o contorno dos painéis: `"colors": { "line-island": "#2f384a" }`.
 
 Mais três valores definem o quanto do canvas aparece através dos tiles: `tile-alpha`
 (corpo do tile, `30%` a `100%`, padrão `62%`), `tile-chrome-alpha` (cabeçalho do tile,

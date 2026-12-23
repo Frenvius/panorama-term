@@ -2,6 +2,7 @@ import type { PluginChoice, PluginManifest, PluginTheme, ThemeKind } from '~/dom
 
 import { readFileBytes } from '~/adapter/fs/fs.client';
 import { getSetting, setSetting } from '~/adapter/settings/settings.client';
+import { withBorderLines } from '~/usecase/util/pluginTheme';
 import { enabledPlugins, getPluginsState, PLUGINS_EVENT } from '~/usecase/service/plugins.service';
 
 export type ThemePref = 'system' | 'dark' | 'light';
@@ -143,7 +144,7 @@ export const applyTheme = (pref: ThemePref): void => {
 
   const p = resolved === 'light' ? LIGHT : DARK;
   document.documentElement.dataset.theme = resolved;
-  paint(theme?.colors ?? {});
+  paint(withBorderLines(theme?.colors ?? {}));
   termTheme.bg = p.bg;
   termTheme.fg = theme?.terminal.foreground ?? p.fg;
   termTheme.cursor = theme?.terminal.cursor ?? p.cursor;

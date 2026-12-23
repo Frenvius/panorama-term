@@ -16,8 +16,8 @@
   flex-direction: column;
   gap: 4px;
   padding: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-2);
+  background: var(--surface-popup);
+  border: 1px solid var(--line-popup);
   border-radius: 8px;
   box-shadow: var(--shadow-modal);
 }
@@ -39,8 +39,8 @@
   flex: 1;
   min-width: 0;
   padding: 4px 8px;
-  background: none;
-  border: 1px solid var(--border-1);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   outline: none;
   font: inherit;
@@ -58,8 +58,8 @@
 
 .scope {
   padding: 2px 8px;
-  background: none;
-  border: 1px solid var(--border-1);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   font: inherit;
   font-size: 11px;
@@ -68,7 +68,7 @@
 
   &:hover {
     color: var(--text-1);
-    background: var(--hover-1);
+    background: var(--hover-3);
   }
 }
 

@@ -26,6 +26,7 @@ import {
   deriveProjects
 } from '~/usecase/util/projects';
 import { moveFrameOrder } from '~/usecase/util/projectOrder';
+import { clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '~/usecase/util/dockLayout';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { isHeadlessTile } from '~/usecase/util/headlessTile';
@@ -77,12 +78,6 @@ const ownedBy = (tiles: Tile[], frames: Frame[], projects: string[], project: st
 const CLOSED_KEY = 'panorama:closedTiles';
 const CLOSED_MAX = 20;
 
-const DEFAULT_LEFT_WIDTH = 240;
-const DEFAULT_RIGHT_WIDTH = 300;
-const MIN_LEFT_WIDTH = 180;
-const MAX_LEFT_WIDTH = 420;
-const MIN_RIGHT_WIDTH = 220;
-const MAX_RIGHT_WIDTH = 560;
 
 const EMPTY: RuntimeCanvas = { tiles: [], frames: [], view: { x: 0, y: 0, k: 1 } };
 
@@ -1394,9 +1389,9 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
   }, []);
 
   const leftOpen = projectView.leftOpen ?? true;
-  const leftWidth = projectView.leftWidth ?? DEFAULT_LEFT_WIDTH;
+  const leftWidth = projectView.leftWidth ?? DEFAULT_SIDEBAR_WIDTH.left;
   const rightOpen = projectView.rightOpen ?? true;
-  const rightWidth = projectView.rightWidth ?? DEFAULT_RIGHT_WIDTH;
+  const rightWidth = projectView.rightWidth ?? DEFAULT_SIDEBAR_WIDTH.right;
 
   const setLeftOpen = React.useCallback((open: boolean) => {
     setProjectView((prev) => {
@@ -1408,9 +1403,9 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
   }, []);
 
   const setLeftWidth = React.useCallback((width: number) => {
-    const clamped = Math.max(MIN_LEFT_WIDTH, Math.min(MAX_LEFT_WIDTH, Math.round(width)));
+    const clamped = clampSidebarWidth('left', width);
     setProjectView((prev) => {
-      if ((prev.leftWidth ?? DEFAULT_LEFT_WIDTH) === clamped) return prev;
+      if ((prev.leftWidth ?? DEFAULT_SIDEBAR_WIDTH.left) === clamped) return prev;
       const next = { ...prev, leftWidth: clamped };
       projectViewRef.current = next;
       return next;
@@ -1427,9 +1422,9 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
   }, []);
 
   const setRightWidth = React.useCallback((width: number) => {
-    const clamped = Math.max(MIN_RIGHT_WIDTH, Math.min(MAX_RIGHT_WIDTH, Math.round(width)));
+    const clamped = clampSidebarWidth('right', width);
     setProjectView((prev) => {
-      if ((prev.rightWidth ?? DEFAULT_RIGHT_WIDTH) === clamped) return prev;
+      if ((prev.rightWidth ?? DEFAULT_SIDEBAR_WIDTH.right) === clamped) return prev;
       const next = { ...prev, rightWidth: clamped };
       projectViewRef.current = next;
       return next;

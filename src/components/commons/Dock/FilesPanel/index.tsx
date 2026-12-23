@@ -1,3 +1,4 @@
+import { isRemote } from '~/adapter/transport';
 import type { DirEntry } from '~/adapter/fs/fs.client';
 import type { Creating } from '~/components/Canvas/Navigator/FileTree';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
@@ -12,11 +13,12 @@ import FileTree from '~/components/Canvas/Navigator/FileTree';
 import CrashNotice from '~/components/commons/CrashNotice';
 import ErrorBoundary from '~/components/commons/ErrorBoundary';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
-import styles from '~/components/ProjectView/panels.module.scss';
+import styles from '~/components/commons/Dock/panels.module.scss';
 
 export interface FilesPanelProps {
-  activeProject: string | null;
-  onOpenFile: (root: string, filePath: string, opts?: { preview?: boolean; sideSplit?: boolean }) => void;
+  root: string | null;
+  onOpenSplit?: (root: string, filePath: string) => void;
+  onOpenFile: (root: string, filePath: string, opts?: { preview?: boolean }) => void;
 }
 
 interface FileMenuState {
@@ -29,7 +31,7 @@ const crashFallback = (retry: () => void) => (
   <CrashNotice title="Files panel hit an error" action="Reload panel" onAction={retry} />
 );
 
-const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
+const FilesPanel = ({ root, onOpenFile, onOpenSplit }: FilesPanelProps) => {
   const [query, setQuery] = React.useState('');
   const [menu, setMenu] = React.useState<FileMenuState | null>(null);
   const [creating, setCreating] = React.useState<Creating | null>(null);
@@ -39,7 +41,7 @@ const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
   const handleQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value);
 
   const handleOpenFile = (filePath: string, preview = false) => {
-    if (activeProject) onOpenFile(activeProject, filePath, { preview });
+    if (root) onOpenFile(root, filePath, { preview });
   };
 
   const handleFileContextMenu = (e: React.MouseEvent, entry: DirEntry) => {
@@ -49,8 +51,8 @@ const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
 
   const handleBlankContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!activeProject || e.target !== e.currentTarget) return;
-    setMenu({ x: e.clientX, y: e.clientY, entry: { name: '', path: activeProject, dir: true } });
+    if (!root || e.target !== e.currentTarget) return;
+    setMenu({ x: e.clientX, y: e.clientY, entry: { name: '', path: root, dir: true } });
   };
 
   const startCreate = (entry: DirEntry, dir: boolean) => {
@@ -88,17 +90,20 @@ const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
       disabled: entry.dir,
       onSelect: () => handleOpenFile(entry.path, false)
     },
-    {
-      label: 'Open in split',
-      icon: <Columns2 size={15} strokeWidth={1.75} />,
-      disabled: entry.dir || !activeProject,
-      onSelect: () => {
-        if (activeProject) onOpenFile(activeProject, entry.path, { sideSplit: true });
-      }
-    },
+    ...(root && onOpenSplit
+      ? [
+          {
+            label: 'Open in split',
+            icon: <Columns2 size={15} strokeWidth={1.75} />,
+            disabled: entry.dir,
+            onSelect: () => onOpenSplit(root, entry.path)
+          }
+        ]
+      : []),
     {
       label: 'Reveal in explorer',
       icon: <FolderOpen size={15} strokeWidth={1.75} />,
+      disabled: isRemote(),
       onSelect: () => revealPath(entry.path)
     },
     {
@@ -118,12 +123,12 @@ const FilesPanel = ({ activeProject, onOpenFile }: FilesPanelProps) => {
       </div>
 
       <ScrollArea className={styles.body} onContextMenu={handleBlankContextMenu}>
-        {activeProject ? (
+        {root ? (
           <ErrorBoundary fallback={crashFallback}>
-            <FileTree query={needle} creating={creating} key={activeProject} root={activeProject} handlers={fileTreeHandlers} />
+            <FileTree query={needle} creating={creating} key={root} root={root} handlers={fileTreeHandlers} />
           </ErrorBoundary>
         ) : (
-          <div className={styles.empty}>Select a project to browse files</div>
+          <div className={styles.empty}>Open a project or terminal to browse files</div>
         )}
       </ScrollArea>
 

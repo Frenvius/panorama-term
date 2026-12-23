@@ -5,14 +5,15 @@
   gap: 8px;
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
   cursor: default;
   background: var(--surface-3);
   transition: border-color 0.12s ease, background-color 0.12s ease;
 
   &:hover {
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
+    background: var(--hover-2);
   }
 
   &[data-clickable] {
@@ -98,7 +99,7 @@
   min-height: 18px;
   margin-bottom: -4px;
   padding-top: 4px;
-  border-top: 1px solid var(--border-2);
+  border-top: 1px solid var(--line-divider);
 }
 
 .cardMeta {

@@ -15,17 +15,17 @@ import React from 'react';
 
 import styles from './styles.module.scss';
 import HomeView from './HomeView';
-import GitPanel from './GitPanel';
-import DockerPanel from './DockerPanel';
-import FilesPanel from './FilesPanel';
-import NotesPanel from './NotesPanel';
-import DockSidebar from './DockSidebar';
 import SidebarSlot from './SidebarSlot';
 import SidebarReveal from './SidebarReveal';
 import PanelSplitTree from './PanelSplitTree';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import AddProjectModal from './AddProjectModal';
 import Toasts from '~/components/commons/Toasts';
+import Sidebar from '~/components/commons/Dock/Sidebar';
+import GitPanel from '~/components/commons/Dock/GitPanel';
+import FilesPanel from '~/components/commons/Dock/FilesPanel';
+import NotesPanel from '~/components/commons/Dock/NotesPanel';
+import DockerPanel from '~/components/commons/Dock/DockerPanel';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import { fileKey } from '~/usecase/util/fileTree';
 import { onRefDiff } from '~/usecase/util/refDiff';
@@ -890,6 +890,12 @@ const ProjectView = () => {
   const handleLeftClose = React.useCallback(() => setLeftOpen(false), [setLeftOpen]);
   const handleRightClose = React.useCallback(() => setRightOpen(false), [setRightOpen]);
 
+  const openPanelDiff = React.useCallback((root: string, file: string) => openDiff(root, file), [openDiff]);
+  const openFileInSplit = React.useCallback(
+    (root: string, file: string) => openFile(root, file, { sideSplit: true }),
+    [openFile]
+  );
+
   const renderPanel = React.useCallback(
     (id: PanelId): React.ReactNode => {
       switch (id) {
@@ -906,14 +912,14 @@ const ProjectView = () => {
             />
           );
         case 'files':
-          return <FilesPanel activeProject={inspectorProject} onOpenFile={openFile} />;
+          return <FilesPanel root={inspectorProject} onOpenFile={openFile} onOpenSplit={openFileInSplit} />;
         case 'git':
           return (
             <GitPanel
               activeDiff={activeDiff}
               root={gitRoot}
               onDiffFiles={setDiffFiles}
-              onOpenDiff={openDiff}
+              onOpenDiff={openPanelDiff}
               onOpenFile={openFile}
             />
           );
@@ -948,7 +954,8 @@ const ProjectView = () => {
       openFile,
       activeDiff,
       setDiffFiles,
-      openDiff,
+      openPanelDiff,
+      openFileInSplit,
       projectNotes,
       handleInspectorNewNote,
       requestCloseTile,
@@ -964,7 +971,7 @@ const ProjectView = () => {
         <div className={styles.body}>
           {leftHasVisible && (
             <SidebarSlot side="left" open={leftOpen} centerRef={centerRef}>
-              <DockSidebar
+              <Sidebar
                 side="left"
                 mode="project"
                 width={leftWidth}
@@ -1003,7 +1010,7 @@ const ProjectView = () => {
 
           {rightHasVisible && (
             <SidebarSlot side="right" open={rightOpen} centerRef={centerRef}>
-              <DockSidebar
+              <Sidebar
                 side="right"
                 mode="project"
                 width={rightWidth}

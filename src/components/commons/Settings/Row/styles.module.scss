@@ -7,7 +7,7 @@
   min-height: 48px;
 
   & + & {
-    border-top: 1px solid var(--border-1);
+    border-top: 1px solid var(--line-divider);
   }
 
   &.disabled {

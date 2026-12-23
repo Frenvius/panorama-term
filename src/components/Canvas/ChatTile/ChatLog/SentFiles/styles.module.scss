@@ -28,7 +28,7 @@
   color: var(--text-muted);
   font: inherit;
   background: var(--hover-1);
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   cursor: pointer;
 
@@ -52,6 +52,6 @@
   max-width: 240px;
   max-height: 240px;
   border-radius: 4px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
   object-fit: contain;
 }

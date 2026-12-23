@@ -3,7 +3,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .workerRow {
@@ -15,12 +15,12 @@
 .workerChip {
   flex: 1;
   padding: 4px 8px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 5px;
   color: var(--text-1);
   font-size: 12px;
   font-family: var(--font-mono, monospace);
-  background: var(--surface-1);
+  background: var(--control-fill);
 }
 
 .effortSelect {
@@ -89,7 +89,7 @@
 
 .chainCaption {
   padding: 8px 16px 16px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
   color: var(--text-dim);
   font-size: 12px;
 }

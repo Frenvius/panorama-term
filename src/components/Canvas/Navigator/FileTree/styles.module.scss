@@ -70,13 +70,13 @@
   flex: 1;
   height: 18px;
   padding: 0 4px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   outline: none;
   color: var(--text-strong);
   font-size: 13px;
   font-family: inherit;
-  background: transparent;
+  background: var(--control-fill);
 
   &:focus {
     border-color: var(--text-muted);

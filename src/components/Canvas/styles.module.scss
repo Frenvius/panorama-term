@@ -32,7 +32,7 @@
   overflow: hidden;
   cursor: grab;
   background: var(--surface-2);
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-island);
   border-radius: 8px;
   box-shadow: var(--shadow-island);
 
@@ -129,6 +129,96 @@
   opacity: 0.8;
 }
 
+.dock {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+
+  &[data-mode='docked'] {
+    top: var(--shell-top);
+    bottom: var(--shell-bottom);
+  }
+
+  &[data-mode='overlay'] {
+    top: calc(var(--shell-top) + 1px);
+    bottom: calc(var(--shell-bottom) + 1px);
+    animation: dockEnter 0.14s ease-out backwards;
+  }
+
+  &[data-side='left'] {
+    --corner-left: var(--window-controls-left);
+    --corner-right: 0px;
+    --dock-enter-from: -8px;
+
+    left: 8px;
+
+    &[data-mode='overlay'] {
+      left: 9px;
+    }
+  }
+
+  &[data-side='right'] {
+    --corner-left: 0px;
+    --corner-right: var(--window-controls-right);
+    --dock-enter-from: 8px;
+
+    right: 8px;
+
+    &[data-mode='overlay'] {
+      right: 9px;
+    }
+  }
+}
+
+@keyframes dockEnter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--dock-enter-from));
+  }
+}
+
+.dockHideZone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+
+  .dock[data-side='left'] & {
+    left: 100%;
+  }
+
+  .dock[data-side='right'] & {
+    right: 100%;
+  }
+
+  &:hover .dockHide {
+    opacity: 0.9;
+  }
+}
+
+.dockHide {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  transform: translateY(-50%);
+  border-radius: 9999px;
+  background: var(--border-3);
+  opacity: 0;
+  transition: opacity 0.15s ease-in-out;
+
+  .dock[data-side='left'] & {
+    left: 10px;
+  }
+
+  .dock[data-side='right'] & {
+    right: 10px;
+  }
+}
+
 .navRevealZone {
   position: absolute;
   top: calc(var(--shell-top) + 1px);
@@ -202,7 +292,7 @@
   z-index: 104;
   padding: 3px 8px;
   color: var(--text-muted);
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 6px;
   opacity: 0;
   font-size: 11px;

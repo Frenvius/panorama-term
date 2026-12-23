@@ -29,7 +29,7 @@
 }
 
 .card {
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
   border-radius: 8px;
   background: var(--hover-soft);
 }
@@ -41,7 +41,7 @@
   padding: 12px;
 
   & + & {
-    border-top: 1px solid var(--border-1);
+    border-top: 1px solid var(--line-divider);
   }
 }
 

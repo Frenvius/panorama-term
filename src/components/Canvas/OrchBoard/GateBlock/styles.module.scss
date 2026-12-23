@@ -4,8 +4,8 @@
   gap: 8px;
   padding: 8px;
   border-radius: 5px;
-  border: 1px solid var(--border-2);
-  background: var(--surface-1);
+  border: 1px solid var(--line-control);
+  background: var(--control-fill);
 }
 
 .gateQuestion {
@@ -23,17 +23,17 @@
 .gateBtn {
   height: 24px;
   padding: 0 10px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   cursor: pointer;
   color: var(--text-1);
   font-size: 11px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
     border-color: var(--accent);
     color: var(--accent);
-    background: var(--hover-1);
+    background: var(--hover-3);
   }
 
   &:disabled {

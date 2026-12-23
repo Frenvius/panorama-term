@@ -11,15 +11,15 @@
   padding: 0;
   color: var(--text-muted);
   cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--border-2);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 5px;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 
   &:hover {
     color: var(--text-1);
-    background: var(--hover-1);
-    border-color: var(--border-3);
+    background: var(--hover-3);
+    border-color: var(--line-control-active);
   }
 
   &[aria-pressed='true'] {
@@ -38,9 +38,9 @@
   flex-direction: column;
   min-width: 160px;
   padding: 4px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 7px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 

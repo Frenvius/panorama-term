@@ -70,12 +70,12 @@
 .restoreBtn {
   flex: none;
   padding: 2px 6px;
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   cursor: pointer;
   color: var(--text-dim);
   font-size: 10.5px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
     color: var(--accent);

@@ -23,16 +23,16 @@
   align-items: center;
   gap: 6px;
   padding: 5px 12px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
   font-size: 12px;
   border-radius: 6px;
-  background: var(--surface-3);
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
-    background: var(--hover-2);
+    border-color: var(--line-control-active);
+    background: var(--hover-3);
   }
 }
 

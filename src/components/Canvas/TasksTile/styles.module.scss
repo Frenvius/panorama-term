@@ -23,8 +23,8 @@
 .task {
   flex: none;
   overflow: hidden;
-  background: var(--surface-1);
-  border: 1px solid var(--border-2);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
 }
 
@@ -73,7 +73,8 @@
   font-size: 10px;
   line-height: 16px;
   color: var(--text-dim);
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
+  background: var(--control-fill);
   border-radius: 8px;
 
   &[data-status='completed'] {
@@ -163,13 +164,13 @@
   font-size: 11px;
   color: var(--text-dim);
   cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--border-2);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
 
   &:hover {
     color: var(--text-1);
-    background: var(--hover-1);
+    background: var(--hover-3);
   }
 
   &[data-tone='stop']:hover {

@@ -2,7 +2,7 @@ import React from 'react';
 import { Search } from 'lucide-react';
 
 import DockerTab from '~/components/Canvas/Navigator/DockerTab';
-import styles from '~/components/ProjectView/panels.module.scss';
+import styles from '~/components/commons/Dock/panels.module.scss';
 
 const DockerPanel = () => {
   const [query, setQuery] = React.useState('');

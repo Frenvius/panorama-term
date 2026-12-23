@@ -24,7 +24,7 @@
 
   &[data-active='true'] {
     color: var(--accent);
-    background: color-mix(in srgb, var(--surface-1) 86%, var(--accent));
+    background: var(--selected-fill);
   }
 
   &[data-outside='true'] {

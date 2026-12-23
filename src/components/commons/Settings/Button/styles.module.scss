@@ -39,12 +39,12 @@
 
 .secondary {
   color: var(--text-1);
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   background: var(--hover-1);
 
   &:hover:not(:disabled) {
     color: var(--text-strong);
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
     background: var(--hover-2);
   }
 }

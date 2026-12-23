@@ -35,7 +35,7 @@ const theme = EditorView.theme({
     color: 'var(--text-dim)',
     fontSize: '11px',
     background: 'var(--surface-2)',
-    borderRight: '1px solid var(--border-1)',
+    borderRight: '1px solid var(--line-divider)',
     fontVariantNumeric: 'tabular-nums'
   },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 12px 0 16px' },
@@ -49,11 +49,11 @@ const theme = EditorView.theme({
     color: 'inherit',
     outline: '1px solid var(--border-3)'
   },
-  '.cm-panels': { color: 'var(--text-1)', background: 'var(--surface-3)', borderColor: 'var(--border-1)' },
+  '.cm-panels': { color: 'var(--text-1)', background: 'var(--surface-3)', borderColor: 'var(--line-divider)' },
   '.cm-panel.cm-search': { padding: '6px 8px', fontFamily: 'inherit', fontSize: '11.5px' },
   '.cm-panel.cm-search input, .cm-panel.cm-search button': {
     color: 'var(--text-1)',
-    border: '1px solid var(--border-2)',
+    border: '1px solid var(--line-popup)',
     borderRadius: '4px',
     background: 'var(--surface-2)'
   },

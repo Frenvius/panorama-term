@@ -4,7 +4,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 8px 16px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
   background: var(--hover-soft);
 }
 
@@ -30,5 +30,5 @@
   padding: 8px 16px;
   color: var(--danger);
   font-size: 12px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
 }

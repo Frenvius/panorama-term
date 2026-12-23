@@ -1,7 +1,8 @@
 .segmented {
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
+  background: var(--control-fill);
   border-radius: 6px;
 }
 
@@ -18,7 +19,7 @@
   transition: background 0.12s ease, color 0.12s ease;
 
   &:not(:first-child) {
-    border-left: 1px solid var(--border-2);
+    border-left: 1px solid var(--line-divider);
   }
 
   &:hover {

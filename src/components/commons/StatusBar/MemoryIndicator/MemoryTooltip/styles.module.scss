@@ -8,14 +8,14 @@
   gap: 2px 8px;
   visibility: hidden;
   padding: 6px 8px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   color: var(--text-1);
   border-radius: 6px;
   opacity: 0;
   font-size: 11px;
   white-space: nowrap;
   pointer-events: none;
-  background: var(--surface-3);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-island);
   transition:
     opacity 0.15s ease-in-out,

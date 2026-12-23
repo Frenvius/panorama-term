@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { parseThemes } from '~/usecase/util/pluginTheme';
+import { parseThemes, withBorderLines } from '~/usecase/util/pluginTheme';
 
 const theme = (over: Record<string, unknown> = {}) => ({ id: 'night', label: 'Night', kind: 'dark', ...over });
 const ansi = Array.from({ length: 16 }, (_, i) => `#0000${i.toString(16).padStart(2, '0')}`);
@@ -58,4 +58,15 @@ test('a background is an image inside the plugin with an optional opacity', () =
   expect(parseThemes([theme({ background: { image: 'a.png', opacity: 2 } })])).toBe(
     'themes[0] background "opacity" must be 0 to 1'
   );
+});
+
+test('a theme that sets border colors gets visible lines, and can still turn them off', () => {
+  expect(withBorderLines({ accent: '#fff' })).toEqual({ accent: '#fff' });
+  expect(withBorderLines({ 'border-1': '#222' })).toMatchObject({
+    'border-1': '#222',
+    'line-island': 'var(--border-1)',
+    'line-popup': 'var(--border-2)'
+  });
+  expect(withBorderLines({ 'border-1': '#222', 'line-island': 'transparent' })['line-island']).toBe('transparent');
+  expect(parseThemes([theme({ colors: { 'line-divider': '#333' } })])).toMatchObject([{ colors: { 'line-divider': '#333' } }]);
 });

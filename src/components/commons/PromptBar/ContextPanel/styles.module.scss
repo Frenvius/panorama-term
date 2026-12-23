@@ -12,8 +12,8 @@
   font-size: 11px;
   cursor: default;
   user-select: text;
-  background: var(--surface-2);
-  border: 1px solid var(--border-2);
+  background: var(--surface-popup);
+  border: 1px solid var(--line-popup);
   border-radius: 8px;
   box-shadow: var(--shadow-pop);
 }
@@ -102,7 +102,7 @@
   flex-direction: column;
   gap: 4px;
   padding-top: 8px;
-  border-top: 1px solid var(--border-2);
+  border-top: 1px solid var(--line-divider);
 }
 
 .sectionHead {
@@ -179,13 +179,13 @@
   color: var(--text-1);
   font-size: 11px;
   cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--border-2);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
   transition: background 0.1s ease;
 
   &:hover:not(:disabled) {
-    background: var(--hover-1);
+    background: var(--hover-3);
   }
 
   &:disabled {

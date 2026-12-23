@@ -1,5 +1,13 @@
 import type { DockLayout, DockMode, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 
+export const DEFAULT_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 248, right: 300 };
+
+const MAX_SIDEBAR_WIDTH = 800;
+const MIN_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 180, right: 260 };
+
+export const clampSidebarWidth = (side: DockSide, width: number): number =>
+  Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH[side], Math.round(width)));
+
 export const MODE_PANELS: Record<DockMode, PanelId[]> = {
   canvas: ['files', 'projects', 'git', 'docker'],
   project: ['projects', 'files', 'git', 'notes', 'docker']

@@ -5,7 +5,7 @@
   padding: 24px;
   overflow: auto;
   background: var(--surface-2);
-  border: 1px solid var(--border-1);
+  border: 1px solid var(--line-island);
   border-radius: 8px;
   box-shadow: var(--shadow-island);
 }
@@ -72,7 +72,7 @@
   [data-chat-composer] {
     padding: 12px 12px 6px;
     background: var(--surface-3);
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
     border-radius: 8px;
     box-shadow: var(--shadow-pop);
   }
@@ -106,7 +106,7 @@
   font-size: 12px;
   cursor: pointer;
   background: var(--surface-3);
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 6px;
 
   kbd {
@@ -117,7 +117,7 @@
 
   &:hover {
     background: var(--hover-1);
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
   }
 
   &:focus-visible {

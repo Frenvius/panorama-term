@@ -6,7 +6,7 @@ import { X, Plus } from 'lucide-react';
 import { tileLabel } from '~/usecase/util/title';
 import { notePreview } from '~/usecase/util/noteMeta';
 import ScrollArea from '~/components/commons/ScrollArea';
-import styles from '~/components/ProjectView/panels.module.scss';
+import styles from '~/components/commons/Dock/panels.module.scss';
 
 export interface NotesPanelProps {
   notes: Tile[];

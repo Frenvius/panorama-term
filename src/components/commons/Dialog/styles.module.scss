@@ -24,7 +24,7 @@
   width: 420px;
   max-width: calc(100vw - 32px);
   flex-direction: column;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 10px;
   background: var(--surface-2);
   box-shadow: var(--shadow-modal);
@@ -47,7 +47,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .title {
@@ -89,5 +89,5 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 16px;
-  border-top: 1px solid var(--border-1);
+  border-top: 1px solid var(--line-divider);
 }

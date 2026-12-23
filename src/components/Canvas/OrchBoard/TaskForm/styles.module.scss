@@ -4,7 +4,7 @@
   gap: 6px;
   padding: 8px;
   border-radius: 5px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   background: var(--surface-3);
 }
 
@@ -44,11 +44,11 @@
 .input {
   height: 26px;
   padding: 0 6px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-field);
   border-radius: 4px;
   color: var(--text-1);
   font-size: 11.5px;
-  background: var(--surface-1);
+  background: var(--field-fill);
   outline: none;
 
   &:focus {
@@ -58,12 +58,12 @@
 
 .textarea {
   padding: 5px 6px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-field);
   border-radius: 4px;
   color: var(--text-1);
   font-size: 11px;
   font-family: inherit;
-  background: var(--surface-1);
+  background: var(--field-fill);
   resize: vertical;
   outline: none;
 
@@ -79,8 +79,8 @@
   padding: 2px 6px;
   font-size: 11px;
   color: var(--text-muted);
-  background: var(--surface-1);
-  border: 1px solid var(--border-2);
+  background: var(--control-fill);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
 
   button {
@@ -126,15 +126,15 @@
 .cancelBtn {
   height: 24px;
   padding: 0 10px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   border-radius: 4px;
   cursor: pointer;
   color: var(--text-muted);
   font-size: 11px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
+    border-color: var(--line-control-active);
     color: var(--text-1);
   }
 }

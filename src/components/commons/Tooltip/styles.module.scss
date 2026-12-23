@@ -5,20 +5,20 @@
   align-items: center;
   gap: 8px;
   padding: 5px 10px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   color: var(--text-1);
   border-radius: 6px;
   opacity: 0;
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
-  background: var(--surface-3);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-island);
   transition: opacity 0.15s ease-in-out;
 
   kbd {
     padding: 1px 5px;
-    border: 1px solid var(--border-1);
+    border: 1px solid var(--line-control);
     color: var(--text-muted);
     border-radius: 3px;
     font-size: 11px;

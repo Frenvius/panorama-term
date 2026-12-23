@@ -81,8 +81,8 @@
   transform: translateX(-50%);
   display: block;
   padding: 4px 12px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-1);
+  background: var(--surface-popup);
+  border: 1px solid var(--line-popup);
   border-radius: 16px;
   font: inherit;
   font-size: 12px;
@@ -115,7 +115,7 @@
   padding: 2px 8px;
   background: var(--surface-3);
   border: none;
-  border-bottom: 1px solid var(--border-1);
+  border-bottom: 1px solid var(--line-divider);
   font: inherit;
   color: var(--text-strong);
   text-align: left;

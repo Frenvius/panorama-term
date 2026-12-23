@@ -9,6 +9,17 @@ export const THEME_COLORS = [
   'border-1',
   'border-2',
   'border-3',
+  'surface-popup',
+  'line-island',
+  'line-island-active',
+  'line-divider',
+  'line-control',
+  'line-control-active',
+  'line-field',
+  'line-field-active',
+  'line-popup',
+  'control-fill',
+  'field-fill',
   'text-1',
   'text-strong',
   'text-muted',
@@ -49,6 +60,18 @@ export const THEME_COLORS = [
   'tile-blur'
 ];
 
+const BORDERED: Record<string, string> = {
+  'line-island': 'var(--border-1)',
+  'line-island-active': 'var(--border-3)',
+  'line-divider': 'var(--border-1)',
+  'line-control': 'var(--border-2)',
+  'line-control-active': 'var(--border-3)',
+  'line-field': 'var(--border-2)',
+  'line-field-active': 'var(--border-3)',
+  'line-popup': 'var(--border-2)',
+  'control-fill': 'transparent'
+};
+
 const RANGES: Record<string, [number, number, string]> = {
   'tile-alpha': [30, 100, '%'],
   'tile-chrome-alpha': [30, 100, '%'],
@@ -59,6 +82,10 @@ const IMAGE = /\.(svg|png|gif|webp|avif|jpe?g)$/i;
 
 const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const KNOWN = new Set(THEME_COLORS);
+
+// The built-in themes draw faint hairlines; a theme that picks border colors expects to see them.
+export const withBorderLines = (colors: Record<string, string>): Record<string, string> =>
+  ['border-1', 'border-2', 'border-3'].some((name) => name in colors) ? { ...BORDERED, ...colors } : colors;
 
 const inRange = (value: string, [min, max, unit]: [number, number, string]): boolean => {
   const n = value.endsWith(unit) ? Number(value.slice(0, -unit.length)) : NaN;

@@ -4,7 +4,7 @@
   flex-direction: column;
   overflow: hidden;
   background: color-mix(in srgb, var(--surface-1) var(--tile-alpha), transparent);
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-island);
   border-radius: 8px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
@@ -66,7 +66,7 @@
   cursor: move;
   user-select: none;
   background: color-mix(in srgb, var(--surface-3) var(--tile-chrome-alpha), transparent);
-  border-bottom: 1px solid var(--border-2);
+  border-bottom: 1px solid var(--line-divider);
 
   &[data-window-drag] {
     height: 36px;

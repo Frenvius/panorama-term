@@ -86,7 +86,7 @@ it changes. **Settings → Appearance** shows a picker for the dark and the ligh
 once a plugin adds one; *System* switches between the two. If the plugin is switched
 off or removed, Panorama goes back to its own theme.
 
-Colors a theme can set: `surface-1..3`, `border-1..3`, `text-1`, `text-strong`,
+Colors a theme can set: `surface-1..3`, `surface-popup`, `border-1..3`, the line colors below, `text-1`, `text-strong`,
 `text-muted`, `text-dim`, `accent`, `danger`, `run-glyph`, `run-fill`, `run-on-fill`,
 `stop-fill`, `stop-on-fill`, `fill-hover`, `fill-press`, `hover-1..3`, `hover-soft`,
 `pill-bg`, `minimap-bg`, `note-surface`, `note-ink`, `shadow-island`, `shadow-tile`, `shadow-pop`, `shadow-modal`,
@@ -94,6 +94,33 @@ and the code colors `shiki-foreground`, `shiki-token-comment`, `shiki-token-punc
 `shiki-token-link`, `shiki-token-keyword`, `shiki-token-string`,
 `shiki-token-string-expression`, `shiki-token-constant`, `shiki-token-parameter`,
 `shiki-token-function`. Any other name makes the manifest invalid.
+
+### Borders
+
+The built-in themes only draw faint hairlines around panels and menus. A theme that sets any of `border-1..3`
+gets full outlines everywhere, with nothing else to do:
+
+```json
+"colors": { "border-1": "#262e3d", "border-2": "#2f384a", "border-3": "#3c485f" }
+```
+
+To choose where lines show, set them by role. These win over the values above, and
+`transparent` hides a line:
+
+| Name | Draws | With `border-1..3` set |
+| --- | --- | --- |
+| `line-island` | the outline of the canvas, panels and tiles | `border-1` |
+| `line-island-active` | the outline of the focused panel | `border-3` |
+| `line-divider` | lines under headers and between rows | `border-1` |
+| `line-control` | the outline of buttons and chips | `border-2` |
+| `line-control-active` | that outline on hover | `border-3` |
+| `line-field` | the outline of text fields and tab switches | `border-2` |
+| `line-field-active` | that outline while typing | `border-3` |
+| `line-popup` | the outline of menus, dialogs and tooltips | `border-2` |
+| `control-fill` | the fill of buttons that rely on it to be seen | `transparent` |
+| `field-fill` | the fill of text fields and tab switches | `surface-1`, as without them |
+
+For example, stronger panel outlines only: `"colors": { "line-island": "#2f384a" }`.
 
 Three more values set how much of the canvas shows through the tiles: `tile-alpha`
 (tile body, `30%` to `100%`, default `62%`), `tile-chrome-alpha` (tile header, `30%` to

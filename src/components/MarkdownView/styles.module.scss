@@ -33,7 +33,7 @@
   h1,
   h2 {
     padding-bottom: 8px;
-    border-bottom: 1px solid var(--border-1);
+    border-bottom: 1px solid var(--line-divider);
   }
 
   h1 {
@@ -117,7 +117,8 @@
   }
 
   kbd {
-    border: 1px solid var(--border-2);
+    border: 1px solid var(--line-control);
+    background: var(--control-fill);
   }
 
   pre {
@@ -125,8 +126,8 @@
     overflow: auto;
     line-height: 18px;
     border-radius: 6px;
-    background: var(--surface-2);
-    border: 1px solid var(--border-1);
+    background: var(--surface-3);
+    border: 1px solid var(--line-control);
 
     code {
       padding: 0;

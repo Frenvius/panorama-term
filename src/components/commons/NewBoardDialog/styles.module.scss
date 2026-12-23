@@ -1,12 +1,12 @@
 .input {
   height: 32px;
   padding: 0 8px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-field);
   outline: none;
   color: var(--text-strong);
   border-radius: 6px;
   font-size: 12.5px;
-  background: var(--surface-1);
+  background: var(--field-fill);
   width: 100%;
   box-sizing: border-box;
 
@@ -26,16 +26,16 @@
 .btn {
   height: 30px;
   padding: 0 16px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
   border-radius: 6px;
   font-size: 12px;
-  background: transparent;
+  background: var(--control-fill);
 
   &:hover {
-    border-color: var(--border-3);
-    background: var(--hover-1);
+    border-color: var(--line-control-active);
+    background: var(--hover-3);
   }
 
   &:disabled {

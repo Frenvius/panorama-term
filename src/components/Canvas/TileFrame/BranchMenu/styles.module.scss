@@ -5,9 +5,9 @@
   max-height: 460px;
   flex-direction: column;
   cursor: default;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-popup);
   border-radius: 10px;
-  background: var(--surface-2);
+  background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
   animation: menu-in 0.11s ease-out both;
 }
@@ -30,7 +30,7 @@
   padding: 0 8px;
   color: var(--text-dim);
   border-radius: 6px;
-  background: var(--surface-1);
+  background: var(--field-fill);
 
   input {
     width: 100%;

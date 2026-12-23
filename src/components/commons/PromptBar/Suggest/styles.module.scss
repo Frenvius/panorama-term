@@ -9,8 +9,8 @@
   padding: 3px;
   overflow-y: auto;
   color: var(--text-1);
-  background: var(--surface-2);
-  border: 1px solid var(--border-2);
+  background: var(--surface-popup);
+  border: 1px solid var(--line-popup);
   border-radius: 4px;
   box-shadow: var(--shadow-pop);
 }
@@ -41,7 +41,7 @@
 
 .selected {
   background: var(--hover-1);
-  outline: 1px solid var(--border-3);
+  outline: 1px solid var(--line-control-active);
 }
 
 .icon {

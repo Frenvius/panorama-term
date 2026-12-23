@@ -41,7 +41,8 @@
 .badge {
   flex: none;
   padding: 0 6px;
-  border: 1px solid var(--border-2);
+  border: 1px solid var(--line-control);
+  background: var(--control-fill);
   color: var(--text-muted);
   font-size: 10.5px;
   line-height: 16px;

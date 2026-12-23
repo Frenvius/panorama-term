@@ -18,10 +18,14 @@ import SplitHandle from '~/components/Canvas/SplitHandle';
 import TileFrame from '~/components/Canvas/TileFrame';
 import Workbench, { type WorkbenchHandlers } from '~/components/Workbench';
 import UnsavedDialog from '~/components/commons/UnsavedDialog';
-import CanvasDock, { type CanvasDockHandlers } from '~/components/Canvas/CanvasDock';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { dockerAvailable } from '~/adapter/docker/docker.client';
-import { visiblePanels } from '~/usecase/util/dockLayout';
+import { visiblePanels, clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '~/usecase/util/dockLayout';
+import Sidebar from '~/components/commons/Dock/Sidebar';
+import GitPanel from '~/components/commons/Dock/GitPanel';
+import FilesPanel from '~/components/commons/Dock/FilesPanel';
+import DockerPanel from '~/components/commons/Dock/DockerPanel';
+import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import NoteToolbar from '~/components/Canvas/NoteToolbar';
 import ContextMenu from '~/components/commons/ContextMenu';
@@ -71,7 +75,7 @@ import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import { tabKey, openTab, pinTab, type OpenRequest } from '~/usecase/util/editorTabs';
 import type { FsBox, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { EditorTab } from '~/domain/interfaces/editor.interface';
-import type { PanelId } from '~/domain/interfaces/dock.interface';
+import type { DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
 
 import styles from './styles.module.scss';
@@ -88,11 +92,20 @@ const savedSplit = (): number => {
   return raw > 0 && raw < 1 ? raw : 0.5;
 };
 
+const WIDTH_KEYS: Record<DockSide, string> = { left: 'panorama:navWidth', right: 'panorama:dockRightWidth' };
+
+const savedWidth = (side: DockSide): number => {
+  const raw = Number(getPref(WIDTH_KEYS[side]));
+  return raw > 0 ? clampSidebarWidth(side, raw) : DEFAULT_SIDEBAR_WIDTH[side];
+};
+
 const DBLCLICK_MS = 400;
 
 const TASKS_LINK_CLASS: Record<TasksLink, string> = { dashed: '', solid: styles.linkSolid, highlight: styles.linkHighlight, none: '' };
 
 let pendingFocusTileId: string | null = null;
+
+const NO_PROJECTS: string[] = [];
 
 interface Menu {
   sx: number;
@@ -216,8 +229,8 @@ const Canvas = () => {
     return v === null || v === '1';
   });
   const backdrop = useBackdrop();
-  const [navWidth, setNavWidth] = React.useState(0);
-  const [dockRightWidth, setDockRightWidth] = React.useState(0);
+  const [navWidth, setNavWidth] = React.useState(() => savedWidth('left'));
+  const [dockRightWidth, setDockRightWidth] = React.useState(() => savedWidth('right'));
   const [sidebarMode, setSidebarMode] = React.useState(getCanvasSidebarMode);
   const [fsSplit, setFsSplit] = React.useState(savedSplit);
   const [commandBarOpen, setCommandBarOpen] = React.useState(false);
@@ -614,6 +627,8 @@ const Canvas = () => {
   const cornerLeft = navInset > 0 ? '0px' : 'var(--window-controls-left)';
   const cornerRight = rightInset > 0 ? '0px' : 'var(--window-controls-right)';
   const rootStyle = {
+    ['--nav-inset' as string]: `${navInset}px`,
+    ['--dock-right-inset' as string]: `${rightInset}px`,
     ['--bench-offset' as string]: splitting ? `${fsWidth + FS_GAP}px` : '0px',
     ['--corner-left' as string]: cornerLeft,
     ['--corner-right' as string]: cornerRight,
@@ -846,6 +861,14 @@ const Canvas = () => {
   const hideNav = () => setNavOpen(false);
   const showNav = () => setNavOpen(true);
   const hideDockRight = () => setDockRightOpen(false);
+  const resizeNav = (width: number) => {
+    setNavWidth(width);
+    setPref(WIDTH_KEYS.left, String(width));
+  };
+  const resizeDockRight = (width: number) => {
+    setDockRightWidth(width);
+    setPref(WIDTH_KEYS.right, String(width));
+  };
   const showDockRight = () => setDockRightOpen(true);
 
   const closeCommandBar = React.useCallback(() => setCommandBarOpen(false), []);
@@ -1013,15 +1036,6 @@ const Canvas = () => {
     },
     [moveTileToSpace, tiles, frames, view]
   );
-
-  const baseDockHandlers = {
-    onDiffFiles: setDiffFiles,
-    onOpenDiff: openDiff,
-    onOpenFile: openEditorFile
-  };
-
-  const leftDockHandlers: CanvasDockHandlers = { ...baseDockHandlers, onWidth: setNavWidth, onClose: hideNav };
-  const rightDockHandlers: CanvasDockHandlers = { ...baseDockHandlers, onWidth: setDockRightWidth, onClose: hideDockRight };
 
   const folderPickerResolveRef = React.useRef<((p: string | null) => void) | null>(null);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
@@ -1296,6 +1310,48 @@ const Canvas = () => {
     return null;
   }, [canvasGroups, activeTile]);
 
+  const projectSignals = React.useMemo(() => ({ alerts: alertKinds, agents }), [alertKinds, agents]);
+
+  const activeCwd = tiles.find((t) => t.id === activeTile)?.cwd ?? null;
+  const lastCwdRef = React.useRef<string | null>(null);
+  if (activeCwd) lastCwdRef.current = activeCwd;
+  const panelRoot = activeCwd ?? lastCwdRef.current;
+
+  const openPanelFile = (root: string, path: string, opts?: { preview?: boolean }) => openEditorFile(root, path, opts?.preview);
+
+  const renderPanel = (id: PanelId): React.ReactNode => {
+    switch (id) {
+      case 'projects':
+        return (
+          <ProjectsPanel
+            tidy={tidyAI}
+            groups={canvasGroups}
+            recentProjects={NO_PROJECTS}
+            signals={projectSignals}
+            activeTileId={activeTile}
+            activeGroupKey={activeGroupKey}
+            actions={projectActionsWithBoards}
+          />
+        );
+      case 'files':
+        return <FilesPanel root={panelRoot} onOpenFile={openPanelFile} />;
+      case 'git':
+        return (
+          <GitPanel
+            root={panelRoot}
+            activeDiff={activeDiffFile}
+            onOpenDiff={openDiff}
+            onDiffFiles={setDiffFiles}
+            onOpenFile={openEditorFile}
+          />
+        );
+      case 'docker':
+        return <DockerPanel />;
+      default:
+        return null;
+    }
+  };
+
   useNotifyBridge({
     tiles,
     spaceId: activeSpaceId,
@@ -1528,40 +1584,50 @@ const Canvas = () => {
       {commandBarOpen && <CommandBar sources={commandBarSources} onClose={closeCommandBar} />}
       {historyPicker && <HistoryMenu cwd={historyPicker.cwd} onClose={closeHistoryPicker} onPick={pickHistorySession} onOpenHit={openHistoryHit} />}
       {navOpen && leftHasVisible && (
-        <CanvasDock
-          mode={sidebarMode}
-          side="left"
-          tiles={tiles}
-          groups={canvasGroups}
-          alerts={alertKinds}
-          agents={agents}
-          panels={leftPanels}
-          activeTile={activeTile}
-          activeDiff={activeDiffFile}
-          activeGroupKey={activeGroupKey}
-          recentProjects={[]}
-          handlers={leftDockHandlers}
-          projectActions={projectActionsWithBoards}
-          tidy={tidyAI}
-        />
+        <div className={styles.dock} data-side="left" data-mode={sidebarMode}>
+          <Sidebar
+            side="left"
+            mode="canvas"
+            width={navWidth}
+            panels={leftPanels}
+            onClose={hideNav}
+            onWidth={resizeNav}
+            renderPanel={renderPanel}
+            floating={sidebarMode === 'overlay'}
+          />
+          <div className={styles.dockHideZone}>
+            <button
+              onClick={hideNav}
+              className={styles.dockHide}
+              data-tooltip="Hide panel"
+              data-shortcut={formatCombo(getBinding('view.navigator'))}
+              aria-label="Hide panel"
+            />
+          </div>
+        </div>
       )}
       {dockRightOpen && rightHasVisible && (
-        <CanvasDock
-          mode={sidebarMode}
-          side="right"
-          tiles={tiles}
-          groups={canvasGroups}
-          alerts={alertKinds}
-          agents={agents}
-          panels={rightPanels}
-          activeTile={activeTile}
-          activeDiff={activeDiffFile}
-          activeGroupKey={activeGroupKey}
-          recentProjects={[]}
-          handlers={rightDockHandlers}
-          projectActions={projectActionsWithBoards}
-          tidy={tidyAI}
-        />
+        <div className={styles.dock} data-side="right" data-mode={sidebarMode}>
+          <Sidebar
+            side="right"
+            mode="canvas"
+            width={dockRightWidth}
+            panels={rightPanels}
+            onClose={hideDockRight}
+            onWidth={resizeDockRight}
+            renderPanel={renderPanel}
+            floating={sidebarMode === 'overlay'}
+          />
+          <div className={styles.dockHideZone}>
+            <button
+              onClick={hideDockRight}
+              className={styles.dockHide}
+              data-tooltip="Hide panel"
+              data-shortcut={formatCombo(getBinding('view.inspector'))}
+              aria-label="Hide panel"
+            />
+          </div>
+        </div>
       )}
       {splitting && <SplitHandle left={9 + navInset + fsWidth} onMove={moveSplit} />}
       {activeEditorTab && (
