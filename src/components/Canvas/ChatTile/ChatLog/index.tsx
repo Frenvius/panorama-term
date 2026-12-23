@@ -1,6 +1,5 @@
 import type { VirtualItem } from '@tanstack/react-virtual';
 import type { DisplayItem } from './displayItems';
-import type { ChatAppearance } from '~/usecase/util/chatAppearance';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatFindActions, ChatFindState, ChatPermissionWireDecision, ChatTileContext } from '../types';
@@ -50,6 +49,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const ghostRef = React.useRef<HTMLDivElement | null>(null);
   const followRef = React.useRef(true);
   const releasedRef = React.useRef(false);
+  const toggledWorkRef = React.useRef<{ rowId: string; align: 'auto' | 'start' } | null>(null);
   const [atBottom, setAtBottom] = React.useState(true);
   const [stickyPromptId, setStickyPromptId] = React.useState<string | null>(null);
   const [pickedPromptId, setPickedPromptId] = React.useState<string | null>(null);
@@ -59,8 +59,8 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const appearance = useChatAppearance();
   const running = session?.status === 'running';
   const displayItems = React.useMemo(
-    () => (appearance === 'chat' ? buildChatDisplayItems(rows, running) : buildDisplayItems(rows)),
-    [appearance, rows, running]
+    () => (appearance === 'chat' ? buildChatDisplayItems(rows, running, expandedGroupIds) : buildDisplayItems(rows)),
+    [appearance, rows, running, expandedGroupIds]
   );
 
   const userRowItems = React.useMemo(() => {
@@ -75,7 +75,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     const index = new Map<string, number>();
     displayItems.forEach((item, at) => {
       if (item.kind === 'row') index.set(item.row.id, at);
-      else if (item.kind !== 'working') for (const row of item.rows) index.set(row.id, at);
+      else if (item.kind === 'group' || (item.kind === 'work' && !item.open)) for (const row of item.rows) index.set(row.id, at);
     });
     return index;
   }, [displayItems]);
@@ -101,6 +101,8 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const sentKey = appearance === 'chat' ? userRowItems[userRowItems.length - 1]?.id ?? null : null;
   const foldCount = displayItems.filter((item) => item.kind === 'work').length + (live ? 0 : 1);
 
+  const openTurns = displayItems.flatMap((item) => (item.kind === 'work' && item.open ? [item.id] : [])).join();
+
   const getItemKey = React.useCallback(
     (index: number): string | number => itemKeys[index] ?? index,
     [itemKeys]
@@ -120,7 +122,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const virtualItems = virtualizer.getVirtualItems();
 
-  useTurnAnimation({ live, sentKey, listRef, ghostRef, scrollRef, followRef, foldCount, keys: itemKeys });
+  useTurnAnimation({ live, sentKey, listRef, ghostRef, scrollRef, followRef, foldCount, openTurns, keys: itemKeys });
 
   const scrollToBottom = React.useCallback(() => {
     const el = scrollRef.current;
@@ -257,14 +259,19 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   }, [selectedRowId, virtualizer]);
 
   const revealRow = React.useCallback(
-    (rowId: string) => {
+    (rowId: string): boolean => {
       const index = rowItemIndexRef.current.get(rowId);
-      if (index === undefined) return;
+      if (index === undefined) return true;
       const item = displayItems[index];
-      const group = item && (item.kind === 'group' || item.kind === 'work') ? item : null;
+      if (item?.kind === 'work') {
+        setExpandedGroupIds((prev) => new Set(prev).add(item.id));
+        return false;
+      }
+      const group = item?.kind === 'group' ? item : null;
       if (group !== null) setExpandedGroupIds((prev) => new Set(prev).add(group.id));
       virtualizer.scrollToIndex(index, { align: group === null ? 'center' : 'start' });
       onSelectRow(rowId);
+      return true;
     },
     [displayItems, virtualizer, onSelectRow]
   );
@@ -276,8 +283,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
       return;
     }
     if (appliedFocusRef.current === focusRowId) return;
-    appliedFocusRef.current = focusRowId;
-    revealRow(focusRowId);
+    if (revealRow(focusRowId)) appliedFocusRef.current = focusRowId;
   }, [focusRowId, revealRow]);
 
   const appliedFindRef = React.useRef<string | null>(null);
@@ -287,8 +293,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
       return;
     }
     if (appliedFindRef.current === find.currentRowId) return;
-    appliedFindRef.current = find.currentRowId;
-    revealRow(find.currentRowId);
+    if (revealRow(find.currentRowId)) appliedFindRef.current = find.currentRowId;
   }, [find.currentRowId, revealRow]);
 
   const showSticky = appearance !== 'chat' && !atBottom;
@@ -307,14 +312,27 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     });
   }, []);
 
-  const renderRow = (row: ChatLogRow, rowAppearance: ChatAppearance = appearance, sentAt: number | null = null) => {
+  const toggleWork = (item: Extract<DisplayItem, { kind: 'work' }>) => {
+    toggledWorkRef.current = { rowId: item.rows[0].id, align: item.open ? 'auto' : 'start' };
+    followRef.current = false;
+    toggleGroup(item.id);
+  };
+
+  React.useEffect(() => {
+    const toggled = toggledWorkRef.current;
+    toggledWorkRef.current = null;
+    const index = toggled && rowItemIndexRef.current.get(toggled.rowId);
+    if (toggled && index != null) virtualizer.scrollToIndex(index, { align: toggled.align });
+  }, [expandedGroupIds, virtualizer]);
+
+  const renderRow = (row: ChatLogRow, sentAt: number | null = null) => {
     const matched = find.matchIds.has(row.id);
     return (
       <LogRow
         key={row.id}
         row={row}
         cwd={cwd}
-        appearance={rowAppearance}
+        appearance={appearance}
         sentAt={sentAt}
         selected={selectionVisible && row.id === selectedRowId}
         expanded={expandedIds.has(row.id)}
@@ -350,23 +368,14 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     );
   };
 
-  const renderWork = (item: Extract<DisplayItem, { kind: 'work' }>) => {
-    const isExpanded = expandedGroupIds.has(item.id);
-    return (
-      <div className={styles.work}>
-        <button
-          type="button"
-          aria-expanded={isExpanded}
-          className={styles.workToggle}
-          onClick={() => toggleGroup(item.id)}
-        >
-          {item.label}
-          <ChevronRight size={14} className={`${styles.groupChevron}${isExpanded ? ` ${styles.groupChevronOpen}` : ''}`} />
-        </button>
-        {isExpanded && <div className={styles.workBody}>{item.rows.map((row) => renderRow(row, 'detailed'))}</div>}
-      </div>
-    );
-  };
+  const renderWork = (item: Extract<DisplayItem, { kind: 'work' }>) => (
+    <div className={styles.work}>
+      <button type="button" aria-expanded={item.open} className={styles.workToggle} onClick={() => toggleWork(item)}>
+        {item.label}
+        <ChevronRight size={14} className={`${styles.groupChevron}${item.open ? ` ${styles.groupChevronOpen}` : ''}`} />
+      </button>
+    </div>
+  );
 
   const renderDisplayItem = (display: DisplayItem) => {
     if (display.kind === 'group') return renderGroup(display);
@@ -383,7 +392,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
       );
     }
     if (display.row.kind === 'user' && chat.revertRowId === display.row.id) return renderUserRow(display.row);
-    return renderRow(display.row, appearance, display.at ?? null);
+    return renderRow(display.row, display.at ?? null);
   };
 
   const renderUserRow = (row: Extract<ChatLogRow, { kind: 'user' }>) => (

@@ -6,6 +6,7 @@ interface TurnState {
   live: boolean;
   keys: string[];
   foldCount: number;
+  openTurns: string;
   sentKey: string | null;
 }
 
@@ -123,9 +124,9 @@ const newlySent = (previous: TurnState, { keys, sentKey }: TurnState): string | 
   return opensChat || keys.some((key) => previous.keys.includes(key)) ? sentKey : null;
 };
 
-// Sending a message or finishing a turn swaps rows at once; this slides what stays from where it was on screen, raises the sent message from the composer and fades out what left.
-export const useTurnAnimation = ({ live, keys, sentKey, foldCount, listRef, ghostRef, scrollRef, followRef }: TurnAnimationOptions) => {
-  const committed = React.useRef({ live, keys, sentKey, foldCount });
+// Sending a message, finishing a turn or opening and closing a finished one swaps rows at once; this slides what stays from where it was on screen, raises the sent message from the composer and fades out what left.
+export const useTurnAnimation = ({ live, keys, sentKey, foldCount, openTurns, listRef, ghostRef, scrollRef, followRef }: TurnAnimationOptions) => {
+  const committed = React.useRef({ live, keys, sentKey, foldCount, openTurns });
   const transitionRef = React.useRef<Transition | null>(null);
   const slides = React.useRef<Animation[]>([]);
   const frame = React.useRef(0);
@@ -134,11 +135,12 @@ export const useTurnAnimation = ({ live, keys, sentKey, foldCount, listRef, ghos
   const kept = keys.some((key) => previous.keys.includes(key));
   const folding = kept && previous.live && foldCount > previous.foldCount;
   const starting = kept && live && !previous.live;
-  const sent = newlySent(previous, { live, keys, sentKey, foldCount });
+  const toggling = kept && openTurns !== previous.openTurns;
+  const sent = newlySent(previous, { live, keys, sentKey, foldCount, openTurns });
   // The running status can land a frame before the message itself.
   if (sent !== null && transitionRef.current) transitionRef.current.sentKey ??= sent;
   // Only the render still sees the old rows in the DOM.
-  if ((folding || starting || sent !== null) && !transitionRef.current && listRef.current && ghostRef.current && scrollRef.current) {
+  if ((folding || starting || toggling || sent !== null) && !transitionRef.current && listRef.current && ghostRef.current && scrollRef.current) {
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       transitionRef.current = captureRows({
         sentKey: sent,
@@ -197,7 +199,7 @@ export const useTurnAnimation = ({ live, keys, sentKey, foldCount, listRef, ghos
   };
 
   React.useLayoutEffect(() => {
-    committed.current = { live, keys, sentKey, foldCount };
+    committed.current = { live, keys, sentKey, foldCount, openTurns };
     if (!transitionRef.current) return;
     place();
     cancelAnimationFrame(frame.current);

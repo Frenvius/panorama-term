@@ -6,7 +6,7 @@ import { stoppedLabel, formatDuration, buildGroupSummary, isCollapsibleToolKind 
 export type DisplayItem =
   | { kind: 'row'; row: ChatLogRow; at?: number | null }
   | { kind: 'group'; id: string; rows: ChatLogRow[]; summary: string; active: boolean; failed: number }
-  | { kind: 'work'; id: string; rows: ChatLogRow[]; label: string }
+  | { kind: 'work'; id: string; rows: ChatLogRow[]; label: string; open: boolean }
   | { kind: 'working'; id: string; startedAt: number | null };
 
 type ToolRow = Extract<ChatLogRow, { kind: 'tool' }>;
@@ -110,7 +110,7 @@ const liveTurnStart = (turnRows: ChatLogRow[] | undefined): number | null => {
   return turnRows && head?.kind === 'user' && !turnRows.some(isTurnEnd) ? head.at : null;
 };
 
-const buildFoldedTurnItems = (turnRows: ChatLogRow[], end: TurnEndRow | undefined): DisplayItem[] => {
+const buildEndedTurnItems = (turnRows: ChatLogRow[], end: TurnEndRow | undefined, expandedIds: ReadonlySet<string>): DisplayItem[] => {
   const rows = turnRows.filter((row) => !isEmptyReasoning(row));
   let answerStart = rows.length;
   while (answerStart > 0 && !isAnswerBoundary(rows[answerStart - 1])) answerStart--;
@@ -127,26 +127,31 @@ const buildFoldedTurnItems = (turnRows: ChatLogRow[], end: TurnEndRow | undefine
     else work.push(row);
   });
 
-  const shown = work.length > 0 ? visible.filter((row) => row !== end) : visible;
-  const items: DisplayItem[] = shown.map((row) => {
+  const toRowItem = (row: ChatLogRow): DisplayItem => {
     if (row.kind === 'user') return { kind: 'row', row, at: row.at };
     if (row === lastAnswer && end !== undefined) return { kind: 'row', row, at: end.completedAt };
     return { kind: 'row', row };
-  });
-  if (work.length > 0) items.push({ kind: 'work', id: `w${work[0].id}`, rows: work, label: workLabel(work, end) });
-  return items;
+  };
+  if (work.length === 0) return visible.map(toRowItem);
+
+  const id = `w${work[0].id}`;
+  const open = expandedIds.has(id);
+  const items = open
+    ? buildOpenTurnItems(rows.filter((row) => row !== end)).map((item) => (item.kind === 'row' ? toRowItem(item.row) : item))
+    : visible.filter((row) => row !== end).map(toRowItem);
+  return [...items, { kind: 'work', id, open, rows: work, label: workLabel(work, end) }];
 };
 
 // A stopped turn stays open until the next message, so the user can see where the agent was.
-const buildTurnItems = (turnRows: ChatLogRow[], latest: boolean, running: boolean): DisplayItem[] => {
-  const end = turnEndOf(turnRows);
-  const open = end === undefined ? running : end.kind === 'interrupted';
-  return latest && open ? buildOpenTurnItems(turnRows) : buildFoldedTurnItems(turnRows, end);
-};
+const staysOpen = (end: TurnEndRow | undefined, running: boolean): boolean => (end === undefined ? running : end.kind === 'interrupted');
 
-export const buildChatDisplayItems = (rows: ChatLogRow[], running: boolean): DisplayItem[] => {
+export const buildChatDisplayItems = (rows: ChatLogRow[], running: boolean, expandedIds: ReadonlySet<string>): DisplayItem[] => {
   const turns = splitTurns(rows);
-  const items = turns.flatMap((turnRows, index) => buildTurnItems(turnRows, index === turns.length - 1, running));
+  const items = turns.flatMap((turnRows, index) => {
+    const end = turnEndOf(turnRows);
+    const latest = index === turns.length - 1;
+    return latest && staysOpen(end, running) ? buildOpenTurnItems(turnRows) : buildEndedTurnItems(turnRows, end, expandedIds);
+  });
   if (running) items.push({ kind: 'working', id: 'working', startedAt: liveTurnStart(turns[turns.length - 1]) });
   return items;
 };
