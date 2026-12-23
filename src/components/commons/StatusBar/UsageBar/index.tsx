@@ -1,3 +1,5 @@
+import { usageLevel } from '~/components/commons/StatusBar/constants';
+
 import styles from './styles.module.scss';
 
 interface UsageBarProps {
@@ -6,11 +8,11 @@ interface UsageBarProps {
 }
 
 const UsageBar = ({ used, wide }: UsageBarProps) => {
-  const level = used >= 80 ? styles.high : used >= 60 ? styles.mid : '';
+  const level = usageLevel(used);
 
   return (
     <span className={wide ? `${styles.track} ${styles.wide}` : styles.track}>
-      <span style={{ width: `${used}%` }} className={`${styles.fill} ${level}`} />
+      <span style={{ width: `${used}%` }} className={level ? `${styles.fill} ${styles[level]}` : styles.fill} />
     </span>
   );
 };

@@ -15,6 +15,7 @@ import UsageSegment from '~/components/commons/StatusBar/UsageSegment';
 import MemoryIndicator from '~/components/commons/StatusBar/MemoryIndicator';
 import { PROVIDER_NAMES } from '~/components/commons/StatusBar/constants';
 import { USAGE_PROVIDERS } from '~/usecase/util/constants';
+import { splitByAccount } from '~/usecase/util/usageAccounts';
 import { useRemoteStatus } from '~/usecase/hooks/useRemoteStatus';
 import { remoteLabel, remoteTransferLabel, type RemoteTransfer } from '~/usecase/util/remote';
 import { requestSettings } from '~/usecase/util/settingsNav';
@@ -89,7 +90,11 @@ const StatusBar = () => {
             </button>
           )}
           {shown.map((u) => (
-            <UsageSegment usage={u} key={u.provider} onAccountSwitched={refresh} />
+            <span key={u.provider} className={styles.accounts}>
+              {splitByAccount(u).map(({ id, switchTo, usage: account }) => (
+                <UsageSegment key={id} usage={account} switchTo={switchTo} onAccountSwitched={refresh} />
+              ))}
+            </span>
           ))}
           {enabled.length > 0 ? (
             <button onClick={refresh} className={styles.icon} data-tooltip-place="top" data-tooltip="Refresh usage">

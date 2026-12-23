@@ -2,7 +2,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 100%;
   padding: 0 4px;
   cursor: default;
@@ -19,6 +19,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sep {
-  color: var(--text-dim);
+.mid {
+  color: color-mix(in srgb, #e5a50a 56%, var(--text-1));
+}
+
+.high {
+  color: var(--danger);
 }

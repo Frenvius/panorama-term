@@ -1,35 +1,21 @@
-import type { SelectOption } from '~/components/commons/Settings/Select';
-
-import Select from '~/components/commons/Settings/Select';
-import { accountName } from '~/usecase/hooks/useAgentAccounts';
 import { useAgyAccountSwitch } from '~/usecase/hooks/useAgyAccountSwitch';
 
 import styles from './styles.module.scss';
 
 interface AccountSwitchProps {
+  accountId: string;
   onSwitched?: () => void;
 }
 
-const AccountSwitch = ({ onSwitched }: AccountSwitchProps) => {
-  const { list, liveId, switchingId, select } = useAgyAccountSwitch(onSwitched);
+const AccountSwitch = ({ accountId, onSwitched }: AccountSwitchProps) => {
+  const { select, switching } = useAgyAccountSwitch(onSwitched);
 
-  if (list.length < 2) return null;
-
-  const options: SelectOption[] = list.map((a) => ({ value: a.id, label: accountName(a) }));
-  const handleChange = (id: string) => void select(id);
+  const switchAccount = () => void select(accountId);
 
   return (
-    <div className={styles.section}>
-      <span className={styles.title}>{switchingId ? 'Switching...' : 'Account'}</span>
-      <Select
-        size="sm"
-        options={options}
-        value={switchingId ?? liveId ?? ''}
-        placeholder="Choose account"
-        disabled={switchingId !== null}
-        onChange={handleChange}
-      />
-    </div>
+    <button type="button" disabled={switching} onClick={switchAccount} className={styles.button}>
+      {switching ? 'Switching...' : 'Switch to this account'}
+    </button>
   );
 };
 

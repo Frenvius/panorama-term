@@ -1,0 +1,47 @@
+.root {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-width: 1.75;
+  transform: rotate(-90deg);
+}
+
+.track {
+  stroke: color-mix(in srgb, var(--text-1) 16%, transparent);
+}
+
+.arc {
+  stroke: var(--text-1);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.3s ease;
+}
+
+.mid {
+  stroke: #e5a50a;
+}
+
+.high {
+  stroke: var(--danger);
+}
+
+.logo {
+  display: flex;
+}
+
+.dimmed .logo {
+  opacity: 0.45;
+}
+
+.empty .track {
+  stroke-dasharray: 2 2.6;
+}

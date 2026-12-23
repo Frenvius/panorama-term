@@ -11,6 +11,11 @@ export const ERROR_TEXT: Record<string, string> = {
 
 export const WINDOW_TITLES: Record<string, string> = { weekly: 'Weekly', session: 'Session', fable: 'Fable weekly' };
 
+export const usageLevel = (used: number): 'mid' | 'high' | null => {
+  if (used >= 80) return 'high';
+  return used >= 60 ? 'mid' : null;
+};
+
 export const formatLeft = (ms: number) => {
   const minutes = Math.max(0, Math.round(ms / 60000));
   const days = Math.floor(minutes / 1440);

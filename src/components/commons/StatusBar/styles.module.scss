@@ -43,9 +43,15 @@
 .usage {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 4px;
   height: 100%;
   margin-right: 8px;
+}
+
+.accounts {
+  display: flex;
+  align-items: center;
+  height: 100%;
 }
 
 .end {

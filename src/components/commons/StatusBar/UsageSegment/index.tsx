@@ -2,24 +2,25 @@ import type { UsageWindow, ProviderUsage } from '~/domain/interfaces/usage.inter
 
 import React from 'react';
 
-import UsageBar from '~/components/commons/StatusBar/UsageBar';
-import UsageLogo from '~/components/commons/StatusBar/UsageLogo';
+import UsageRing from '~/components/commons/StatusBar/UsageRing';
 import UsageDetails from '~/components/commons/StatusBar/UsageDetails';
-import { formatLeft, CLOSE_DELAY } from '~/components/commons/StatusBar/constants';
+import { usageLevel, formatLeft, CLOSE_DELAY } from '~/components/commons/StatusBar/constants';
 
 import styles from './styles.module.scss';
 
 interface UsageSegmentProps {
   usage: ProviderUsage;
+  switchTo: string | null;
   onAccountSwitched?: () => void;
 }
 
 const windowLabel = (w: UsageWindow) => (w.key === 'session' && w.resetsAt ? formatLeft(w.resetsAt - Date.now()) : w.label);
 
-const UsageSegment = ({ usage, onAccountSwitched }: UsageSegmentProps) => {
+const UsageSegment = ({ usage, switchTo, onAccountSwitched }: UsageSegmentProps) => {
   const [open, setOpen] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tightest = usage.windows.reduce<UsageWindow | null>((max, w) => (!max || w.used > max.used ? w : max), null);
+  const level = tightest && usageLevel(tightest.used);
 
   const openDetails = () => {
     clearTimeout(timer.current);
@@ -34,18 +35,18 @@ const UsageSegment = ({ usage, onAccountSwitched }: UsageSegmentProps) => {
 
   return (
     <span className={styles.segment} onPointerEnter={openDetails} onPointerLeave={closeDetails}>
-      {open && <UsageDetails usage={usage} onAccountSwitched={onAccountSwitched} />}
-      <UsageLogo provider={usage.provider} size={12} />
-      {tightest && <UsageBar used={tightest.used} />}
-      {usage.windows.map((w, i) => (
-        <React.Fragment key={w.key}>
-          {i > 0 && <span className={styles.sep}>·</span>}
-          <span className={styles.value}>
-            {Math.round(w.used)}% {windowLabel(w)}
-          </span>
-        </React.Fragment>
-      ))}
-      {!tightest && <span className={styles.value}>--</span>}
+      {open && <UsageDetails usage={usage} switchTo={switchTo} onAccountSwitched={onAccountSwitched} />}
+      <UsageRing
+        provider={usage.provider}
+        stale={usage.seenAt !== null}
+        account={usage.accountLabel}
+        used={tightest?.used ?? null}
+      />
+      {tightest && level && (
+        <span className={`${styles.value} ${styles[level]}`}>
+          {Math.round(tightest.used)}% {windowLabel(tightest)}
+        </span>
+      )}
     </span>
   );
 };
