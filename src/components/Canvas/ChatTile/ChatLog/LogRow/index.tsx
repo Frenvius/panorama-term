@@ -22,10 +22,11 @@ import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import QuestionBlock from '../QuestionBlock';
+import MessageActions from '../MessageActions';
 import Collapse from '~/components/commons/Collapse';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
-import { errorHint, toolMainArg, stoppedLabel, formatTimeHHMM, toolResultSummary } from '~/usecase/util/chatFormat';
+import { errorHint, toolMainArg, stoppedLabel, toolResultSummary } from '~/usecase/util/chatFormat';
 import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import {
   DECISION_LABEL,
@@ -44,6 +45,7 @@ interface LogRowProps {
   sentAt: number | null;
   selected: boolean;
   expanded: boolean;
+  actionsBelow: boolean;
   findQuery?: string;
   findActive?: boolean;
   questionAnswer: Record<string, string[]> | undefined;
@@ -117,7 +119,7 @@ const MarkdownText = ({ text, cwd, query, active }: MarkdownTextProps) => {
   );
 };
 
-const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onRewind, onResolve, onAnswer }: LogRowProps) => {
+const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, actionsBelow, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onRewind, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
@@ -195,7 +197,7 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
 
   let content: React.ReactNode = null;
   let shellClass = styles.row;
-  const isBubble = row.kind === 'user' && appearance === 'chat';
+  const hasFooter = appearance === 'chat' && (row.kind === 'user' || row.kind === 'assistant');
 
   if (row.kind === 'user' && appearance === 'chat') {
     shellClass = `${styles.row} ${styles.bubbleRow}`;
@@ -215,25 +217,18 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
             </div>
           </div>
         </div>
-        <div className={styles.bubbleActions}>
-          {sentAt !== null && <span className={styles.bubbleTime}>{formatTimeHHMM(sentAt)}</span>}
-          {onRewind && (
-            <button type="button" className={styles.bubbleAction} onClick={rewindClick} aria-label="Rewind to this message" title="Rewind to this message">
-              <Undo2 size={14} strokeWidth={1.75} />
-            </button>
-          )}
-          <button type="button" className={styles.bubbleAction} onClick={copyClick} aria-label="Copy message" title="Copy message">
-            <Copy size={14} strokeWidth={1.75} />
-          </button>
-        </div>
+        <MessageActions sentAt={sentAt} onCopy={copyClick} className={styles.messageActions} onRewind={onRewind && rewindClick} />
       </>
     );
   } else if (row.kind === 'assistant' && appearance === 'chat') {
     shellClass = `${styles.row} ${styles.answerRow}`;
     content = (
-      <div className={styles.answer}>
-        <MarkdownText text={row.text} cwd={cwd} query={findQuery} active={findActive} />
-      </div>
+      <>
+        <div className={styles.answer}>
+          <MarkdownText text={row.text} cwd={cwd} query={findQuery} active={findActive} />
+        </div>
+        {!actionsBelow && <MessageActions sentAt={sentAt} onCopy={copyClick} className={`${styles.messageActions} ${styles.answerActions}`} />}
+      </>
     );
   } else if (row.kind === 'user') {
     shellClass = `${styles.row} ${styles.userRow}`;
@@ -542,12 +537,11 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
   return (
     <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={selectClick}>
       {content}
-      {!isBubble && (
+      {!hasFooter && (
         <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
           <Copy size={12} strokeWidth={2} />
         </button>
       )}
-      {!isBubble && sentAt !== null && <span className={styles.sentAt}>{formatTimeHHMM(sentAt)}</span>}
     </div>
   );
 };

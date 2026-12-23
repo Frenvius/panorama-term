@@ -15,6 +15,7 @@ import ChatRails from './ChatRails';
 import HandoffNotice from './HandoffNotice';
 import ChatSpinner from '../ChatSpinner';
 import RevertChoice from './RevertChoice';
+import MessageActions from './MessageActions';
 import Collapse from '~/components/commons/Collapse';
 import ScrollArea from '~/components/commons/ScrollArea';
 import { useTurnAnimation } from '~/usecase/hooks/useTurnAnimation';
@@ -326,7 +327,12 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     if (toggled && index != null) virtualizer.scrollToIndex(index, { align: toggled.align });
   }, [expandedGroupIds, virtualizer]);
 
-  const renderRow = (row: ChatLogRow, sentAt: number | null = null) => {
+  const answerAbove = (index: number) => {
+    const item = displayItems[index - 1];
+    return displayItems[index]?.kind === 'work' && item?.kind === 'row' && item.row.kind === 'assistant' ? item : null;
+  };
+
+  const renderRow = (row: ChatLogRow, sentAt: number | null = null, actionsBelow = false) => {
     const matched = find.matchIds.has(row.id);
     return (
       <LogRow
@@ -335,6 +341,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         cwd={cwd}
         appearance={appearance}
         sentAt={sentAt}
+        actionsBelow={actionsBelow}
         selected={selectionVisible && row.id === selectedRowId}
         expanded={expandedIds.has(row.id)}
         findQuery={matched ? find.query.trim() : undefined}
@@ -369,18 +376,19 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     );
   };
 
-  const renderWork = (item: Extract<DisplayItem, { kind: 'work' }>) => (
+  const renderWork = (item: Extract<DisplayItem, { kind: 'work' }>, answer: ReturnType<typeof answerAbove>) => (
     <div className={styles.work}>
       <button type="button" aria-expanded={item.open} className={styles.workToggle} onClick={() => toggleWork(item)}>
         {item.label}
         <ChevronRight size={14} className={`${styles.groupChevron}${item.open ? ` ${styles.groupChevronOpen}` : ''}`} />
       </button>
+      {answer && <MessageActions sentAt={answer.at ?? null} className={styles.workActions} onCopy={() => chat.copyRow(answer.row)} />}
     </div>
   );
 
-  const renderDisplayItem = (display: DisplayItem) => {
+  const renderDisplayItem = (display: DisplayItem, index: number) => {
     if (display.kind === 'group') return renderGroup(display);
-    if (display.kind === 'work') return renderWork(display);
+    if (display.kind === 'work') return renderWork(display, answerAbove(index));
     if (display.kind === 'working') {
       return (
         <ChatSpinner
@@ -393,7 +401,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
       );
     }
     if (display.row.kind === 'user' && chat.revertRowId === display.row.id) return renderUserRow(display.row);
-    return renderRow(display.row, display.at ?? null);
+    return renderRow(display.row, display.at ?? null, answerAbove(index + 1) !== null);
   };
 
   const renderUserRow = (row: Extract<ChatLogRow, { kind: 'user' }>) => (
@@ -419,7 +427,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         className={styles.virtualItem}
         style={{ transform: `translateY(${item.start}px)` }}
       >
-        {renderDisplayItem(display)}
+        {renderDisplayItem(display, item.index)}
       </div>
     );
   };

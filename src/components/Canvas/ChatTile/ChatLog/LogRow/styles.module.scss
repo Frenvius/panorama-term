@@ -664,11 +664,7 @@
   padding: 0 16px;
 }
 
-.bubbleActions {
-  display: flex;
-  align-items: center;
-  height: 24px;
-  color: var(--text-muted);
+.messageActions {
   opacity: 0;
   transition: opacity 0.1s;
 
@@ -676,31 +672,6 @@
   .selected &,
   &:focus-within {
     opacity: 1;
-  }
-}
-
-.bubbleTime {
-  padding: 0 8px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.bubbleAction {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: none;
-  border: none;
-  border-radius: var(--radius-md);
-  color: inherit;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--hover-2);
-    color: var(--text-1);
   }
 }
 
@@ -737,38 +708,17 @@
 }
 
 
+.answerRow {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 16px;
+}
+
 .answer {
-  flex: 1;
   min-width: 0;
 }
 
-.sentAt {
-  flex-shrink: 0;
-  align-self: center;
-  padding: 0 4px;
-  font-size: 11px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-  opacity: 0;
-  transition: opacity 0.1s;
-
-  .row:hover &,
-  .selected & {
-    opacity: 1;
-  }
-}
-
-// The time only arrives when the turn ends: its slot stays reserved so the answer never rewraps.
-.answerRow {
-  padding: 0 16px;
-
-  .sentAt {
-    width: 40px;
-    padding: 0;
-    text-align: right;
-  }
-
-  &:not(:has(.sentAt)) {
-    padding-right: 60px;
-  }
+.answerActions {
+  justify-content: flex-end;
 }
