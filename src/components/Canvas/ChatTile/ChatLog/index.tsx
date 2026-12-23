@@ -38,7 +38,7 @@ const LIST_TOP_OFFSET = 8;
 const fitsViewport = (el: HTMLElement) => el.scrollHeight - el.clientHeight <= TAIL_THRESHOLD;
 
 const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatLogProps) => {
-  const { rows, selectedRowId, expandedIds, session } = chat;
+  const { rows, selectedRowId, selectionVisible, expandedIds, session } = chat;
   const cwd = session?.cwd ?? '';
   const hasHandoff = chat.handoff !== null;
 
@@ -285,12 +285,12 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         cwd={cwd}
         appearance={rowAppearance}
         sentAt={sentAt}
-        selected={row.id === selectedRowId}
+        selected={selectionVisible && row.id === selectedRowId}
         expanded={expandedIds.has(row.id)}
         findQuery={matched ? find.query.trim() : undefined}
         findActive={matched && row.id === find.currentRowId}
         questionAnswer={row.kind === 'question' ? chat.questionAnswers[row.requestId] : undefined}
-        onSelect={onSelectRow}
+        onSelect={chat.pickRow}
         onToggleExpand={onToggleExpand}
         onCopy={chat.copyRow}
         onRewind={canRewind ? chat.openRevert : undefined}

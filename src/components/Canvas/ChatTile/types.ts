@@ -78,6 +78,7 @@ export interface ChatTileContext {
   selection: ChatAgentSelection;
   handoff: ChatHandoff | null;
   selectedRowId: string | null;
+  selectionVisible: boolean;
   expandedIds: Set<string>;
   lastCost: number | null;
   pendingPermissionId: string | null;
@@ -91,6 +92,7 @@ export interface ChatTileContext {
   cancelRevert: () => void;
   changeSelection: (patch: Partial<ChatAgentSelection>) => void;
   toggleFavorite: (key: string) => void;
+  pickRow: (rowId: string) => void;
   selectRow: (delta: number) => void;
   toggleExpandSelected: () => void;
   copyRow: (row: ChatLogRow) => void;

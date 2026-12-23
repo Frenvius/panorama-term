@@ -98,6 +98,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     started: Boolean(session?.provider_session_id)
   });
   const [selectedRowId, setSelectedRowId] = React.useState<string | null>(null);
+  const [selectionVisible, setSelectionVisible] = React.useState(false);
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   const [revertRowId, setRevertRowId] = React.useState<string | null>(null);
   const [findOpen, setFindOpen] = React.useState(false);
@@ -171,8 +172,19 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     onPatchTile({ chatSelection: selection });
   }, [selection, prefsReady, onPatchTile]);
 
+  const pickRow = React.useCallback((rowId: string) => {
+    setSelectedRowId(rowId);
+    setSelectionVisible(false);
+  }, []);
+
+  const highlightRow = React.useCallback((rowId: string | null) => {
+    setSelectedRowId(rowId);
+    setSelectionVisible(true);
+  }, []);
+
   const selectRow = React.useCallback(
     (delta: number) => {
+      setSelectionVisible(true);
       setSelectedRowId((prev) => {
         if (rows.length === 0) return null;
         const index = prev ? rows.findIndex((r) => r.id === prev) : -1;
@@ -324,10 +336,10 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const openRevert = React.useCallback(
     (rowId: string) => {
       if (session?.status === 'running') return;
-      setSelectedRowId(rowId);
+      pickRow(rowId);
       setRevertRowId((current) => (current === rowId ? null : rowId));
     },
-    [session]
+    [session, pickRow]
   );
 
   const confirmRevert = React.useCallback(
@@ -584,6 +596,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     selection,
     handoff,
     selectedRowId,
+    selectionVisible,
     expandedIds,
     lastCost,
     pendingPermissionId,
@@ -597,6 +610,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     cancelRevert,
     changeSelection,
     toggleFavorite,
+    pickRow,
     selectRow,
     toggleExpandSelected,
     copyRow,
@@ -627,7 +641,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
         findActions={findActions}
         focusRowId={focusRowId}
         onToggleExpand={toggleExpand}
-        onSelectRow={setSelectedRowId}
+        onSelectRow={highlightRow}
         scrollToBottomRef={scrollToBottomRef}
       />
       <ChatStatus chat={context} />
