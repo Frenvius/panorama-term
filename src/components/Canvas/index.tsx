@@ -39,7 +39,7 @@ import { type TasksLink, useTasksLink, onTasksTileRequest } from '~/usecase/util
 import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
-import { CELL, TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT, FRAME_COLOR } from '~/usecase/util/constants';
+import { CELL, TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT, SHELL_CHROME_Y, FRAME_COLOR } from '~/usecase/util/constants';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { showToast } from '~/usecase/util/toasts';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
@@ -610,8 +610,26 @@ const Canvas = () => {
       : undefined;
   const splitting = fsId !== null && activeEditorTab !== null;
   const fsWidth = splitting ? Math.min(Math.max(Math.round(areaW * fsSplit), FS_MIN), areaW - FS_MIN - FS_GAP) : areaW;
-  const fsBox: FsBox = { x: navInset - dockedLeft, y: 0, width: fsWidth, height: size.h - 72 };
-  const benchOffset = { ['--bench-offset' as string]: splitting ? `${fsWidth + FS_GAP}px` : '0px' };
+  const fsBox: FsBox = { x: navInset - dockedLeft, y: 0, width: fsWidth, height: size.h - SHELL_CHROME_Y };
+  const cornerLeft = navInset > 0 ? '0px' : 'var(--window-controls-left)';
+  const cornerRight = rightInset > 0 ? '0px' : 'var(--window-controls-right)';
+  const rootStyle = {
+    ['--bench-offset' as string]: splitting ? `${fsWidth + FS_GAP}px` : '0px',
+    ['--corner-left' as string]: cornerLeft,
+    ['--corner-right' as string]: cornerRight,
+    ['--bench-corner-left' as string]: splitting ? '0px' : cornerLeft,
+    ['--tile-corner-right' as string]: splitting ? '0px' : cornerRight
+  };
+  const controlsFloating = rightInset === 0 && fsId === null && activeEditorTab === null;
+
+  React.useLayoutEffect(() => {
+    if (!controlsFloating) return;
+    const root = document.documentElement;
+    root.dataset.windowControls = 'floating';
+    return () => {
+      delete root.dataset.windowControls;
+    };
+  }, [controlsFloating]);
 
   const moveSplit = (clientX: number) => {
     const ratio = (clientX - 9 - navInset - FS_GAP / 2) / areaW;
@@ -1348,7 +1366,7 @@ const Canvas = () => {
   );
 
   return (
-    <div className={fsId ? `${styles.root} ${styles.rootFs}` : styles.root} style={benchOffset}>
+    <div className={fsId ? `${styles.root} ${styles.rootFs}` : styles.root} style={rootStyle}>
       <div
         ref={bgRef}
         style={bgStyle}

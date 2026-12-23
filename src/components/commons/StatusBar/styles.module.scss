@@ -7,11 +7,45 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  height: 24px;
-  padding: 0 8px;
+  height: var(--shell-bottom);
+  padding: 0 8px 0 0;
   font-size: 11px;
   color: var(--text-muted);
   user-select: none;
+}
+
+.workspace {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  color: var(--text-muted);
+  border-radius: 6px;
+  background: transparent;
+
+  &:hover {
+    color: var(--text-1);
+    background: var(--hover-2);
+  }
+}
+
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 100%;
+  margin-right: 8px;
 }
 
 .end {

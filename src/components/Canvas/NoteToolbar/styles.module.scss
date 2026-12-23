@@ -1,6 +1,6 @@
 .bar {
   position: fixed;
-  top: 52px;
+  top: calc(var(--shell-top) + 6px);
   left: 50%;
   z-index: 300;
   display: flex;

@@ -23,6 +23,7 @@ export const CHAT_WIDTH = 640;
 export const CHAT_HEIGHT = 520;
 export const TILE_HEADER = 28;
 export const TOOLBAR_HEIGHT = 40;
+export const SHELL_CHROME_Y = 38;
 export const TILE_MIN_WIDTH = 200;
 export const TILE_MIN_HEIGHT = 120;
 export const TILE_GAP = 6;

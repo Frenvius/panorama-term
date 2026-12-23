@@ -16,7 +16,7 @@
 
 .bg {
   position: absolute;
-  inset: 38px 0 16px;
+  inset: 0 0 calc(var(--shell-bottom) - 8px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -34,6 +34,7 @@
 }
 
 .center {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -45,6 +46,15 @@
 .noteToolbarDock {
   [class*='bar'] {
     top: auto;
-    bottom: 36px;
+    bottom: 40px;
   }
+}
+
+.homeDrag {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 36px;
 }

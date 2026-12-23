@@ -21,7 +21,7 @@ interface DockSidebarProps {
 
 const MIN_WIDTH_LEFT = 180;
 const MAX_WIDTH_LEFT = 420;
-const MIN_WIDTH_RIGHT = 220;
+const MIN_WIDTH_RIGHT = 260;
 const MAX_WIDTH_RIGHT = 560;
 
 const DockSidebar = ({ side, mode, width, panels, onWidth, onClose, renderPanel }: DockSidebarProps) => {
@@ -58,7 +58,7 @@ const DockSidebar = ({ side, mode, width, panels, onWidth, onClose, renderPanel 
     <aside className={styles.sidebar} style={{ width: clampedWidth }}>
       {side === 'right' && <div className={styles.resizerLeft} onPointerDown={handleStartResize} />}
 
-      <div className={styles.header}>
+      <div className={styles.header} data-window-drag>
         <DockStrip mode={mode} side={side} panels={panels} />
         <button
           type="button"

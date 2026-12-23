@@ -39,6 +39,10 @@
 
 :root {
   color-scheme: dark;
+  --shell-top: 8px;
+  --shell-bottom: 28px;
+  --window-controls-left: 0px;
+  --window-controls-right: 0px;
   --font-ui:
     system-ui,
     -apple-system,

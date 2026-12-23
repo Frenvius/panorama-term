@@ -1,8 +1,8 @@
 .overlay {
   position: absolute;
-  top: 47px;
+  top: calc(var(--shell-top) + 1px);
   right: calc(9px + var(--dock-right-inset, 0px));
-  bottom: 25px;
+  bottom: calc(var(--shell-bottom) + 1px);
   left: calc(9px + var(--nav-inset, 0px));
   z-index: 106;
   display: flex;

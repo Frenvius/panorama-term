@@ -14,9 +14,9 @@
   }
 }
 
-// Fullscreen lifts the canvas over the titlebar and status bar, but the root itself
+// Fullscreen lifts the canvas over the status bar, but the root itself
 // covers the whole window and is transparent there: let clicks outside its children
-// fall through to the bars. :where keeps the children's own pointer-events winning.
+// fall through to the bar. :where keeps the children's own pointer-events winning.
 .rootFs {
   z-index: 30;
   pointer-events: none;
@@ -28,7 +28,7 @@
 
 .bg {
   position: absolute;
-  inset: 46px 8px 24px;
+  inset: var(--shell-top) 8px var(--shell-bottom);
   overflow: hidden;
   cursor: grab;
   background: var(--surface-2);
@@ -131,8 +131,8 @@
 
 .navRevealZone {
   position: absolute;
-  top: 47px;
-  bottom: 25px;
+  top: calc(var(--shell-top) + 1px);
+  bottom: calc(var(--shell-bottom) + 1px);
   left: 0;
   z-index: 20;
   width: 26px;
@@ -160,9 +160,9 @@
 
 .dockRightRevealZone {
   position: absolute;
-  top: 47px;
+  top: calc(var(--shell-top) + 1px);
   right: 0;
-  bottom: 25px;
+  bottom: calc(var(--shell-bottom) + 1px);
   z-index: 20;
   width: 26px;
 

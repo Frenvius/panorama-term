@@ -21,12 +21,12 @@
   }
 
   &[data-corner='top-right'] {
-    top: 12px;
+    top: calc(12px + min(32px, var(--window-controls-right)));
     right: calc(14px + var(--dock-right-inset, 0px));
   }
 
   &[data-corner='top-left'] {
-    top: 12px;
+    top: calc(12px + min(32px, var(--window-controls-left)));
     left: 14px;
   }
 

@@ -28,7 +28,6 @@ import AddProjectModal from './AddProjectModal';
 import Toasts from '~/components/commons/Toasts';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import { fileKey } from '~/usecase/util/fileTree';
-import { type FocusSidebar, setFocusSidebars } from '~/usecase/util/focusSidebars';
 import { onRefDiff } from '~/usecase/util/refDiff';
 import CommandBar from '~/components/Canvas/CommandBar';
 import { writeNote } from '~/adapter/notes/notes.client';
@@ -182,14 +181,10 @@ const ProjectView = () => {
   const leftHasVisible = leftPanels.length > 0;
   const rightHasVisible = rightPanels.length > 0;
 
-  React.useLayoutEffect(() => {
-    const sidebars: FocusSidebar[] = [];
-    if (leftHasVisible) sidebars.push({ side: 'left', open: leftOpen, toggle: toggleLeftSidebar });
-    if (rightHasVisible) sidebars.push({ side: 'right', open: rightOpen, toggle: toggleRightSidebar });
-    setFocusSidebars(sidebars);
-  }, [leftHasVisible, rightHasVisible, leftOpen, rightOpen, toggleLeftSidebar, toggleRightSidebar]);
-
-  React.useLayoutEffect(() => () => setFocusSidebars([]), []);
+  const centerCorners = {
+    ['--corner-left' as string]: leftHasVisible && leftOpen ? '0px' : 'var(--window-controls-left)',
+    ['--corner-right' as string]: rightHasVisible && rightOpen ? '0px' : 'var(--window-controls-right)'
+  };
 
   const commandBarRef = React.useRef(commandBarOpen);
   commandBarRef.current = commandBarOpen;
@@ -982,7 +977,7 @@ const ProjectView = () => {
           )}
           {leftHasVisible && !leftOpen && <SidebarReveal side="left" onOpen={handleLeftOpen} />}
 
-          <main ref={centerRef} className={styles.center}>
+          <main ref={centerRef} className={styles.center} style={centerCorners}>
             {panelState && hasOpenTabs && !homeOpen ? (
               <PanelSplitTree
                 node={panelState.layout}
@@ -994,12 +989,15 @@ const ProjectView = () => {
                 handlers={splitTreeHandlers}
               />
             ) : (
-              <HomeView
-                key={activeProject ?? 'none'}
-                actions={homeActions}
-                activeProject={activeProject}
-                recentProjects={recentProjects}
-              />
+              <>
+                <div className={styles.homeDrag} data-window-drag />
+                <HomeView
+                  key={activeProject ?? 'none'}
+                  actions={homeActions}
+                  activeProject={activeProject}
+                  recentProjects={recentProjects}
+                />
+              </>
             )}
           </main>
 

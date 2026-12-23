@@ -2,9 +2,11 @@ import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
 import React from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Plus, Check, RefreshCw } from 'lucide-react';
+import { Plus, Check, RefreshCw, Settings as SettingsIcon } from 'lucide-react';
 
 import ContextMenu from '~/components/commons/ContextMenu';
+import UpdateIndicator from '~/components/commons/UpdateIndicator';
+import SpaceSwitcher from '~/components/commons/StatusBar/SpaceSwitcher';
 import { useAgentUsage } from '~/usecase/hooks/useAgentUsage';
 import { useMemoryVisible, toggleMemoryVisible } from '~/usecase/hooks/useMemoryVisible';
 import { useUsageProviders, toggleUsageProvider } from '~/usecase/hooks/useUsageProviders';
@@ -39,6 +41,8 @@ const StatusBar = () => {
     setMenu({ x: e.clientX, y: e.clientY });
   };
 
+  const openSettings = () => requestSettings('canvas');
+
   const closeMenu = React.useCallback(() => setMenu(null), []);
 
   const checkIcon = (checked: boolean) => (checked ? <Check size={14} strokeWidth={2} /> : <span />);
@@ -57,33 +61,49 @@ const StatusBar = () => {
 
   return (
     <footer className={styles.root} onContextMenu={openMenu}>
-      {remote && remote.status !== 'disconnected' && (
-        <button className={styles.add} onClick={() => requestSettings('remote')}>
-          {remoteLabel(remote)}
-          {remote.transport === 'relay' && transfer && (
-            <span className={styles.transfer}>
-              {remoteTransferLabel(transfer)}
-              {transfer.total != null && transfer.total > 0 && <span className={styles.progress}><span style={{ width: `${Math.min(100, transfer.done / transfer.total * 100)}%` }} /></span>}
-            </span>
-          )}
+      <div className={styles.workspace}>
+        <SpaceSwitcher />
+        <button
+          type="button"
+          onClick={openSettings}
+          className={styles.settings}
+          aria-label="Settings"
+          data-tooltip="Settings"
+          data-tooltip-place="top"
+        >
+          <SettingsIcon size={14} strokeWidth={1.75} />
         </button>
-      )}
-      {shown.map((u) => (
-        <UsageSegment usage={u} key={u.provider} onAccountSwitched={refresh} />
-      ))}
-      {enabled.length > 0 ? (
-        <button onClick={refresh} className={styles.icon} data-tooltip-place="top" data-tooltip="Refresh usage">
-          <RefreshCw size={11} strokeWidth={1.75} className={loading ? styles.spin : undefined} />
-        </button>
-      ) : (
-        <button onClick={openMenu} className={styles.add}>
-          <Plus size={11} strokeWidth={1.75} />
-          Usage
-        </button>
-      )}
+      </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={items} onClose={closeMenu} />}
       <div className={styles.end}>
+        <div className={styles.usage}>
+          {remote && remote.status !== 'disconnected' && (
+            <button className={styles.add} onClick={() => requestSettings('remote')}>
+              {remoteLabel(remote)}
+              {remote.transport === 'relay' && transfer && (
+                <span className={styles.transfer}>
+                  {remoteTransferLabel(transfer)}
+                  {transfer.total != null && transfer.total > 0 && <span className={styles.progress}><span style={{ width: `${Math.min(100, transfer.done / transfer.total * 100)}%` }} /></span>}
+                </span>
+              )}
+            </button>
+          )}
+          {shown.map((u) => (
+            <UsageSegment usage={u} key={u.provider} onAccountSwitched={refresh} />
+          ))}
+          {enabled.length > 0 ? (
+            <button onClick={refresh} className={styles.icon} data-tooltip-place="top" data-tooltip="Refresh usage">
+              <RefreshCw size={11} strokeWidth={1.75} className={loading ? styles.spin : undefined} />
+            </button>
+          ) : (
+            <button onClick={openMenu} className={styles.add}>
+              <Plus size={11} strokeWidth={1.75} />
+              Usage
+            </button>
+          )}
+        </div>
         {memoryVisible && <MemoryIndicator />}
+        <UpdateIndicator />
         <VersionMenu />
       </div>
     </footer>

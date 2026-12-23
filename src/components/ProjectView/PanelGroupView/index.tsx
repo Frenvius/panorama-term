@@ -421,7 +421,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
 
   return (
     <div className={isFocused ? `${styles.panelGroup} ${styles.focused}` : styles.panelGroup} onPointerDown={focusGroup}>
-      <div className={styles.tabBar} data-tab-bar-group={group.id}>
+      <div className={styles.tabBar} data-window-drag data-tab-bar-group={group.id}>
         <div className={styles.tabList} role="tablist">
           {groupTiles.map((tile, index) => {
             const isActive = tile.id === activeTile?.id;

@@ -19,10 +19,23 @@
 
   &[data-direction='horizontal'] {
     flex-direction: row;
+
+    > .pane:first-child {
+      --corner-right: 0px;
+    }
+
+    > .pane:last-child {
+      --corner-left: 0px;
+    }
   }
 
   &[data-direction='vertical'] {
     flex-direction: column;
+
+    > .pane:last-child {
+      --corner-left: 0px;
+      --corner-right: 0px;
+    }
   }
 }
 

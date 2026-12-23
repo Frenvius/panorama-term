@@ -67,6 +67,11 @@
   user-select: none;
   background: color-mix(in srgb, var(--surface-3) var(--tile-chrome-alpha), transparent);
   border-bottom: 1px solid var(--border-2);
+
+  &[data-window-drag] {
+    height: 36px;
+    padding: 0 calc(6px + var(--tile-corner-right, 0px)) 0 calc(10px + var(--corner-left, 0px));
+  }
 }
 
 .progressBar {

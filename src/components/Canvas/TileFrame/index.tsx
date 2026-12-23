@@ -78,6 +78,8 @@ const commitCount = (n: number): string => (n > 99 ? '99+' : String(n));
 
 const tileCrash = (retry: () => void) => <CrashNotice title="This tile hit an error" action="Reload tile" onAction={retry} />;
 
+const FS_HEADER_EXTRA = 8;
+
 const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
   const { actions, spaces, activeSpaceId, fsBox, exiting, boards } = useTileHost();
   const { live, active, hidden, visible, selected, fullscreen, alert } = status;
@@ -707,7 +709,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     ? { width: bodyW, height: bodyH }
     : { width: bodyW, height: bodyH, transform: `scale(${k})`, transformOrigin: 'top left' as const };
   const term = tile.type === 'term' && live;
-  const { cols: termCols, rows: termRows } = termGridOf(bodyW + TILE_GAP, bodyH + TILE_GAP, cellW);
+  const { cols: termCols, rows: termRows } = termGridOf(bodyW + TILE_GAP, bodyH + TILE_GAP - (fullscreen ? FS_HEADER_EXTRA : 0), cellW);
   const anim = fullscreen ? (exiting ? styles.fsExit : styles.fsEnter) : null;
   const cls = [styles.tile, note && styles.sticky, tile.pinned && styles.pinnedTile, note && linkActive && styles.linkActive, selected && !fullscreen && styles.selected, active && !fullscreen && styles.active, anim].filter(Boolean).join(' ');
   const gone = { display: hidden ? 'none' : undefined };
@@ -728,6 +730,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
       <div data-tile={tile.id} className={cls} style={{ top: sy, left: sx, zIndex: z, ...box, ...gone, ...noteTint }}>
         <div
           className={styles.header}
+          data-window-drag={fullscreen || undefined}
           onPointerUp={endDrag}
           onPointerDown={startDrag}
           onPointerMove={onDrag}

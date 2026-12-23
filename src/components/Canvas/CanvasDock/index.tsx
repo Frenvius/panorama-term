@@ -70,13 +70,14 @@ interface CanvasDockProps {
 
 const LEFT_WIDTH_KEY = 'panorama:navWidth';
 const RIGHT_WIDTH_KEY = 'panorama:dockRightWidth';
-const MIN_WIDTH = 200;
+const MIN_WIDTH = { left: 200, right: 260 };
 const MAX_WIDTH = 800;
+const DEFAULT_WIDTH = { left: 248, right: 280 };
 
 const savedWidth = (side: DockSide): number => {
   const key = side === 'left' ? LEFT_WIDTH_KEY : RIGHT_WIDTH_KEY;
   const raw = Number(getPref(key));
-  return raw >= MIN_WIDTH && raw <= MAX_WIDTH ? raw : 248;
+  return raw >= MIN_WIDTH[side] && raw <= MAX_WIDTH ? raw : DEFAULT_WIDTH[side];
 };
 
 const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff, activeGroupKey, recentProjects, alerts, agents, handlers, projectActions, tidy }: CanvasDockProps) => {
@@ -160,7 +161,7 @@ const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff,
 
     const move = (ev: PointerEvent) => {
       const delta = side === 'left' ? ev.clientX - startX : startX - ev.clientX;
-      next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startW + delta));
+      next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH[side], startW + delta));
       setWidth(next);
     };
     const up = () => {
@@ -187,7 +188,7 @@ const CanvasDock = ({ mode, side, tiles, groups, panels, activeTile, activeDiff,
 
   return (
     <div className={panelClass} style={{ width }} data-mode={mode}>
-      <div className={styles.header}>
+      <div className={styles.header} data-window-drag>
         <DockStrip mode="canvas" side={side} panels={panels} />
         <button
           className={styles.action}

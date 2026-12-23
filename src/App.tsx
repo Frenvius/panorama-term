@@ -2,8 +2,10 @@ import React from 'react';
 import Canvas from '~/components/Canvas';
 import ProjectView from '~/components/ProjectView';
 import Tooltip from '~/components/commons/Tooltip';
-import Titlebar from '~/components/commons/Titlebar';
 import StatusBar from '~/components/commons/StatusBar';
+import Settings from '~/components/commons/Settings';
+import WindowControls from '~/components/commons/WindowControls';
+import { onSettingsRequest, type SettingsSection } from '~/usecase/util/settingsNav';
 import { useSpacesContext } from '~/usecase/context/SpacesContext';
 import { useBackgroundNotify } from '~/components/commons/Notifications/backgroundWatch';
 import { useBackgroundChatNotify } from '~/components/commons/Notifications/chatBackgroundWatch';
@@ -14,6 +16,7 @@ import { useRemoteAccountEvents } from '~/usecase/hooks/useRemoteAccountEvents';
 
 const App = () => {
   const { spaceKey, activeSpaceId, activeSpaceMode } = useSpacesContext();
+  const [settingsSection, setSettingsSection] = React.useState<SettingsSection | null>(null);
 
   useBackgroundNotify();
   useBackgroundChatNotify();
@@ -21,6 +24,8 @@ const App = () => {
   useRemoteUpdate();
   useRemoteAccountEvents();
   useRemoteChangesElsewhere(activeSpaceId);
+
+  React.useEffect(() => onSettingsRequest(setSettingsSection), []);
 
   React.useEffect(() => {
     const blockBrowserFind = (e: KeyboardEvent) => {
@@ -32,11 +37,14 @@ const App = () => {
     return () => window.removeEventListener('keydown', blockBrowserFind);
   }, []);
 
+  const closeSettings = () => setSettingsSection(null);
+
   return (
     <>
-      <Titlebar />
+      <WindowControls />
       {activeSpaceId && (activeSpaceMode === 'focus' ? <ProjectView key={spaceKey} /> : <Canvas key={spaceKey} />)}
       <StatusBar />
+      {settingsSection && <Settings key={settingsSection} initialSection={settingsSection} onClose={closeSettings} />}
       <Tooltip />
     </>
   );

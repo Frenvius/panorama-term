@@ -52,6 +52,7 @@ const DockStrip = ({ mode, side, panels }: DockStripProps) => {
 
   return (
     <div
+      data-no-drag
       className={styles.strip}
       style={indicatorStyle}
       data-drag={dragPhase ?? undefined}

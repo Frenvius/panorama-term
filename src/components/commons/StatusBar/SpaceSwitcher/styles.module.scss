@@ -1,0 +1,98 @@
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px 0 8px;
+  border: none;
+  cursor: pointer;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  border-radius: 6px;
+  background: transparent;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: var(--hover-2);
+  }
+
+  svg {
+    color: var(--text-muted);
+  }
+}
+
+.name {
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e0a33e;
+}
+
+.popover {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  padding: 4px;
+  color: var(--text-1);
+  font-size: 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--surface-2);
+  box-shadow: var(--shadow-pop);
+  user-select: none;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.separator {
+  height: 1px;
+  margin: 4px;
+  background: var(--border-1);
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  cursor: pointer;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  border-radius: 6px;
+  background: transparent;
+
+  &:hover {
+    color: var(--text-1);
+    background: var(--hover-1);
+  }
+}
+
+.optionLabel {
+  flex: 1;
+}
+
+.shortcut {
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+}

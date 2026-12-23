@@ -83,7 +83,7 @@
   gap: 8px;
   height: 36px;
   flex: none;
-  padding: 0 8px;
+  padding: 0 calc(8px + var(--corner-right, 0px)) 0 calc(8px + var(--corner-left, 0px));
   border-bottom: 1px solid var(--border-1);
 }
 

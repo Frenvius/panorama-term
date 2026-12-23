@@ -116,7 +116,7 @@ const Workbench = ({ tabs, active, exiting, diffFiles, handlers }: WorkbenchProp
 
   return (
     <div className={shell}>
-      <div className={styles.header}>
+      <div className={styles.header} data-window-drag>
         <div className={styles.tabs}>
           {tabs.map((tab) => {
             const select = () => onSelect(tab.key);
@@ -130,6 +130,7 @@ const Workbench = ({ tabs, active, exiting, diffFiles, handlers }: WorkbenchProp
               <div
                 key={tab.key}
                 className={styles.tab}
+                data-no-drag
                 onClick={select}
                 onDoubleClick={pin}
                 title={tab.path}

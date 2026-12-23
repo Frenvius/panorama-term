@@ -23,7 +23,7 @@
   justify-content: space-between;
   gap: 4px;
   height: 36px;
-  padding: 0 6px;
+  padding: 0 calc(6px + var(--corner-right, 0px)) 0 calc(6px + var(--corner-left, 0px));
   user-select: none;
   background: transparent;
   border-bottom: 1px solid var(--border-1);

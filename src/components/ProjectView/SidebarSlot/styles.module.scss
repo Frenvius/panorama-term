@@ -2,6 +2,14 @@
   display: flex;
   flex: none;
 
+  &[data-side='left'] {
+    --corner-left: var(--window-controls-left);
+  }
+
+  &[data-side='right'] {
+    --corner-right: var(--window-controls-right);
+  }
+
   &[data-sliding='true'] {
     position: absolute;
     top: 8px;

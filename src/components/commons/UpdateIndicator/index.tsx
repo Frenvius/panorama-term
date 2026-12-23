@@ -1,4 +1,5 @@
 import React from 'react';
+import ReactDOM from 'react-dom';
 import { Download, RotateCw, RefreshCw, AlertCircle } from 'lucide-react';
 
 import { useUpdater } from '~/usecase/hooks/useUpdater';
@@ -17,13 +18,15 @@ const UpdateIndicator = () => {
   const { state, restart, dismiss, checkForUpdate, downloadAndInstall } = useUpdater();
   const [open, setOpen] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
 
   const { notes, error, status, version, downloaded, contentLength, currentVersion } = state;
 
   React.useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!rootRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
@@ -52,7 +55,7 @@ const UpdateIndicator = () => {
           : `Update available: v${version}`;
 
   return (
-    <div className={styles.root} ref={rootRef} data-no-drag>
+    <div className={styles.root} ref={rootRef}>
       <button className={`${styles.trigger} ${status === 'error' ? styles.err : ''}`} onClick={toggleOpen} title={title}>
         {status === 'error' && <AlertCircle size={14} strokeWidth={1.75} />}
         {status === 'ready' && <RotateCw size={14} strokeWidth={1.75} />}
@@ -64,8 +67,8 @@ const UpdateIndicator = () => {
           </>
         )}
       </button>
-      {open && (
-        <div className={styles.panel}>
+      {open && ReactDOM.createPortal(
+        <div ref={panelRef} className={styles.panel}>
           <div className={styles.header}>
             <span className={styles.heading}>
               {status === 'available' && 'Update available'}
@@ -129,7 +132,8 @@ const UpdateIndicator = () => {
               </div>
             </>
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
