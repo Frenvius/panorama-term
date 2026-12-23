@@ -646,10 +646,14 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       />
       <ChatStatus chat={context} />
       <ChatQueue queue={queue} onEdit={queueEdit} onRemove={queueRemove} onSteer={queueSteer} />
-      {(showSpinner || copyNotice > 0) && (
+      {showSpinner && (
         <div className={styles.activityRow}>
-          {showSpinner && <ChatSpinner appearance="detailed" runningSince={runningSince} compacting={compacting} hookWait={hookWait} onStop={stopTurn} />}
-          {copyNotice > 0 && <span key={copyNotice} role="status" className={styles.copyNotice}>Copied to clipboard</span>}
+          <ChatSpinner appearance="detailed" runningSince={runningSince} compacting={compacting} hookWait={hookWait} onStop={stopTurn} />
+        </div>
+      )}
+      {copyNotice > 0 && (
+        <div className={styles.copyAnchor}>
+          <span key={copyNotice} role="status" className={styles.copyNotice}>Copied to clipboard</span>
         </div>
       )}
       <PromptBar
