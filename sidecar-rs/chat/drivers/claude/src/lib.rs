@@ -765,8 +765,11 @@ impl<W: Write> ClaudeCoordinator<W> {
         self.state.busy = true;
         self.state.interrupted_turn = false;
         self.state.interrupt_request_id = None;
-        if !self.state.title_requested && self.state.title_prompt.is_none() && !input.text.trim().is_empty() {
-            self.state.title_prompt = Some(input.text.clone());
+        if !self.state.title_requested && self.state.title_prompt.is_none() {
+            let prompt = chat_session::strip_image_markers(&input.text);
+            if !prompt.trim().is_empty() {
+                self.state.title_prompt = Some(prompt);
+            }
         }
         let images = input
             .images

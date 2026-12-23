@@ -17,9 +17,10 @@ const edit = (id: string, input: unknown, status: 'ok' | 'error' = 'ok'): ChatLo
 });
 
 test('chatPrompts lists user messages and names image-only ones', () => {
-  expect(chatPrompts([user('a', ' hi '), edit('t', {}), user('b', '')])).toEqual([
+  expect(chatPrompts([user('a', ' hi '), edit('t', {}), user('b', ''), user('c', '[Image #1]')])).toEqual([
     { id: 'a', text: 'hi' },
-    { id: 'b', text: 'Image' }
+    { id: 'b', text: 'Image' },
+    { id: 'c', text: 'Image' }
   ]);
 });
 

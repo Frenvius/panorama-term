@@ -11,7 +11,7 @@ import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import PromptBar from '~/components/commons/PromptBar';
 import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
 import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
-import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
+import { useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
 import { useChatFiles } from '~/usecase/hooks/useChatFiles';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
 import { filesDiffStat } from '~/usecase/util/chatOutline';
@@ -468,7 +468,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     if (!draft || isDraftEmpty(draft)) return;
     e.preventDefault();
     e.stopPropagation();
-    steer(draft.text.replace(IMAGE_MARKER_RE, '').trim(), draft.images);
+    steer(draft.text.trim(), draft.images);
     controllerRef.current?.setPromptText('');
   };
 

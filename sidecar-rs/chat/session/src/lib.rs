@@ -89,6 +89,25 @@ pub fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
+pub fn strip_image_markers(text: &str) -> String {
+    const OPEN: &str = "[Image #";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let (before, end) = if digits > 0 && after[digits..].starts_with(']') {
+            (start, start + OPEN.len() + digits + 1)
+        } else {
+            (start + OPEN.len(), start + OPEN.len())
+        };
+        out.push_str(&rest[..before]);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn one_line_title(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&flat, MAX_HISTORY_TITLE_CHARS)
@@ -764,6 +783,12 @@ mod tests {
 
     fn reasoning(id: &str, text: Option<&str>, tokens: Option<u64>) -> SessionEvent {
         SessionEvent::Reasoning { message_id: id.into(), text: text.map(Into::into), tokens }
+    }
+
+    #[test]
+    fn image_markers_are_stripped_and_lookalikes_kept() {
+        assert_eq!(strip_image_markers("fix [Image #1] and [Image #12]"), "fix  and ");
+        assert_eq!(strip_image_markers("[Image #x] [Image #1"), "[Image #x] [Image #1");
     }
 
     #[test]

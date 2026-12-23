@@ -7,6 +7,7 @@ import type { MarkdownSlots } from '~/usecase/util/markdownRender';
 import React from 'react';
 import { Copy, Undo2, ChevronRight } from 'lucide-react';
 
+import UserText from '../UserText';
 import UserImage from '../UserImage';
 import ChatImage from '../ChatImage';
 import SentFiles from '../SentFiles';
@@ -208,7 +209,9 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
             </div>
           )}
           <div className={styles.bubble}>
-            <div className={styles.bubbleText}>{highlightText(row.text, findQuery, findActive)}</div>
+            <div className={styles.bubbleText}>
+              <UserText text={row.text} query={findQuery} active={findActive} images={row.images} />
+            </div>
           </div>
         </div>
         <div className={styles.bubbleActions}>
@@ -238,7 +241,7 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
         <span className={styles.userPrompt}>❯</span>
         <div className={styles.userContent}>
           <div className={styles.userText}>
-            {highlightText(row.text, findQuery, findActive)}
+            <UserText text={row.text} query={findQuery} active={findActive} images={row.images} />
             {onRewind && (
               <button type="button" className={styles.rewindBtn} onClick={rewindClick} aria-label="Rewind to this message" title="Rewind to this message">
                 <Undo2 size={12} strokeWidth={2} />

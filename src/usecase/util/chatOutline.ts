@@ -3,6 +3,7 @@ import type { TreeFile, TreeNode } from '~/usecase/util/fileTree';
 import type { ChatLogRow, ChatCheckpoint } from '~/usecase/converter/chatSession.converter';
 import type { ChatFileStat, ChatTodoItem } from '~/domain/interfaces/chatSession.interface';
 
+import { stripImageMarkers } from '~/usecase/util/imageMarkers';
 import { editDiff, relativePath } from '~/usecase/util/chatFormat';
 import { sortTree, compactTree, buildDirTree } from '~/usecase/util/fileTree';
 
@@ -25,7 +26,7 @@ interface FileEdit {
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {});
 
 export const chatPrompts = (rows: ChatLogRow[]): ChatPromptEntry[] =>
-  rows.flatMap((row) => (row.kind === 'user' ? [{ id: row.id, text: row.text.trim() || 'Image' }] : []));
+  rows.flatMap((row) => (row.kind === 'user' ? [{ id: row.id, text: stripImageMarkers(row.text) ? row.text.trim() : 'Image' }] : []));
 
 export const turnRowsOf = (rows: ChatLogRow[], promptId: string | null): ChatLogRow[] => {
   const start = rows.findIndex((row) => row.id === promptId);

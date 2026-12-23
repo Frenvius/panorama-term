@@ -2953,14 +2953,15 @@ fn set_status(session: &mut Session, next: SessionStatus, transition: &mut Event
 }
 
 fn truncate_title(text: &str) -> String {
+    let text = chat_session::strip_image_markers(text);
     let first_line = text
         .lines()
-        .map(str::trim)
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .find(|line| !line.is_empty())
         .unwrap_or_default();
     let count = first_line.chars().count();
     if count <= MAX_TITLE_CHARS {
-        return first_line.to_string();
+        return first_line;
     }
     let truncated: String = first_line.chars().take(MAX_TITLE_CHARS - 3).collect();
     format!("{}...", truncated.trim_end())

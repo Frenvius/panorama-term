@@ -29,7 +29,10 @@ export const partsToDraft = (parts: ContentPart[]): DraftState => {
 };
 
 export const withImageMarkers = (text: string, images: string[]): DraftState => {
-  const markers = images.map((_, i) => `[Image #${i + 1}]`).join(' ');
+  const markers = images
+    .map((_, i) => `[Image #${i + 1}]`)
+    .filter((marker) => !text.includes(marker))
+    .join(' ');
   return { text: [text, markers].filter(Boolean).join(' '), images: [...images] };
 };
 

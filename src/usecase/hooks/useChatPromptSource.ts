@@ -6,6 +6,7 @@ import type { CwdFileHit } from '~/adapter/fs/fs.client';
 import React from 'react';
 
 import { fuzzyMatch } from '~/usecase/util/fuzzy';
+import { stripImageMarkers } from '~/usecase/util/imageMarkers';
 import { searchCwdFiles } from '~/adapter/fs/fs.client';
 import { EFFORTS, PERMISSION_MODES, PROVIDER_LABEL, PROVIDER_ORDER } from '~/components/Canvas/ChatTile/constants';
 import { EFFORT_LEVELS } from '~/components/Terminal/AgentBar/constants';
@@ -15,8 +16,6 @@ import { formatCombo, getBinding } from '~/usecase/util/keybindings';
 export const CHAT_HISTORY_KEY = 'chat:prompthistory';
 
 const CYCLED_PERMISSION_MODES: ChatPermissionMode[] = ['ask', 'accept_edits', 'auto'];
-
-export const IMAGE_MARKER_RE = /\[Image #\d+\]/g;
 
 const LOCAL_COMMANDS: ChatSlashCommand[] = [
   { name: '/new', description: 'Start a new conversation', argument_hint: null },
@@ -126,16 +125,16 @@ export const useChatPromptSource = ({
   }, [providerCommands, provider?.compact]);
 
   const submit = async (text: string, images: string[]) => {
-    const message = text.replace(IMAGE_MARKER_RE, '').trim();
-    if (LOCAL_COMMAND_NAMES.has(message)) {
+    const command = stripImageMarkers(text);
+    if (LOCAL_COMMAND_NAMES.has(command)) {
       newChat();
       return;
     }
-    if (message === '/compact') {
+    if (command === '/compact') {
       if (!compact()) throw new Error('chat session not connected');
       return;
     }
-    if (!send(message, images)) throw new Error('chat session not connected');
+    if (!send(text.trim(), images)) throw new Error('chat session not connected');
   };
 
   const escape = () => {
