@@ -9,7 +9,6 @@
   border: 1px solid var(--line-island);
   border-radius: 8px;
   background: var(--surface-2);
-  box-shadow: var(--shadow-island);
 
   &[data-floating] {
     background: color-mix(in srgb, var(--surface-3) 86%, transparent);

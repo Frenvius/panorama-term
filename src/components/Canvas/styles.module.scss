@@ -137,6 +137,8 @@
   &[data-mode='docked'] {
     top: var(--shell-top);
     bottom: var(--shell-bottom);
+    border-radius: 8px;
+    box-shadow: var(--shadow-island);
   }
 
   &[data-mode='overlay'] {
