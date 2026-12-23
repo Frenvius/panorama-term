@@ -36,6 +36,7 @@ mod search;
 mod run_commands;
 mod orch;
 mod accounts;
+mod usage;
 pub mod chat_sessions;
 mod notes_cli;
 #[cfg(test)]
@@ -2365,6 +2366,7 @@ fn handle_agent_status(body: &[u8]) {
             if let Some(c) = v["compacting"].as_bool() {
                 mobile::record_compacting(&tile_id, c);
             }
+            usage::observe_tile(&tile_id, &v);
         }
     }
     let msg = if from_mod || from_codex || from_agy {

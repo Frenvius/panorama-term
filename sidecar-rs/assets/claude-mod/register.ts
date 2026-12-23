@@ -344,6 +344,7 @@ async function reportStatus($: EngineInterface, extra: Record<string, unknown> =
     costUsd: cost?.usd,
     rateFiveHour: rate('five_hour'),
     rateSevenDay: rate('seven_day'),
+    rateLimits,
     ...extra,
   })
 }

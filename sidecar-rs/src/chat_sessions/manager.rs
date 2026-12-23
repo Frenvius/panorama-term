@@ -1781,6 +1781,9 @@ impl ChatSessions {
                     last_error = None;
                     error_cleared = true;
                 }
+                if session.provider == Provider::Claude {
+                    crate::usage::observe_session(session.account.as_deref(), event);
+                }
                 let transition = apply_session_event(session, event);
                 metadata_changed |= transition.metadata_changed;
                 status_changed |= transition.status_changed;

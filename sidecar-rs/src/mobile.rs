@@ -37,7 +37,6 @@ mod presence;
 mod prompt;
 mod relay;
 mod pacer;
-mod usage;
 pub(crate) fn remote_pty_message_allowed(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text)
         .ok()
@@ -2254,7 +2253,7 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         "agent.usage" => {
             let tile_id = str_param(p, "tileId")?.to_string();
             let fresh = p["fresh"].as_bool().unwrap_or(false);
-            blocking(move || usage::get(&tile_id, fresh)).await
+            blocking(move || crate::usage::get(&tile_id, fresh)).await
         }
         "accounts.list" => {
             let mut v = accounts_call("list", json!({})).await?;

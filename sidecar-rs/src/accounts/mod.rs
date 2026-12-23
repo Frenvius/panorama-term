@@ -245,6 +245,7 @@ impl Service {
             "antigravity" => self.io.snapshot_delete(id),
             _ => {
                 links::remove_account_dir(&self.account_dir(agent, id));
+                panorama_runtime::usage::UsageCache::new(&self.root, agent, id).forget();
             }
         }
         Ok(())
@@ -489,6 +490,14 @@ pub fn pin_tile_to_project(tile_id: &str, cwd: &str) {
 
 pub fn claude_dir_for_tile(tile_id: &str) -> Option<PathBuf> {
     service().ok()?.claude_dir_for_tile(tile_id)
+}
+
+pub fn claude_account_for_tile(tile_id: &str) -> String {
+    service().map(|s| s.effective_ids(tile_id).0).unwrap_or_else(|_| SYSTEM.to_string())
+}
+
+pub fn session_account(account: Option<&str>) -> &str {
+    account.filter(|id| valid_id(id)).unwrap_or(SYSTEM)
 }
 
 pub fn provider_env(agent: &str, account: Option<&str>) -> Vec<(String, String)> {

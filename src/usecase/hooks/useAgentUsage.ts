@@ -11,15 +11,11 @@ import { listAccounts } from '~/adapter/accounts/accounts.client';
 import { codexUsageConverter, claudeUsageConverter, antigravityUsageConverter } from '~/usecase/converter/usage.converter';
 
 const POLL_MS = 300000;
-const BACKOFF_MS = 600000;
 const SYSTEM_ACCOUNT = 'system';
 const AGY_PREF_PREFIX = 'usage:antigravity:';
 
 type ClaudeCodexProvider = 'claude' | 'codex';
-type FetchedUsage = Pick<AccountUsage, 'error' | 'seenAt' | 'windows'>;
-
-const lastGood = new Map<string, { windows: UsageWindow[]; at: number }>();
-const backoffUntil = new Map<string, number>();
+type FetchedUsage = Pick<AccountUsage, 'seenAt' | 'windows'>;
 
 const CONVERTERS: Record<UsageProvider, (data: any) => UsageWindow[]> = {
   claude: claudeUsageConverter,
@@ -70,30 +66,17 @@ const writeAgyCache = (accountId: string, windows: UsageWindow[]): void => {
   setPref(AGY_PREF_PREFIX + accountId, JSON.stringify({ windows, seenAt: Date.now() }));
 };
 
-const fetchWindows = async (provider: UsageProvider, id: string): Promise<UsageWindow[]> => {
-  const data = await fetchAgentUsage(provider, id === SYSTEM_ACCOUNT ? undefined : id);
-  return CONVERTERS[provider](data);
+const fetchUsage = async (provider: UsageProvider, id: string, force: boolean): Promise<FetchedUsage> => {
+  const { data, seenAt } = await fetchAgentUsage({ force, provider, accountId: id === SYSTEM_ACCOUNT ? undefined : id });
+  return { seenAt, windows: expireWindows(CONVERTERS[provider](data)) };
 };
 
-const fallbackUsage = (key: string, error: string): FetchedUsage => {
-  const cached = lastGood.get(key);
-  if (!cached || error === 'signed-out') return { error, windows: [], seenAt: null };
-  return { error: null, windows: expireWindows(cached.windows), seenAt: cached.at };
-};
-
-const fetchWithFallback = async (provider: ClaudeCodexProvider, id: string): Promise<FetchedUsage> => {
-  const key = `${provider}:${id}`;
-  if ((backoffUntil.get(key) ?? 0) > Date.now()) return fallbackUsage(key, 'rate-limited');
+const fetchAccount = async (provider: UsageProvider, account: AgentAccount, force: boolean): Promise<AccountUsage> => {
+  const base = { id: account.id, label: account.label };
   try {
-    const windows = await fetchWindows(provider, id);
-    lastGood.set(key, { windows, at: Date.now() });
-    backoffUntil.delete(key);
-    return { error: null, windows, seenAt: null };
+    return { ...base, error: null, ...(await fetchUsage(provider, account.id, force)) };
   } catch (e) {
-    const message = String(e);
-    const rateLimited = message.includes('429');
-    if (rateLimited) backoffUntil.set(key, Date.now() + BACKOFF_MS);
-    return fallbackUsage(key, rateLimited ? 'rate-limited' : message);
+    return { ...base, windows: [], seenAt: null, error: String(e) };
   }
 };
 
@@ -114,7 +97,11 @@ const makeSystemAccount = (provider: UsageProvider): AgentAccount => ({
   email: null
 });
 
-const loadClaudeCodex = async (provider: ClaudeCodexProvider, reply: AccountListReply | null): Promise<ProviderUsage> => {
+const loadClaudeCodex = async (
+  provider: ClaudeCodexProvider,
+  reply: AccountListReply | null,
+  force: boolean
+): Promise<ProviderUsage> => {
   const pid = getPrimaryId(provider, reply);
   const primLabel = getAccountLabel(pid, provider, reply);
   let accounts = getProviderAccounts(provider, reply);
@@ -123,12 +110,10 @@ const loadClaudeCodex = async (provider: ClaudeCodexProvider, reply: AccountList
     accounts = [makeSystemAccount(provider), ...accounts];
   }
 
-  const results = await Promise.all(
-    accounts.map(async (a): Promise<AccountUsage> => ({ id: a.id, label: a.label, ...(await fetchWithFallback(provider, a.id)) }))
-  );
-
-  const primary = results.find((r) => r.id === pid) ?? results[0];
-  const others = results.filter((r) => r.id !== pid);
+  const defaultFirst = [...accounts].sort((a, b) => Number(b.id === pid) - Number(a.id === pid));
+  const results: AccountUsage[] = [];
+  for (const account of defaultFirst) results.push(await fetchAccount(provider, account, force));
+  const [primary, ...others] = results;
 
   if (primary && primary.seenAt === null) {
     void pushSnapshot(provider, pid, primary.windows).catch(() => {});
@@ -153,7 +138,7 @@ const loadAntigravity = async (reply: AccountListReply | null): Promise<Provider
   let primaryError: string | null = null;
 
   try {
-    primaryWindows = await fetchWindows('antigravity', pid);
+    primaryWindows = (await fetchUsage('antigravity', pid, false)).windows;
     writeAgyCache(pid, primaryWindows);
     void pushSnapshot('antigravity', pid, primaryWindows).catch(() => {});
   } catch (e) {
@@ -178,9 +163,9 @@ const loadAntigravity = async (reply: AccountListReply | null): Promise<Provider
   };
 };
 
-const load = async (provider: UsageProvider, reply: AccountListReply | null): Promise<ProviderUsage> => {
+const load = async (provider: UsageProvider, reply: AccountListReply | null, force: boolean): Promise<ProviderUsage> => {
   if (provider === 'antigravity') return loadAntigravity(reply);
-  return loadClaudeCodex(provider, reply);
+  return loadClaudeCodex(provider, reply, force);
 };
 
 export const useAgentUsage = (providers: UsageProvider[]) => {
@@ -188,23 +173,29 @@ export const useAgentUsage = (providers: UsageProvider[]) => {
   const [loading, setLoading] = React.useState(false);
   const key = providers.join(',');
 
-  const refresh = React.useCallback(() => {
-    const active = USAGE_PROVIDERS.filter((p) => key.split(',').includes(p));
-    setLoading(true);
-    const run = async () => {
-      const reply = await loadAccounts();
-      return Promise.all(active.map((p) => load(p, reply)));
-    };
-    void run()
-      .then(setUsage)
-      .finally(() => setLoading(false));
-  }, [key]);
+  const update = React.useCallback(
+    (force: boolean) => {
+      const active = USAGE_PROVIDERS.filter((p) => key.split(',').includes(p));
+      setLoading(true);
+      const run = async () => {
+        const reply = await loadAccounts();
+        return Promise.all(active.map((p) => load(p, reply, force)));
+      };
+      void run()
+        .then(setUsage)
+        .finally(() => setLoading(false));
+    },
+    [key]
+  );
+
+  const refresh = React.useCallback(() => update(true), [update]);
 
   React.useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, POLL_MS);
+    const poll = () => update(false);
+    poll();
+    const timer = window.setInterval(poll, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [update]);
 
   return { usage, loading, refresh };
 };

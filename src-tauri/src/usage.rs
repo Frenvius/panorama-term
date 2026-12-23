@@ -2,7 +2,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use serde_json::Value;
+use panorama_runtime::usage::{claude_token, now_ms, Outcome, Step, UsageCache, SIGNED_OUT};
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+
+const REQUEST_GAP: Duration = Duration::from_secs(2);
+
+static CLAUDE_QUEUE: Mutex<Option<Instant>> = Mutex::const_new(None);
+static CODEX_QUEUE: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 fn home() -> Option<PathBuf> {
     std::env::var("USERPROFILE")
@@ -34,7 +42,7 @@ fn claude_request(dir: Option<PathBuf>) -> Result<Vec<(&'static str, String)>, S
         .or_else(|| home().map(|h| h.join(".claude")))
         .ok_or("signed-out")?;
     let creds = read_json(dir.join(".credentials.json"))?;
-    let token = creds["claudeAiOauth"]["accessToken"].as_str().ok_or("signed-out")?;
+    let token = claude_token(&creds, now_ms()).ok_or(SIGNED_OUT)?;
     Ok(vec![
         ("Authorization", format!("Bearer {token}")),
         ("anthropic-beta", "oauth-2025-04-20".into()),
@@ -128,24 +136,15 @@ fn extra_ca_certs() -> Vec<reqwest::Certificate> {
     })
 }
 
-#[tauri::command]
-pub async fn agent_usage(provider: String, account_id: Option<String>) -> Result<Value, String> {
-    if provider == "antigravity" {
-        return tauri::async_runtime::spawn_blocking(antigravity_usage)
-            .await
-            .map_err(|e| e.to_string())?;
+fn usage_request(provider: &str, account_id: Option<&str>) -> Result<(&'static str, Vec<(&'static str, String)>), String> {
+    let dir = account_dir(provider, account_id)?;
+    match provider {
+        "claude" => Ok(("https://api.anthropic.com/api/oauth/usage", claude_request(dir)?)),
+        _ => Ok(("https://chatgpt.com/backend-api/wham/usage", codex_request(dir)?)),
     }
-    let (url, headers) = match provider.as_str() {
-        "claude" => (
-            "https://api.anthropic.com/api/oauth/usage",
-            claude_request(account_dir("claude", account_id.as_deref())?)?,
-        ),
-        "codex" => (
-            "https://chatgpt.com/backend-api/wham/usage",
-            codex_request(account_dir("codex", account_id.as_deref())?)?,
-        ),
-        _ => return Err(format!("unknown provider {provider}")),
-    };
+}
+
+async fn request_usage(url: &str, headers: Vec<(&'static str, String)>) -> Result<Outcome, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
@@ -161,13 +160,57 @@ pub async fn agent_usage(provider: String, account_id: Option<String>) -> Result
     let res = req.send().await.map_err(|e| e.to_string())?;
     let status = res.status();
     if status == 401 || status == 403 {
-        return Err("signed-out".into());
+        return Ok(Outcome::SignedOut);
+    }
+    if status == 429 {
+        let retry_after = res.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+        return Ok(Outcome::RateLimited { retry_after });
     }
     if !status.is_success() {
         return Err(format!("HTTP {status}"));
     }
     let body = res.text().await.map_err(|e| e.to_string())?;
-    serde_json::from_str(&body).map_err(|e| e.to_string())
+    serde_json::from_str(&body).map(Outcome::Read).map_err(|e| e.to_string())
+}
+
+async fn fetch_usage(provider: &str, account_id: Option<&str>, last_request: &mut Option<Instant>) -> Outcome {
+    let (url, headers) = match usage_request(provider, account_id) {
+        Ok(request) => request,
+        Err(e) if e == SIGNED_OUT => return Outcome::SignedOut,
+        Err(e) => return Outcome::Failed(e),
+    };
+    if let Some(last) = *last_request {
+        tokio::time::sleep_until(last + REQUEST_GAP).await;
+    }
+    let outcome = request_usage(url, headers).await;
+    *last_request = Some(Instant::now());
+    outcome.unwrap_or_else(Outcome::Failed)
+}
+
+#[tauri::command]
+pub async fn agent_usage(provider: String, account_id: Option<String>, force: Option<bool>) -> Result<Value, String> {
+    let queue = match provider.as_str() {
+        "antigravity" => {
+            let data = tauri::async_runtime::spawn_blocking(antigravity_usage).await.map_err(|e| e.to_string())??;
+            return Ok(json!({ "data": data, "seenAt": null }));
+        }
+        "claude" => &CLAUDE_QUEUE,
+        "codex" => &CODEX_QUEUE,
+        _ => return Err(format!("unknown provider {provider}")),
+    };
+    let account = account_id.as_deref();
+    account_dir(&provider, account)?;
+    let base = crate::panorama_base_dir().ok_or(SIGNED_OUT)?;
+    let cache = UsageCache::new(&base, &provider, account.unwrap_or("system"));
+    let mut last_request = queue.lock().await;
+    let reading = match cache.begin(force.unwrap_or(false), now_ms()) {
+        Step::Use(result) => result?,
+        Step::Fetch => {
+            let outcome = fetch_usage(&provider, account, &mut last_request).await;
+            cache.finish(outcome, now_ms())?
+        }
+    };
+    Ok(json!({ "data": reading.data, "seenAt": reading.stale.then_some(reading.seen_at) }))
 }
 
 #[cfg(test)]
