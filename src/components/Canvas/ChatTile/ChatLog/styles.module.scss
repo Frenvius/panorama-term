@@ -156,7 +156,17 @@
   line-height: 20px;
 
   .log {
-    padding-bottom: 32px;
+    padding-bottom: 16px;
+  }
+
+  // Rows sliding in from below must not count as scrollable content.
+  .virtualList {
+    overflow: clip;
+    overflow-clip-margin: 16px;
+  }
+
+  .virtualListFill {
+    min-height: 100%;
   }
 
   .virtualItem {

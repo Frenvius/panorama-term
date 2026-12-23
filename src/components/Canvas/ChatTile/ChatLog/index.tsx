@@ -16,7 +16,7 @@ import HandoffNotice from './HandoffNotice';
 import ChatSpinner from '../ChatSpinner';
 import RevertChoice from './RevertChoice';
 import ScrollArea from '~/components/commons/ScrollArea';
-import { useFoldAnimation } from '~/usecase/hooks/useFoldAnimation';
+import { useTurnAnimation } from '~/usecase/hooks/useTurnAnimation';
 import { useChatAppearance } from '~/usecase/util/chatAppearance';
 import { buildChatDisplayItems, buildDisplayItems } from './displayItems';
 
@@ -93,6 +93,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const itemKeys = React.useMemo(() => displayItems.map((item) => (item.kind === 'row' ? item.row.id : item.id)), [displayItems]);
   const live = displayItems[displayItems.length - 1]?.kind === 'working';
+  const sentKey = appearance === 'chat' ? userRowItems[userRowItems.length - 1]?.id ?? null : null;
   const foldCount = displayItems.filter((item) => item.kind === 'work').length + (live ? 0 : 1);
 
   const getItemKey = React.useCallback(
@@ -113,7 +114,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const virtualItems = virtualizer.getVirtualItems();
 
-  useFoldAnimation({ live, listRef, ghostRef, scrollRef, followRef, foldCount, keys: itemKeys });
+  useTurnAnimation({ live, sentKey, listRef, ghostRef, scrollRef, followRef, foldCount, keys: itemKeys });
 
   const scrollToBottom = React.useCallback(() => {
     const el = scrollRef.current;
@@ -160,13 +161,15 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     const el = scrollRef.current;
     const list = listRef.current;
     if (!el || !list) return;
-    const resumeFollowWhenFits = () => {
-      if (!fitsViewport(el)) return;
-      releasedRef.current = false;
-      followRef.current = true;
-      setAtBottom(true);
+    const keepFollowing = () => {
+      if (fitsViewport(el)) {
+        releasedRef.current = false;
+        followRef.current = true;
+        setAtBottom(true);
+      }
+      if (followRef.current) el.scrollTop = el.scrollHeight;
     };
-    const observer = new ResizeObserver(resumeFollowWhenFits);
+    const observer = new ResizeObserver(keepFollowing);
     observer.observe(el);
     observer.observe(list);
     return () => observer.disconnect();
@@ -412,7 +415,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
             </button>
           )}
         </div>
-        <div ref={listRef} className={styles.virtualList} style={{ height: virtualizer.getTotalSize() }}>
+        <div ref={listRef} className={hasHandoff ? styles.virtualList : `${styles.virtualList} ${styles.virtualListFill}`} style={{ height: virtualizer.getTotalSize() }}>
           {virtualItems.map(renderVirtualItem)}
         </div>
         {chat.handoff && <HandoffNotice handoff={chat.handoff} />}
