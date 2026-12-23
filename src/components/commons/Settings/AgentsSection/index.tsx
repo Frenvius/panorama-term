@@ -10,6 +10,8 @@ import Group from '~/components/commons/Settings/Group';
 import Row from '~/components/commons/Settings/Row';
 import Switch from '~/components/commons/Settings/Switch';
 import Select from '~/components/commons/Settings/Select';
+import Segmented from '~/components/commons/Settings/Segmented';
+import { useChatAppearance, setChatAppearance, type ChatAppearance } from '~/usecase/util/chatAppearance';
 import {
   type TasksOpen,
   type TasksLink,
@@ -25,6 +27,16 @@ import {
 } from '~/usecase/util/bgTasks';
 import ProvidersGroup from './ProvidersGroup';
 import AvailableAgentsGroup from './AvailableAgentsGroup';
+
+const CHAT_APPEARANCE_OPTIONS: { value: ChatAppearance; label: string }[] = [
+  { value: 'detailed', label: 'Detailed' },
+  { value: 'chat', label: 'Chat' }
+];
+
+const CHAT_APPEARANCE_DESC: Record<ChatAppearance, string> = {
+  detailed: 'Every tool call, command and diff is shown as it happens.',
+  chat: 'Messages as bubbles, with the agent\'s work folded under each reply.'
+};
 
 const TASKS_OPEN_OPTIONS: { value: TasksOpen; label: string }[] = [
   { value: 'inline', label: 'In the agent bar' },
@@ -59,6 +71,7 @@ const AgentsSection = () => {
   const [tasksLink, setLink] = React.useState(getTasksLink);
   const [tasksAuto, setAuto] = React.useState(getTasksAuto);
   const [tasksDetail, setDetail] = React.useState(getTasksDetail);
+  const chatAppearance = useChatAppearance();
 
   const toggleTasksAuto = () => {
     setAuto(!tasksAuto);
@@ -79,6 +92,8 @@ const AgentsSection = () => {
     setLink(value as TasksLink);
     setTasksLink(value as TasksLink);
   };
+
+  const pickChatAppearance = (value: string) => setChatAppearance(value === 'chat' ? 'chat' : 'detailed');
 
   const toggleCopyOnSelect = () => {
     const next = !copyOnSelect;
@@ -139,6 +154,9 @@ const AgentsSection = () => {
         </Row>
       </Group>
       <Group label="Chat">
+        <Row settingId="agents.chatAppearance" label="Transcript style" description={CHAT_APPEARANCE_DESC[chatAppearance]}>
+          <Segmented options={CHAT_APPEARANCE_OPTIONS} value={chatAppearance} onChange={pickChatAppearance} label="Transcript style" />
+        </Row>
         <Row settingId="agents.copyOnSelect" label="Copy on select" description="Automatically copy text you select in a chat transcript.">
           <Switch checked={copyOnSelect} onChange={toggleCopyOnSelect} label="Copy on select" />
         </Row>

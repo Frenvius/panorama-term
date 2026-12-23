@@ -14,7 +14,7 @@ import React from 'react';
 
 import { openUrl } from '~/adapter/shell/shell.client';
 import { openChatSessionConnection, sendChatFrame } from '~/adapter/chatSession/chatSession.client';
-import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, nextHookWait, subagentEvents } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, createChatRowsBuilder, focusRowIdForSeq, foldChatState, nextHookWait, pushTurnStamp, subagentEvents } from '~/usecase/converter/chatSession.converter';
 
 export interface ChatOpenParams {
   sessionId?: string;
@@ -71,14 +71,13 @@ export interface UseChatSessionResult {
 
 const MAX_RECONNECT_DELAY = 15000;
 
-const deriveStamps = (wires: ChatWireEvent[]): TurnStamp[] => {
-  const stamps: TurnStamp[] = [];
-  let startAt: number | null = null;
+const deriveStamps = (wires: ChatWireEvent[], base: TurnStamp[]): TurnStamp[] => {
+  let stamps = base;
   for (const wire of wires) {
-    if (wire.event.type === 'turn_started') startAt = wire.at ?? null;
+    const at = wire.at ?? null;
+    if (wire.event.type === 'turn_started') stamps = pushTurnStamp(stamps, { startedAt: at, completedAt: null, open: true });
     if (wire.event.type === 'turn_completed' || wire.event.type === 'turn_interrupted') {
-      stamps.push({ startedAt: startAt, completedAt: wire.at ?? null });
-      startAt = null;
+      stamps = pushTurnStamp(stamps, { startedAt: null, completedAt: at });
     }
   }
   return stamps;
@@ -142,9 +141,10 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
       if (event.type === 'turn_started') {
         turnStartTimeRef.current = Date.now();
         running = Date.now();
+        nextStamps = pushTurnStamp(nextStamps, { startedAt: turnStartTimeRef.current, completedAt: null, open: true });
       }
       if (event.type === 'turn_completed' || event.type === 'turn_interrupted') {
-        nextStamps = [...nextStamps, { startedAt: turnStartTimeRef.current, completedAt: Date.now() }];
+        nextStamps = pushTurnStamp(nextStamps, { startedAt: turnStartTimeRef.current, completedAt: Date.now() });
         turnStartTimeRef.current = null;
         running = null;
         nextCompacting = false;
@@ -181,15 +181,15 @@ export const useChatSession = (callbacks?: ChatSessionCallbacks): UseChatSession
           sessionIdRef.current = frame.session.id;
           if (frame.full) {
             setEvents(frame.events.map((wire) => wire.event));
-            stampsRef.current = deriveStamps(frame.events);
+            stampsRef.current = deriveStamps(frame.events, []);
             setStamps(stampsRef.current);
           } else {
             const fresh = frame.events.filter((wire) => wire.seq == null || !seenSeqsRef.current.has(wire.seq));
             setEvents((prev) => fresh.map((wire) => wire.event).reduce(appendChatEvent, prev));
-            const derived = deriveStamps(fresh);
-            if (derived.length > 0) {
-              stampsRef.current = [...stampsRef.current, ...derived];
-              setStamps(stampsRef.current);
+            const derived = deriveStamps(fresh, stampsRef.current);
+            if (derived !== stampsRef.current) {
+              stampsRef.current = derived;
+              setStamps(derived);
             }
           }
           const seqFloor = frame.full ? 0 : lastSeqRef.current;

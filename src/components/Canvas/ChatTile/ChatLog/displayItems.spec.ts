@@ -1,0 +1,63 @@
+import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
+
+import { test, expect, describe } from 'bun:test';
+
+import { buildChatDisplayItems } from './displayItems';
+
+const user = (id: string): ChatLogRow => ({ id, kind: 'user', text: id, images: [], turn: 1, at: 1000 });
+const say = (id: string): ChatLogRow => ({ id, kind: 'assistant', messageId: id, text: id, streaming: false });
+const tool = (id: string): ChatLogRow => ({ id, kind: 'tool', callId: id, toolKind: 'command', title: 'Bash', input: {}, output: '', status: 'ok' });
+const turn = (id: string): ChatLogRow => ({
+  id,
+  kind: 'turn',
+  turn: 1,
+  usage: null,
+  costUsd: null,
+  rateLimit: null,
+  checkpoint: null,
+  startedAt: 0,
+  completedAt: 135_000
+});
+
+const shape = (rows: ChatLogRow[], running = false) =>
+  buildChatDisplayItems(rows, running).map((item) => {
+    if (item.kind === 'row') return item.row.id;
+    if (item.kind === 'working') return 'working';
+    return `${item.kind}:${item.rows.map((r) => r.id).join(',')}`;
+  });
+
+describe('buildChatDisplayItems', () => {
+  test('folds work and intermediate text below the final answer', () => {
+    expect(shape([user('u'), say('a1'), tool('t1'), say('a2'), turn('end')])).toEqual(['u', 'a2', 'work:a1,t1']);
+  });
+
+  test('labels a finished turn with its duration', () => {
+    const items = buildChatDisplayItems([user('u'), tool('t1'), say('a'), turn('end')], false);
+    expect(items[2]).toMatchObject({ kind: 'work', label: 'Worked for 2m 15s' });
+  });
+
+  test('streams the open last turn live and folds finished ones', () => {
+    const rows = [user('u1'), tool('t1'), say('a1'), turn('e1'), user('u2'), tool('t2'), say('a2'), tool('t3')];
+    expect(shape(rows, true)).toEqual(['u1', 'a1', 'work:t1', 'u2', 'working', 'group:t2', 'a2', 'group:t3']);
+  });
+
+  test('the live header starts at the user message time', () => {
+    const items = buildChatDisplayItems([user('u'), tool('t1')], true);
+    expect(items[1]).toMatchObject({ kind: 'working', startedAt: 1000 });
+  });
+
+  test('keeps pending permissions visible', () => {
+    const pending: ChatLogRow = { id: 'p', kind: 'permission', requestId: 'r', callId: null, toolKind: 'command', title: 'Bash', detail: '', decision: null };
+    expect(shape([user('u'), tool('t1'), pending, turn('end')])).toEqual(['u', 'p', 'work:t1']);
+  });
+
+  test('times the user message and the final answer only', () => {
+    const items = buildChatDisplayItems([user('u'), say('a1'), tool('t1'), say('a2'), say('a3'), turn('end')], false);
+    const times = items.flatMap((item) => (item.kind === 'row' ? [[item.row.id, item.at ?? null]] : []));
+    expect(times).toEqual([['u', 1000], ['a2', null], ['a3', 135_000]]);
+  });
+
+  test('plain reply without tools has no work group', () => {
+    expect(shape([user('u'), say('a'), turn('end')])).toEqual(['u', 'a']);
+  });
+});

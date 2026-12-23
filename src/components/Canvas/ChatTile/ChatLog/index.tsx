@@ -1,4 +1,6 @@
 import type { VirtualItem } from '@tanstack/react-virtual';
+import type { DisplayItem } from './displayItems';
+import type { ChatAppearance } from '~/usecase/util/chatAppearance';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatFindActions, ChatFindState, ChatPermissionWireDecision, ChatTileContext } from '../types';
@@ -11,9 +13,11 @@ import LogRow from './LogRow';
 import styles from './styles.module.scss';
 import FindBar from './FindBar';
 import HandoffNotice from './HandoffNotice';
+import WorkingHeader from './WorkingHeader';
 import RevertChoice from './RevertChoice';
 import ScrollArea from '~/components/commons/ScrollArea';
-import { buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
+import { useChatAppearance } from '~/usecase/util/chatAppearance';
+import { buildChatDisplayItems, buildDisplayItems } from './displayItems';
 
 interface ChatLogProps {
   chat: ChatTileContext;
@@ -30,51 +34,7 @@ const OVERSCAN = 8;
 const ESTIMATED_ITEM_HEIGHT = 40;
 const LIST_TOP_OFFSET = 8;
 
-type DisplayItem =
-  | { kind: 'row'; row: ChatLogRow }
-  | { kind: 'group'; id: string; rows: ChatLogRow[]; summary: string; active: boolean; failed: number };
-
 const fitsViewport = (el: HTMLElement) => el.scrollHeight - el.clientHeight <= TAIL_THRESHOLD;
-
-const isGroupMember = (row: ChatLogRow) =>
-  (row.kind === 'tool' && isCollapsibleToolKind(row.toolKind)) ||
-  (row.kind === 'permission' && row.decision !== null) ||
-  row.kind === 'reasoning';
-
-const buildDisplayItems = (rows: ChatLogRow[]): DisplayItem[] => {
-  const items: DisplayItem[] = [];
-  let groupBuf: ChatLogRow[] = [];
-
-  const flushGroup = () => {
-    const tools = groupBuf.flatMap((row) => (row.kind === 'tool' ? [row] : []));
-    if (tools.length === 0) {
-      for (const row of groupBuf) items.push({ kind: 'row', row });
-    } else {
-      const active = tools.some((tool) => tool.status === 'running');
-      items.push({
-        active,
-        kind: 'group',
-        rows: groupBuf,
-        id: groupBuf[0].id,
-        failed: tools.filter((tool) => tool.status === 'error').length,
-        summary: buildGroupSummary(tools.map((tool) => tool.toolKind), active)
-      });
-    }
-    groupBuf = [];
-  };
-
-  for (const row of rows) {
-    if (row.kind === 'reasoning' && !row.text?.trim()) continue;
-    if (isGroupMember(row)) {
-      groupBuf.push(row);
-    } else {
-      flushGroup();
-      items.push({ kind: 'row', row });
-    }
-  }
-  flushGroup();
-  return items;
-};
 
 const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelectRow, scrollToBottomRef }: ChatLogProps) => {
   const { rows, selectedRowId, expandedIds, session } = chat;
@@ -89,7 +49,12 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const [stickyPromptId, setStickyPromptId] = React.useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = React.useState<Set<string>>(new Set());
 
-  const displayItems = React.useMemo(() => buildDisplayItems(rows), [rows]);
+  const appearance = useChatAppearance();
+  const running = session?.status === 'running';
+  const displayItems = React.useMemo(
+    () => (appearance === 'chat' ? buildChatDisplayItems(rows, running) : buildDisplayItems(rows)),
+    [appearance, rows, running]
+  );
 
   const userRowItems = React.useMemo(() => {
     const items: { id: string; index: number }[] = [];
@@ -103,7 +68,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     const index = new Map<string, number>();
     displayItems.forEach((item, at) => {
       if (item.kind === 'row') index.set(item.row.id, at);
-      else for (const row of item.rows) index.set(row.id, at);
+      else if (item.kind !== 'working') for (const row of item.rows) index.set(row.id, at);
     });
     return index;
   }, [displayItems]);
@@ -263,7 +228,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
       const index = rowItemIndexRef.current.get(rowId);
       if (index === undefined) return;
       const item = displayItems[index];
-      const group = item && item.kind === 'group' ? item : null;
+      const group = item && (item.kind === 'group' || item.kind === 'work') ? item : null;
       if (group !== null) setExpandedGroupIds((prev) => new Set(prev).add(group.id));
       virtualizer.scrollToIndex(index, { align: group === null ? 'center' : 'start' });
       onSelectRow(rowId);
@@ -308,13 +273,15 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     });
   }, []);
 
-  const renderRow = (row: ChatLogRow) => {
+  const renderRow = (row: ChatLogRow, rowAppearance: ChatAppearance = appearance, sentAt: number | null = null) => {
     const matched = find.matchIds.has(row.id);
     return (
       <LogRow
         key={row.id}
         row={row}
         cwd={cwd}
+        appearance={rowAppearance}
+        sentAt={sentAt}
         selected={row.id === selectedRowId}
         expanded={expandedIds.has(row.id)}
         findQuery={matched ? find.query.trim() : undefined}
@@ -344,9 +311,35 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
           {item.failed > 0 && <span className={styles.toolGroupFailed}> ({item.failed} failed)</span>}
           <ChevronRight size={12} className={`${styles.groupChevron}${isExpanded ? ` ${styles.groupChevronOpen}` : ''}`} />
         </button>
-        {isExpanded && item.rows.map(renderRow)}
+        {isExpanded && item.rows.map((row) => renderRow(row))}
       </div>
     );
+  };
+
+  const renderWork = (item: Extract<DisplayItem, { kind: 'work' }>) => {
+    const isExpanded = expandedGroupIds.has(item.id);
+    return (
+      <div className={styles.work}>
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          className={styles.workToggle}
+          onClick={() => toggleGroup(item.id)}
+        >
+          {item.label}
+          <ChevronRight size={14} className={`${styles.groupChevron}${isExpanded ? ` ${styles.groupChevronOpen}` : ''}`} />
+        </button>
+        {isExpanded && <div className={styles.workBody}>{item.rows.map((row) => renderRow(row, 'detailed'))}</div>}
+      </div>
+    );
+  };
+
+  const renderDisplayItem = (display: DisplayItem) => {
+    if (display.kind === 'group') return renderGroup(display);
+    if (display.kind === 'work') return renderWork(display);
+    if (display.kind === 'working') return <WorkingHeader startedAt={display.startedAt} />;
+    if (display.row.kind === 'user' && chat.revertRowId === display.row.id) return renderUserRow(display.row);
+    return renderRow(display.row, appearance, display.at ?? null);
   };
 
   const renderUserRow = (row: Extract<ChatLogRow, { kind: 'user' }>) => (
@@ -372,17 +365,13 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         className={styles.virtualItem}
         style={{ transform: `translateY(${item.start}px)` }}
       >
-        {display.kind === 'row' ? (
-          display.row.kind === 'user' && chat.revertRowId === display.row.id ? renderUserRow(display.row) : renderRow(display.row)
-        ) : (
-          renderGroup(display)
-        )}
+        {renderDisplayItem(display)}
       </div>
     );
   };
 
   return (
-    <div className={styles.logWrap}>
+    <div className={appearance === 'chat' ? `${styles.logWrap} ${styles.chatAppearance}` : styles.logWrap}>
       {find.open && (
         <FindBar
           query={find.query}

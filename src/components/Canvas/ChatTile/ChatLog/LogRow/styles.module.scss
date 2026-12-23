@@ -657,3 +657,71 @@
   border-radius: 2px;
   color: inherit;
 }
+
+.bubbleRow {
+  flex-direction: row-reverse;
+  align-items: center;
+  padding: 0 16px;
+
+  .rewindBtn {
+    flex-shrink: 0;
+    margin-left: 0;
+  }
+}
+
+.bubbleStack {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 80%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.bubbleImages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bubble {
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 16px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-control);
+  border-radius: 16px;
+}
+
+.bubbleText {
+  color: var(--text-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answerRow {
+  padding: 0 16px;
+}
+
+.answer {
+  flex: 1;
+  min-width: 0;
+}
+
+.sentAt {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 0.1s;
+
+  .row:hover &,
+  .selected & {
+    opacity: 1;
+  }
+}

@@ -2,7 +2,7 @@ import type { ChatSessionEvent, ChatWireEvent } from '~/domain/interfaces/chatSe
 
 import { describe, expect, test } from 'bun:test';
 
-import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq, foldChatState, nextHookWait } from '~/usecase/converter/chatSession.converter';
+import { appendChatEvent, buildChatRows, createChatRowsBuilder, focusRowIdForSeq, foldChatState, nextHookWait, pushTurnStamp } from '~/usecase/converter/chatSession.converter';
 
 describe('buildChatRows reasoning', () => {
   test('merges thinking deltas of one message into a single row', () => {
@@ -70,7 +70,7 @@ describe('buildChatRows new event types', () => {
       { type: 'notice', text: 'n' }
     ];
     expect(buildChatRows(events)).toEqual([
-      { id: 'u0', kind: 'user', text: 'hi', images: [], turn: 0 },
+      { id: 'u0', kind: 'user', text: 'hi', images: [], turn: 0, at: null },
       { id: 'td0', kind: 'todo', items: [{ text: 'a', status: 'pending' }] },
       { id: 'pl0', kind: 'plan', text: 'plan' },
       { id: 'c3', kind: 'compacted', trigger: 'auto', preTokens: 1500 },
@@ -264,5 +264,18 @@ describe('nextHookWait', () => {
 
   test('adds no row to the log', () => {
     expect(buildChatRows([stop])).toEqual([]);
+  });
+});
+
+describe('pushTurnStamp', () => {
+  test('an open stamp is closed by the next completion', () => {
+    const open = pushTurnStamp([{ startedAt: 1, completedAt: 2 }], { startedAt: 5, completedAt: null, open: true });
+    expect(open).toEqual([{ startedAt: 1, completedAt: 2 }, { startedAt: 5, completedAt: null, open: true }]);
+    expect(pushTurnStamp(open, { startedAt: null, completedAt: 9 })).toEqual([{ startedAt: 1, completedAt: 2 }, { startedAt: 5, completedAt: 9 }]);
+  });
+
+  test('a new start replaces an open stamp that never completed', () => {
+    const stamps = pushTurnStamp([{ startedAt: 5, completedAt: null, open: true }], { startedAt: 7, completedAt: null, open: true });
+    expect(stamps).toEqual([{ startedAt: 7, completedAt: null, open: true }]);
   });
 });

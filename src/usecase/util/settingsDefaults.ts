@@ -2,6 +2,7 @@ import { setSetting } from '~/adapter/settings/settings.client';
 import { setTabScope } from '~/usecase/util/tabScope';
 import { KEYBINDINGS, resetBinding } from '~/usecase/util/keybindings';
 import { DEFAULT_FONT, setFontChoice } from '~/usecase/util/fonts';
+import { setChatAppearance } from '~/usecase/util/chatAppearance';
 import { setTasksOpen, setTasksLink, setTasksAuto, setTasksDetail } from '~/usecase/util/bgTasks';
 import { setNotifToasts, setNotifPlacement, setNotifHideOverFullscreen } from '~/usecase/util/notifPlacement';
 import { TERMINAL_TARGET_KEY } from '~/usecase/util/terminalTarget';
@@ -55,6 +56,7 @@ export const resetAgents = (): void => {
   setTasksDetail('normal');
   setUsageProviders(USAGE_PROVIDERS);
   setMemoryVisible(true);
+  setChatAppearance('detailed');
 };
 
 export const resetOrchestration = (): void => {

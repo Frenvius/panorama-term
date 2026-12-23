@@ -1,5 +1,6 @@
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
 import type { ChatPermissionWireDecision } from '../../types';
+import type { ChatAppearance } from '~/usecase/util/chatAppearance';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { MarkdownSlots } from '~/usecase/util/markdownRender';
 
@@ -22,7 +23,7 @@ import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import QuestionBlock from '../QuestionBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
-import { errorHint, toolMainArg, toolResultSummary } from '~/usecase/util/chatFormat';
+import { errorHint, toolMainArg, formatTimeHHMM, toolResultSummary } from '~/usecase/util/chatFormat';
 import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import {
   DECISION_LABEL,
@@ -37,6 +38,8 @@ import {
 interface LogRowProps {
   row: ChatLogRow;
   cwd: string;
+  appearance: ChatAppearance;
+  sentAt: number | null;
   selected: boolean;
   expanded: boolean;
   findQuery?: string;
@@ -112,7 +115,7 @@ const MarkdownText = ({ text, cwd, query, active }: MarkdownTextProps) => {
   );
 };
 
-const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onRewind, onResolve, onAnswer }: LogRowProps) => {
+const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, findActive, questionAnswer, onSelect, onToggleExpand, onCopy, onRewind, onResolve, onAnswer }: LogRowProps) => {
   const [showAll, setShowAll] = React.useState(false);
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
@@ -191,7 +194,37 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
   let content: React.ReactNode = null;
   let shellClass = styles.row;
 
-  if (row.kind === 'user') {
+  if (row.kind === 'user' && appearance === 'chat') {
+    shellClass = `${styles.row} ${styles.bubbleRow}`;
+    content = (
+      <>
+        <div className={styles.bubbleStack}>
+          <div className={styles.bubble}>
+            <div className={styles.bubbleText}>{highlightText(row.text, findQuery, findActive)}</div>
+          </div>
+          {row.images.length > 0 && (
+            <div className={styles.bubbleImages}>
+              {row.images.map((path) => (
+                <UserImage key={path} path={path} />
+              ))}
+            </div>
+          )}
+        </div>
+        {onRewind && (
+          <button type="button" className={styles.rewindBtn} onClick={rewindClick} aria-label="Rewind to this message" title="Rewind to this message">
+            <Undo2 size={12} strokeWidth={2} />
+          </button>
+        )}
+      </>
+    );
+  } else if (row.kind === 'assistant' && appearance === 'chat') {
+    shellClass = `${styles.row} ${styles.answerRow}`;
+    content = (
+      <div className={styles.answer}>
+        <MarkdownText text={row.text} cwd={cwd} query={findQuery} active={findActive} />
+      </div>
+    );
+  } else if (row.kind === 'user') {
     shellClass = `${styles.row} ${styles.userRow}`;
     content = (
       <div className={styles.userBody}>
@@ -493,6 +526,7 @@ const LogRow = ({ row, cwd, selected, expanded, findQuery, findActive, questionA
       <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
         <Copy size={12} strokeWidth={2} />
       </button>
+      {sentAt !== null && <span className={styles.sentAt}>{formatTimeHHMM(sentAt)}</span>}
     </div>
   );
 };

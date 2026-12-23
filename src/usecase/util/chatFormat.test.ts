@@ -168,7 +168,7 @@ test('errorHint covers usage limit, long prompt and auth', () => {
 });
 
 test('rowSearchText covers user, assistant and tool title/summary only', () => {
-  expect(rowSearchText({ id: 'u0', kind: 'user', text: 'hello world', images: [], turn: 0 })).toBe('hello world');
+  expect(rowSearchText({ id: 'u0', kind: 'user', text: 'hello world', images: [], turn: 0, at: null })).toBe('hello world');
   expect(rowSearchText({ id: 'am1', kind: 'assistant', messageId: 'm1', text: 'hi there', streaming: false })).toBe('hi there');
   const tool = {
     id: 't1',

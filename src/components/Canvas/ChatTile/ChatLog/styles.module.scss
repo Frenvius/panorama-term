@@ -141,3 +141,46 @@
   white-space: nowrap;
   font-weight: 500;
 }
+
+.chatAppearance {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 20px;
+
+  .virtualItem {
+    padding-top: 8px;
+  }
+
+  .toolGroup {
+    padding: 2px 16px;
+  }
+}
+
+.work {
+  padding: 0 16px;
+}
+
+.workToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  background: none;
+  border: none;
+  font: inherit;
+  color: var(--text-dim);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+}
+
+.workBody {
+  margin: 4px 0 0;
+  padding: 4px 0;
+  border-left: 1px solid var(--line-divider);
+  font-family: var(--font-terminal);
+  font-size: 12px;
+  line-height: 15px;
+}

@@ -30,7 +30,7 @@ export interface ChatTurnRateLimit {
 }
 
 export type ChatLogRow =
-  | { id: string; kind: 'user'; text: string; images: string[]; turn: number }
+  | { id: string; kind: 'user'; text: string; images: string[]; turn: number; at: number | null }
   | { id: string; kind: 'assistant'; messageId: string; text: string; streaming: boolean }
   | { id: string; kind: 'reasoning'; messageId: string; text: string | null; tokens: number | null }
   | {
@@ -75,7 +75,15 @@ export type ChatLogRow =
 export interface TurnStamp {
   startedAt: number | null;
   completedAt: number | null;
+  open?: boolean;
 }
+
+export const pushTurnStamp = (stamps: TurnStamp[], stamp: TurnStamp): TurnStamp[] => {
+  const last = stamps[stamps.length - 1];
+  if (!last?.open) return [...stamps, stamp];
+  if (stamp.open) return [...stamps.slice(0, -1), stamp];
+  return [...stamps.slice(0, -1), { startedAt: last.startedAt, completedAt: stamp.completedAt }];
+};
 
 export const appendChatEvent = (events: ChatSessionEvent[], event: ChatSessionEvent): ChatSessionEvent[] => {
   const last = events[events.length - 1];
@@ -153,7 +161,14 @@ const computeChatRows = (events: ChatSessionEvent[], stamps?: TurnStamp[]): Chat
   for (const event of events) {
     switch (event.type) {
       case 'user_message':
-        rows.push({ id: `u${rows.length}`, kind: 'user', text: event.text, images: event.images ?? [], turn: userTurn });
+        rows.push({
+          id: `u${rows.length}`,
+          kind: 'user',
+          text: event.text,
+          images: event.images ?? [],
+          turn: userTurn,
+          at: stamps?.[turnIndex]?.startedAt ?? null
+        });
         userTurn++;
         break;
       case 'assistant_text_delta': {
