@@ -41,7 +41,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover,
   &[aria-pressed='true'] {
@@ -49,7 +49,7 @@
   }
 
   &:focus-visible {
-    outline: 1px solid #e0844a;
+    outline: 1px solid var(--status-busy);
   }
 }
 
@@ -57,7 +57,7 @@
   flex: none;
   width: 6px;
   height: 6px;
-  background: #e0844a;
+  background: var(--status-busy);
   border-radius: 50%;
   animation: pulse 1.4s ease-in-out infinite;
 }
@@ -66,7 +66,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -86,7 +86,7 @@
   padding: 4px 8px;
   margin: 4px 0 0;
   overflow-y: auto;
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-size: 10px;
   line-height: 1.4;
   color: var(--text-1);
@@ -95,7 +95,7 @@
   user-select: text;
   background: var(--hover-1);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .path {

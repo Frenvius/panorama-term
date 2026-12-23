@@ -9,7 +9,7 @@
   cursor: pointer;
   background: var(--hover-3);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 9px;
 
   &:hover {
@@ -22,9 +22,9 @@
 }
 
 .amber {
-  color: #f59e0b;
-  background: rgba(245, 158, 11, 0.1);
-  border-color: rgba(245, 158, 11, 0.4);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
 
   svg {
     opacity: 1;

@@ -15,7 +15,7 @@
     left: 50%;
     width: 2px;
     transform: translateX(-50%);
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: linear-gradient(to bottom, transparent, var(--accent) 18%, var(--accent) 82%, transparent);
     opacity: 0;
     transition: opacity 0.15s ease;

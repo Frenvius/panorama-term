@@ -5,7 +5,7 @@
   gap: 8px;
   padding: 0 8px;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   &:hover {
     background: var(--hover-1);
@@ -46,7 +46,7 @@
   color: var(--text-muted);
   font-size: 10.5px;
   line-height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .path {
@@ -70,7 +70,7 @@
   cursor: pointer;
   color: var(--text-strong);
   font-size: 11px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
 
   .row:hover & {

@@ -9,6 +9,13 @@
   font-size: 12px;
 }
 
+.ignored {
+  color: var(--warning);
+  font-size: 11px;
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+
 .version {
   color: var(--text-dim);
   font-size: 11px;

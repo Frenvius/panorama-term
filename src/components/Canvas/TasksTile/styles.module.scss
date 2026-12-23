@@ -25,7 +25,7 @@
   overflow: hidden;
   background: var(--control-fill);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .taskHead,
@@ -54,7 +54,7 @@
   flex: none;
   width: 6px;
   height: 6px;
-  background: #e0844a;
+  background: var(--status-busy);
   border-radius: 50%;
   animation: pulse 1.4s ease-in-out infinite;
 }
@@ -75,10 +75,10 @@
   color: var(--text-dim);
   border: 1px solid var(--line-control);
   background: var(--control-fill);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 
   &[data-status='completed'] {
-    color: #5fb872;
+    color: var(--success);
   }
 
   &[data-status='failed'] {
@@ -88,7 +88,7 @@
   &[data-status='waiting'],
   &[data-status='blocked'],
   &[data-status='review'] {
-    color: #e0844a;
+    color: var(--warning);
   }
 }
 
@@ -109,7 +109,7 @@
 .command,
 .output {
   margin: 0;
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-size: 11px;
   line-height: 1.4;
   white-space: pre-wrap;
@@ -128,7 +128,7 @@
   padding: 6px 8px;
   overflow-y: auto;
   background: var(--hover-1);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .icon {
@@ -146,7 +146,7 @@
   white-space: nowrap;
 
   &[data-note] {
-    color: #e0844a;
+    color: var(--warning);
   }
 }
 
@@ -166,7 +166,7 @@
   cursor: pointer;
   background: var(--control-fill);
   border: 1px solid var(--line-control);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover {
     color: var(--text-1);
@@ -200,11 +200,11 @@
   max-height: 260px;
   padding: 6px 8px;
   overflow-y: auto;
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-size: 11px;
   line-height: 1.4;
   background: var(--hover-1);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   user-select: text;
 }
 
@@ -227,11 +227,11 @@
   }
 
   &[data-kind='running'] {
-    color: #e0844a;
+    color: var(--status-busy);
   }
 
   &[data-kind='done'] {
-    color: #5fb872;
+    color: var(--success);
   }
 
   &[data-failed] {
@@ -269,7 +269,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover {
     color: var(--text-1);

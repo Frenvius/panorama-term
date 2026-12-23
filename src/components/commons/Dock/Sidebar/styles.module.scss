@@ -7,7 +7,7 @@
   cursor: default;
   user-select: none;
   border: 1px solid var(--line-island);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
 
   &[data-floating] {
@@ -39,7 +39,7 @@
   border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   transition:
     background 0.12s ease,
@@ -95,7 +95,7 @@
     left: 50%;
     width: 2px;
     transform: translateX(-50%);
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: linear-gradient(to bottom, transparent, var(--accent) 18%, var(--accent) 82%, transparent);
     opacity: 0;
     transition: opacity 0.15s ease;

@@ -95,7 +95,42 @@ Cores que um tema pode definir: `surface-1..3`, `surface-popup`, `border-1..3`, 
 e as cores de código `shiki-foreground`, `shiki-token-comment`, `shiki-token-punctuation`,
 `shiki-token-link`, `shiki-token-keyword`, `shiki-token-string`,
 `shiki-token-string-expression`, `shiki-token-constant`, `shiki-token-parameter`,
-`shiki-token-function`. Qualquer outro nome torna o manifesto inválido.
+`shiki-token-function`. As tabelas abaixo trazem o restante.
+
+Um nome que o Panorama não conhece é ignorado, com aviso em **Settings → Plugins**, e o resto do
+tema continua valendo. Versões anteriores a essa regra recusam o plugin inteiro.
+
+### Cores por significado
+
+Um valor colore a mesma ideia no app todo. Os nomes marcados com "segue" usam aquele valor
+até o tema definir outro.
+
+| Nome | Colore | Padrão |
+| --- | --- | --- |
+| `warning` / `success` | o que pede atenção / o que deu certo | |
+| `on-accent` / `on-danger` | o texto sobre botões preenchidos com `accent` / `danger`; use uma cor escura se o accent for claro | branco |
+| `selected-fill` / `segment-active` | a linha ou aba selecionada / a parte ativa de um seletor | `selected-fill` segue `accent` |
+| `scrollbar-ink` | barras de rolagem | segue `text-1` |
+| `scrim` | a sombra atrás dos diálogos | |
+| `status-busy` / `status-idle` / `status-alert` | o estado do agente na barra lateral, nos tiles e no minimapa | `status-idle` segue `run-glyph`, `status-alert` segue `warning` |
+| `diff-add` / `diff-del` / `diff-modify` | linhas alteradas e contagem de linhas | os dois primeiros seguem `success` e `danger` |
+| `git-added`, `git-modified`, `git-deleted`, `git-renamed`, `git-untracked`, `git-conflicted` | nomes de arquivo nas telas de Git | |
+| `chat-warning` / `chat-success` | avisos nos tiles de chat | seguem `warning` / `success` |
+| `chat-ask` / `chat-ask-strong` / `chat-ask-ink` | perguntas à espera de resposta: preenchimento, texto e texto sobre o preenchimento | |
+| `chat-code` | código no meio do texto, nos tiles de chat | |
+| `chat-diff-add-bg`, `chat-diff-del-bg`, `chat-diff-add-sign`, `chat-diff-del-sign` | diffs nos tiles de chat | seguem `diff-add` / `diff-del` |
+| `term-selection` / `term-search` / `term-search-active` | seleção do terminal, resultados da busca e o resultado atual; mantenha translúcidas | |
+| `canvas-dot` / `minimap-tile` | os pontos do canvas e o contorno da área visível no minimapa / os tiles no minimapa | |
+
+### Cantos
+
+`radius-xs` (padrão `3px`), `radius-sm` (`4px`), `radius-md` (`6px`), `radius-lg` (`8px`)
+e `radius-xl` (`10px`) definem o arredondamento, das marcas pequenas aos diálogos. Cada um vai
+de `0px` a `24px`. Pontos, pílulas e interruptores continuam redondos.
+
+```json
+"colors": { "radius-xs": "0px", "radius-sm": "0px", "radius-md": "0px", "radius-lg": "0px", "radius-xl": "0px" }
+```
 
 ### Bordas
 

@@ -1,6 +1,7 @@
 import { isRemote } from '~/adapter/transport';
 import { revealPath } from '~/adapter/shell/shell.client';
 import { usePlugins } from '~/usecase/hooks/usePlugins';
+import { ignoredColors } from '~/usecase/util/plugins';
 import { togglePlugin } from '~/usecase/service/plugins.service';
 import Group from '~/components/commons/Settings/Group';
 import Row from '~/components/commons/Settings/Row';
@@ -29,6 +30,7 @@ const PluginsSection = () => {
                 </Row>
               );
             }
+            const ignored = ignoredColors(plugin.manifest);
             const handleToggle = () => togglePlugin(plugin.dir);
             return (
               <Row
@@ -36,6 +38,11 @@ const PluginsSection = () => {
                 label={plugin.manifest.name}
                 description={plugin.manifest.description ?? plugin.manifest.author ?? ''}
               >
+                {ignored.length > 0 && (
+                  <span className={styles.ignored} data-tooltip={ignored.join(', ')}>
+                    {ignored.length === 1 ? '1 unknown color ignored' : `${ignored.length} unknown colors ignored`}
+                  </span>
+                )}
                 <span className={styles.version}>{plugin.manifest.version}</span>
                 <Switch checked={plugin.enabled} onChange={handleToggle} label={plugin.manifest.name} />
               </Row>

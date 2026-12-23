@@ -36,15 +36,15 @@ interface Geom {
 }
 
 const FILL: Record<ChunkKind, string> = {
-  modify: 'rgba(104, 151, 187, 0.16)',
-  insert: 'rgba(98, 151, 85, 0.16)',
-  delete: 'rgba(199, 84, 80, 0.14)'
+  modify: 'color-mix(in srgb, var(--diff-modify) 16%, transparent)',
+  insert: 'color-mix(in srgb, var(--diff-add) 16%, transparent)',
+  delete: 'color-mix(in srgb, var(--diff-del) 14%, transparent)'
 };
 
 const STROKE: Record<ChunkKind, string> = {
-  modify: 'rgba(104, 151, 187, 0.5)',
-  insert: 'rgba(98, 151, 85, 0.5)',
-  delete: 'rgba(199, 84, 80, 0.5)'
+  modify: 'color-mix(in srgb, var(--diff-modify) 50%, transparent)',
+  insert: 'color-mix(in srgb, var(--diff-add) 50%, transparent)',
+  delete: 'color-mix(in srgb, var(--diff-del) 50%, transparent)'
 };
 
 const WAVE_AMP = 2;

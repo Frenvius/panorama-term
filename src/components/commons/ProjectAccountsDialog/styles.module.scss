@@ -19,7 +19,7 @@
   color: var(--danger);
   font-size: 12px;
   line-height: 1.5;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
@@ -30,7 +30,7 @@
 
 .card {
   border: 1px solid var(--line-control);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--hover-soft);
 }
 

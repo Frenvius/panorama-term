@@ -27,7 +27,7 @@
   height: 20px;
   margin-left: 4px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text-dim);
   cursor: pointer;

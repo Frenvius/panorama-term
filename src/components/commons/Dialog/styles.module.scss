@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
   animation: fade-in 0.12s ease-out both;
 }
@@ -25,7 +25,7 @@
   max-width: calc(100vw - 32px);
   flex-direction: column;
   border: 1px solid var(--line-popup);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--surface-2);
   box-shadow: var(--shadow-modal);
   animation: pop-in 0.14s ease-out backwards;
@@ -66,7 +66,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &:hover {

@@ -26,6 +26,46 @@ export const THEME_COLORS = [
   'text-dim',
   'accent',
   'danger',
+  'warning',
+  'success',
+  'on-accent',
+  'on-danger',
+  'selected-fill',
+  'segment-active',
+  'scrollbar-ink',
+  'scrim',
+  'status-busy',
+  'status-idle',
+  'status-alert',
+  'diff-add',
+  'diff-del',
+  'diff-modify',
+  'git-added',
+  'git-modified',
+  'git-deleted',
+  'git-renamed',
+  'git-untracked',
+  'git-conflicted',
+  'chat-warning',
+  'chat-success',
+  'chat-ask',
+  'chat-ask-strong',
+  'chat-ask-ink',
+  'chat-code',
+  'chat-diff-add-bg',
+  'chat-diff-del-bg',
+  'chat-diff-add-sign',
+  'chat-diff-del-sign',
+  'term-selection',
+  'term-search',
+  'term-search-active',
+  'canvas-dot',
+  'minimap-tile',
+  'radius-xs',
+  'radius-sm',
+  'radius-md',
+  'radius-lg',
+  'radius-xl',
   'run-glyph',
   'run-fill',
   'run-on-fill',
@@ -75,7 +115,12 @@ const BORDERED: Record<string, string> = {
 const RANGES: Record<string, [number, number, string]> = {
   'tile-alpha': [30, 100, '%'],
   'tile-chrome-alpha': [30, 100, '%'],
-  'tile-blur': [0, 32, 'px']
+  'tile-blur': [0, 32, 'px'],
+  'radius-xs': [0, 24, 'px'],
+  'radius-sm': [0, 24, 'px'],
+  'radius-md': [0, 24, 'px'],
+  'radius-lg': [0, 24, 'px'],
+  'radius-xl': [0, 24, 'px']
 };
 
 const IMAGE = /\.(svg|png|gif|webp|avif|jpe?g)$/i;
@@ -92,16 +137,22 @@ const inRange = (value: string, [min, max, unit]: [number, number, string]): boo
   return n >= min && n <= max;
 };
 
-const parseColors = (value: unknown, where: string): Record<string, string> | string => {
-  if (value === undefined) return {};
+const parseColors = (value: unknown, where: string): Pick<PluginTheme, 'colors' | 'ignored'> | string => {
+  if (value === undefined) return { colors: {} };
   if (!isRecord(value)) return `${where} "colors" must be an object`;
+  const colors: Record<string, string> = {};
+  const ignored: string[] = [];
   for (const [key, color] of Object.entries(value)) {
-    if (!KNOWN.has(key)) return `${where} has an unknown color "${key}"`;
+    if (!KNOWN.has(key)) {
+      ignored.push(key);
+      continue;
+    }
     if (!isText(color)) return `${where} color "${key}" must be text`;
     const range = RANGES[key];
     if (range && !inRange(color, range)) return `${where} "${key}" must be ${range[0]}${range[2]} to ${range[1]}${range[2]}`;
+    colors[key] = color;
   }
-  return value as Record<string, string>;
+  return ignored.length ? { colors, ignored } : { colors };
 };
 
 const parseTerminal = (value: unknown, where: string): PluginTheme['terminal'] | string => {
@@ -134,13 +185,13 @@ const parseTheme = (value: unknown, index: number): PluginTheme | string => {
   if (!isText(id) || !ID.test(id)) return `${where} "id" must use lowercase letters, digits and dashes`;
   if (!isText(label)) return `${where} "label" is required`;
   if (kind !== 'dark' && kind !== 'light') return `${where} "kind" must be "dark" or "light"`;
-  const colors = parseColors(value.colors, where);
-  if (typeof colors === 'string') return colors;
+  const parsed = parseColors(value.colors, where);
+  if (typeof parsed === 'string') return parsed;
   const terminal = parseTerminal(value.terminal, where);
   if (typeof terminal === 'string') return terminal;
   const background = parseBackground(value.background, where);
   if (typeof background === 'string') return background;
-  return { id, label, kind, colors, terminal, background };
+  return { id, label, kind, ...parsed, terminal, background };
 };
 
 export const parseThemes = (value: unknown): PluginTheme[] | string => {

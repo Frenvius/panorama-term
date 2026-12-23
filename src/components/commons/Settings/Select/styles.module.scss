@@ -16,7 +16,7 @@
   font-family: inherit;
   font-size: 13px;
   border: 1px solid var(--line-field);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--field-fill);
   transition: border-color 0.12s ease;
 
@@ -45,7 +45,7 @@
     padding: 2px 8px;
     min-width: 0;
     font-size: 12px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
   }
 }
 
@@ -76,7 +76,7 @@
   overflow-y: auto;
   max-height: 280px;
   border: 1px solid var(--line-popup);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
 }

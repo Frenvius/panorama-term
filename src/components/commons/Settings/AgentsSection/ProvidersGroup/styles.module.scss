@@ -102,7 +102,7 @@
 .effortToggle {
   padding: 4px 8px;
   border: 1px solid var(--line-control);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: var(--control-fill);
   color: var(--text-1);
   font-size: 12px;

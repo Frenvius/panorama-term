@@ -29,7 +29,7 @@
 .pairingCode {
   color: var(--text-strong);
   font-size: 16px;
-  font-family: Hack, monospace;
+  font-family: var(--font-terminal);
   letter-spacing: 2px;
 }
 
@@ -48,7 +48,7 @@
   list-style: none;
   color: var(--text-muted);
   font-size: 12px;
-  font-family: Hack, monospace;
+  font-family: var(--font-terminal);
 }
 
 .pairButtons {
@@ -98,7 +98,7 @@
   color: var(--text-1);
   font-size: 12px;
   border: 1px solid var(--line-field);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--field-fill);
   resize: vertical;
 

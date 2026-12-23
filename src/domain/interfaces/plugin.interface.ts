@@ -15,6 +15,7 @@ export interface PluginTheme {
   label: string;
   kind: ThemeKind;
   colors: Record<string, string>;
+  ignored?: string[];
   terminal: { foreground?: string; cursor?: string; ansi?: string[] };
   background?: { image: string; opacity: number };
 }

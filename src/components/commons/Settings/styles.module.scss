@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(4, 6, 10, 0.55);
+  background: var(--scrim);
 }
 
 .panel {
@@ -15,7 +15,7 @@
   overflow: hidden;
   position: relative;
   border: 1px solid var(--line-popup);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface-2);
   box-shadow: var(--shadow-modal);
 }
@@ -65,7 +65,7 @@
   color: var(--text-1);
   font-size: 13px;
   border: 1px solid var(--line-field);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--control-fill);
   outline: none;
   transition: border-color 0.12s ease;
@@ -103,7 +103,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 500;
   text-align: left;
@@ -140,7 +140,7 @@
   padding: 8px 10px;
   border: none;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   text-align: left;
   background: transparent;
   transition: background 0.12s ease;
@@ -230,7 +230,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-dim);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   z-index: 1;
   transition: background 0.12s ease, color 0.12s ease;

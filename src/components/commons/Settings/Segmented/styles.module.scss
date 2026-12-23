@@ -3,7 +3,7 @@
   overflow: hidden;
   border: 1px solid var(--line-control);
   background: var(--control-fill);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .btn {

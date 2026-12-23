@@ -14,7 +14,7 @@
   align-items: flex-start;
   padding: 16px 18px;
   border: 1px solid var(--line-popup);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--surface-2);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   cursor: pointer;
@@ -65,7 +65,7 @@
   display: flex;
   padding: 2px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   color: var(--text-dim);
   background: none;
   cursor: pointer;

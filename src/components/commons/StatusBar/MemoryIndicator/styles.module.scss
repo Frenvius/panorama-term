@@ -20,7 +20,7 @@
   padding: 0 6px;
   overflow: hidden;
   white-space: nowrap;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--hover-1);
 }
 

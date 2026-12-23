@@ -91,7 +91,7 @@
   padding: 4px 12px;
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  border-radius: 16px;
+  border-radius: calc(var(--radius-lg) * 2);
   font: inherit;
   font-size: 12px;
   color: var(--text-muted);

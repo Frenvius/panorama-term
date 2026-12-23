@@ -4,7 +4,7 @@
   height: 28px;
   padding-right: 4px;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   &:has(.input) {
     gap: 8px;
@@ -57,7 +57,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #e0a33e;
+  background: var(--status-alert);
 }
 
 .action {
@@ -71,7 +71,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   opacity: 0;
   background: transparent;
 
@@ -87,7 +87,7 @@
   min-width: 0;
   padding: 0 4px;
   border: 1px solid var(--line-control);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   outline: none;
   color: var(--text-1);
   font: inherit;

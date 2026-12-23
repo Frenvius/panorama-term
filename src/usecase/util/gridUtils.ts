@@ -16,6 +16,7 @@ export const drawGrid = (canvas: HTMLCanvasElement, view: View): void => {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = themeInk.dot;
 
   const step = CELL * view.k;
   const majorStep = MAJOR * view.k;
@@ -27,7 +28,7 @@ export const drawGrid = (canvas: HTMLCanvasElement, view: View): void => {
 
   const minorFade = Math.min(1, Math.max(0, (view.k - 0.5) / (0.75 - 0.5)));
   if (minorFade > 0) {
-    ctx.fillStyle = `rgba(${themeInk.dot}, ${0.15 * minorFade})`;
+    ctx.globalAlpha = 0.15 * minorFade;
     const halfDot = dotSize / 2;
     for (let x = dotOffX; x <= w; x += step) {
       for (let y = dotOffY; y <= h; y += step) {
@@ -40,7 +41,7 @@ export const drawGrid = (canvas: HTMLCanvasElement, view: View): void => {
   if (majorFade > 0) {
     const majorDotSize = Math.max(1.5, 1.5 * view.k);
     const halfMajor = majorDotSize / 2;
-    ctx.fillStyle = `rgba(${themeInk.dot}, ${0.25 * majorFade})`;
+    ctx.globalAlpha = 0.25 * majorFade;
     for (let x = offX; x <= w; x += majorStep) {
       for (let y = offY; y <= h; y += majorStep) {
         ctx.fillRect(Math.round(x - halfMajor), Math.round(y - halfMajor), majorDotSize, majorDotSize);

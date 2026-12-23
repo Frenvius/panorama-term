@@ -9,7 +9,7 @@
   overflow: hidden;
   background: var(--surface-2);
   border: 1px solid var(--line-island);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 .focused {
@@ -61,7 +61,7 @@
   touch-action: none;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   transition:
     background 0.12s ease,
     color 0.12s ease,
@@ -141,7 +141,7 @@
   font-family: inherit;
   background: var(--surface-2);
   border: 1px solid var(--accent);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   outline: none;
 }
 
@@ -158,7 +158,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #d97757;
+  background: var(--status-busy);
   animation: pulse 1.2s ease-in-out infinite;
 }
 
@@ -167,12 +167,12 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #f5a623;
+  background: var(--status-alert);
   animation: pulse 1.6s ease-in-out infinite;
 }
 
 .alertDone {
-  background: #4cc38a;
+  background: var(--success);
 }
 
 @keyframes pulse {
@@ -197,7 +197,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   opacity: 0;
   transition:
     opacity 0.12s ease,
@@ -230,7 +230,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover {
     color: var(--text-1);
@@ -304,7 +304,7 @@
   cursor: pointer;
   background: var(--surface-3);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   &:hover {
     color: var(--text-1);
@@ -326,7 +326,7 @@
   font-size: 10px;
   font-weight: 600;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .branchChip {
@@ -346,7 +346,7 @@
   cursor: pointer;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover {
     color: var(--text-1);
@@ -356,7 +356,7 @@
 
   &[data-operation='true'] {
     max-width: 200px;
-    color: #e0a33e;
+    color: var(--warning);
   }
 }
 
@@ -370,8 +370,8 @@
   flex: none;
   padding: 0 4px;
   font-size: 10px;
-  background: color-mix(in srgb, #e0a33e 16%, transparent);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  border-radius: var(--radius-sm);
 }
 
 .ahead,
@@ -384,7 +384,7 @@
 }
 
 .ahead {
-  color: #5fb872;
+  color: var(--success);
 }
 
 .behind {
@@ -402,11 +402,11 @@
 }
 
 .diffAdd {
-  color: #5fb872;
+  color: var(--diff-add);
 }
 
 .diffDel {
-  color: var(--danger);
+  color: var(--diff-del);
 }
 
 .runGroup {
@@ -428,7 +428,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover {
     color: var(--text-1);
@@ -459,7 +459,7 @@
   cursor: pointer;
   background: var(--surface-3);
   border: 1px solid var(--line-control);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 
   &:hover:not(:disabled) {
     color: var(--text-1);
@@ -523,7 +523,7 @@
 
 .runState {
   flex: none;
-  color: #4cc38a;
+  color: var(--success);
   font-size: 10px;
   font-family: var(--font-mono);
   font-weight: 600;
@@ -582,7 +582,7 @@
   font-weight: 700;
   line-height: 1;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .rawOn .rawGlyph {
@@ -662,7 +662,7 @@
   cursor: pointer;
   background: var(--surface-3);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   &:hover {
     background: var(--hover-2);
@@ -676,7 +676,7 @@
   pointer-events: none;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   border: 2px solid var(--accent);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   transition: inset 0.08s ease;
 
   &[data-zone='center'] {

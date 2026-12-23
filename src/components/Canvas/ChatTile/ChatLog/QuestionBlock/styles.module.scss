@@ -2,7 +2,7 @@
   flex: 1;
   min-width: 0;
   margin: 2px 0;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px solid color-mix(in srgb, var(--chat-ask) 45%, transparent);
   background: var(--surface-3);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-ask) 10%, transparent);
@@ -136,7 +136,7 @@
   height: 16px;
   margin-right: 4px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line-control);
   background: var(--control-fill);
   border-bottom-width: 2px;
@@ -148,7 +148,7 @@
 
 .send {
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: none;
   background: var(--chat-ask);
   font-family: var(--font-ui);
@@ -192,7 +192,7 @@
 .resolvedTag {
   flex-shrink: 0;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 600;
   line-height: 18px;

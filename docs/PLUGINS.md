@@ -93,7 +93,42 @@ Colors a theme can set: `surface-1..3`, `surface-popup`, `border-1..3`, the line
 and the code colors `shiki-foreground`, `shiki-token-comment`, `shiki-token-punctuation`,
 `shiki-token-link`, `shiki-token-keyword`, `shiki-token-string`,
 `shiki-token-string-expression`, `shiki-token-constant`, `shiki-token-parameter`,
-`shiki-token-function`. Any other name makes the manifest invalid.
+`shiki-token-function`. The tables below list the rest.
+
+A name Panorama does not know is skipped and **Settings → Plugins** says so; the rest of the
+theme still applies. Versions before this rule reject the whole plugin instead.
+
+### Meaning colors
+
+One value colors the same idea everywhere. The names marked with "follows" take that value
+until the theme sets them.
+
+| Name | Colors | Default |
+| --- | --- | --- |
+| `warning` / `success` | things that need attention / that went well | |
+| `on-accent` / `on-danger` | text on buttons filled with `accent` / `danger`; set it to a dark color with a light accent | white |
+| `selected-fill` / `segment-active` | the selected row or tab / the active segment of a switch | `selected-fill` follows `accent` |
+| `scrollbar-ink` | scrollbars | follows `text-1` |
+| `scrim` | the shade behind dialogs | |
+| `status-busy` / `status-idle` / `status-alert` | agent state in the sidebar, tiles and minimap | `status-idle` follows `run-glyph`, `status-alert` follows `warning` |
+| `diff-add` / `diff-del` / `diff-modify` | changed lines and line counts | the first two follow `success` and `danger` |
+| `git-added`, `git-modified`, `git-deleted`, `git-renamed`, `git-untracked`, `git-conflicted` | file names in the Git views | |
+| `chat-warning` / `chat-success` | notices in chat tiles | follow `warning` / `success` |
+| `chat-ask` / `chat-ask-strong` / `chat-ask-ink` | questions waiting for an answer: fill, text and text on the fill | |
+| `chat-code` | inline code in chat tiles | |
+| `chat-diff-add-bg`, `chat-diff-del-bg`, `chat-diff-add-sign`, `chat-diff-del-sign` | diffs in chat tiles | follow `diff-add` / `diff-del` |
+| `term-selection` / `term-search` / `term-search-active` | terminal selection, search matches and the current match; keep them translucent | |
+| `canvas-dot` / `minimap-tile` | the canvas dots and the minimap view outline / tiles in the minimap | |
+
+### Corners
+
+`radius-xs` (default `3px`), `radius-sm` (`4px`), `radius-md` (`6px`), `radius-lg` (`8px`)
+and `radius-xl` (`10px`) set how round corners are, from small marks to dialogs. Each goes
+from `0px` to `24px`. Dots, pills and switches stay round.
+
+```json
+"colors": { "radius-xs": "0px", "radius-sm": "0px", "radius-md": "0px", "radius-lg": "0px", "radius-xl": "0px" }
+```
 
 ### Borders
 

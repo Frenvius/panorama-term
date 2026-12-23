@@ -14,7 +14,7 @@
   user-select: text;
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
 }
 
@@ -60,7 +60,7 @@
 }
 
 .tokens {
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-size: 11px;
 }
 
@@ -73,13 +73,13 @@
   height: 6px;
   overflow: hidden;
   background: var(--border-2);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 
 .gaugeFill {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   transition: width 0.2s ease;
 }
 
@@ -117,7 +117,7 @@
 }
 
 .sectionValue {
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-weight: 400;
   letter-spacing: 0;
   text-transform: none;
@@ -129,7 +129,7 @@
   margin-bottom: 4px;
   overflow: hidden;
   background: var(--border-2);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .row {
@@ -144,14 +144,14 @@
 }
 
 .rowValue {
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-variant-numeric: tabular-nums;
 }
 
 .swatch {
   width: 6px;
   height: 6px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .swCache {
@@ -181,7 +181,7 @@
   cursor: pointer;
   background: var(--control-fill);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   transition: background 0.1s ease;
 
   &:hover:not(:disabled) {

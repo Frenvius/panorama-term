@@ -11,7 +11,7 @@
   margin: 4px 0;
   cursor: pointer;
   appearance: none;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: linear-gradient(
     to right,
     var(--accent) 0%,

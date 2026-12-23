@@ -26,7 +26,7 @@
   color: var(--text-1);
   font-size: 13px;
   border: 1px solid var(--line-field);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--field-fill);
   outline: none;
   transition: border-color 0.12s ease;

@@ -15,7 +15,7 @@
   border: none;
   cursor: pointer;
   color: var(--accent);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   transition:
     background 0.12s ease,
@@ -57,10 +57,10 @@
   z-index: 200;
   width: 300px;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-tile);
 }
 
 .header {
@@ -81,7 +81,7 @@
   font-family: monospace;
   color: var(--accent);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--hover-1);
 }
 
@@ -101,7 +101,7 @@
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--hover-1);
   font-family: inherit;
 }
@@ -119,13 +119,13 @@
   font-size: 12px;
   border: none;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   transition: filter 0.12s ease, background 0.12s ease;
 }
 
 .primary {
   flex: 1;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
 
   &:hover {
@@ -146,7 +146,7 @@
 .track {
   height: 4px;
   margin-top: 12px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   background: var(--hover-1);
 }

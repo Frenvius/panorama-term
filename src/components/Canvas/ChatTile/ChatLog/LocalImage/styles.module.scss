@@ -2,7 +2,7 @@
   display: inline-block;
   max-width: 360px;
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-control);
   object-fit: contain;
 }

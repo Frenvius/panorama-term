@@ -67,7 +67,7 @@
   &::before {
     content: '';
     position: absolute;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     opacity: 0;
     transition: opacity 0.15s ease;
   }

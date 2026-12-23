@@ -37,7 +37,7 @@
   user-select: none;
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
 
   @media (prefers-reduced-motion: no-preference) {

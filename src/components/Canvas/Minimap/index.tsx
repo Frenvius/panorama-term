@@ -34,10 +34,8 @@ const VP_BORDER_OPACITY = 0.55;
 const SCRIM_OPACITY = 0.35;
 const IDLE_MS = 1500;
 
-const TILE_COLOR = '#5b6478';
-const STATUS_COLOR = { busy: '#23d18b', idle: '#5865f2', alert: '#f5a623' };
 
-type TileStatus = keyof typeof STATUS_COLOR;
+type TileStatus = 'busy' | 'idle' | 'alert';
 
 const Minimap = ({ view, tiles, agents, alerts, viewportRef, onPan }: MinimapProps) => {
   const wrapperRef = React.useRef<HTMLDivElement>(null);
@@ -153,7 +151,7 @@ const Minimap = ({ view, tiles, agents, alerts, viewportRef, onPan }: MinimapPro
 
     const flagged: { tile: Tile; status: TileStatus }[] = [];
     ctx.globalAlpha = TILE_OPACITY;
-    ctx.fillStyle = TILE_COLOR;
+    ctx.fillStyle = themeInk.tile;
     for (const tile of items) {
       const status = alertsRef.current.has(tile.id) ? 'alert' : agentsRef.current.get(tile.id);
       if (status) {
@@ -191,7 +189,7 @@ const Minimap = ({ view, tiles, agents, alerts, viewportRef, onPan }: MinimapPro
 
     if (visible) {
       ctx.globalAlpha = VP_BORDER_OPACITY;
-      ctx.strokeStyle = themeInk.line;
+      ctx.strokeStyle = themeInk.dot;
       ctx.lineWidth = 1;
       ctx.strokeRect(vx, vy, vw, vh);
     }
@@ -201,7 +199,7 @@ const Minimap = ({ view, tiles, agents, alerts, viewportRef, onPan }: MinimapPro
       const pos = worldToMinimap(tile.x, tile.y);
       const w = Math.max(tile.width * scale, MIN_TILE_W);
       const h = Math.max(tile.height * scale, MIN_TILE_H);
-      ctx.fillStyle = STATUS_COLOR[status];
+      ctx.fillStyle = themeInk[status];
       ctx.fillRect(pos.x + 0.5, pos.y + 0.5, w - 1, h - 1);
     }
   }, [computeBounds, viewportRect, worldToMinimap]);

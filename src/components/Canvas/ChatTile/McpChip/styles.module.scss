@@ -15,7 +15,7 @@
   cursor: pointer;
   background: var(--hover-3);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   &:hover {
     background: color-mix(in srgb, var(--text-1) 20%, transparent);
@@ -26,7 +26,7 @@
   flex: none;
   width: 5px;
   height: 5px;
-  background: #fcd34d;
+  background: var(--warning);
   border-radius: 50%;
 }
 
@@ -48,7 +48,7 @@
   user-select: text;
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
 }
 
@@ -75,7 +75,7 @@
 }
 
 .dotConnected {
-  background: #4ade80;
+  background: var(--success);
 }
 
 .dotFailed {
@@ -83,7 +83,7 @@
 }
 
 .dotAuth {
-  background: #fcd34d;
+  background: var(--warning);
 }
 
 .body {
@@ -128,7 +128,7 @@
   cursor: pointer;
   background: var(--control-fill);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   transition: background 0.1s ease;
 
   &:hover:not(:disabled) {

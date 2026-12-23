@@ -10,7 +10,11 @@ export const DEFAULT_CELL_W = 7.23;
 export const FONT_USES: FontUse[] = ['ui', 'code', 'terminal'];
 
 const KEYS: Record<FontUse, string> = { ui: 'fontUi', code: 'fontCode', terminal: 'fontTerminal' };
-const VARS: Record<FontUse, string> = { ui: '--font-ui', code: '--font-mono', terminal: '--font-terminal' };
+const VARS: Record<FontUse, string[]> = {
+  ui: ['--font-ui', '--font-prompt'],
+  code: ['--font-mono'],
+  terminal: ['--font-terminal']
+};
 const DEFAULTS: Record<FontUse, string> = { ui: 'System font.', code: 'JetBrains Mono.', terminal: 'Hack.' };
 
 export const termMetrics = { cellW: DEFAULT_CELL_W };
@@ -95,8 +99,10 @@ export const applyFonts = async (): Promise<void> => {
   const style = document.documentElement.style;
   picked.forEach(([use, found], i) => {
     const ok = found && results[i].status === 'fulfilled';
-    if (ok) style.setProperty(VARS[use], `'${found.font.family}', ${use === 'ui' ? 'sans-serif' : 'monospace'}`);
-    else style.removeProperty(VARS[use]);
+    for (const name of VARS[use]) {
+      if (ok) style.setProperty(name, `'${found.font.family}', ${use === 'ui' ? 'sans-serif' : 'monospace'}`);
+      else style.removeProperty(name);
+    }
     if (use === 'terminal') termMetrics.cellW = ok ? measureCell(found.font.family) : DEFAULT_CELL_W;
   });
   window.dispatchEvent(new Event(THEME_EVENT));

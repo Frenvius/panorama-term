@@ -17,14 +17,14 @@ const BUILTIN_LABELS: Record<ThemeKind, string> = { dark: 'Panorama Dark', light
 
 type AnsiMap = Map<number, string> | null;
 
-export const termTheme: { bg: string; fg: string; cursor: string; ansi: AnsiMap; ansiBg: AnsiMap } = {
-  bg: '#0b0e14',
+export const termTheme: { fg: string; cursor: string; ansi: AnsiMap; ansiBg: AnsiMap } = {
   fg: '#c7d0e0',
   cursor: 'rgba(199,208,224,0.65)',
   ansi: null,
   ansiBg: null
 };
-export const themeInk = { dot: '255, 255, 255', line: '#ffffff' };
+// Canvas 2D cannot read CSS variables, so the tokens it draws with are resolved here on every theme change.
+export const themeInk = { dot: '', tile: '', busy: '', idle: '', alert: '' };
 
 const BASE16 = [
   0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666,
@@ -38,21 +38,8 @@ const LIGHT16 = [
 
 export const ansiMap = (colors: string[]): Map<number, string> => new Map(BASE16.map((rgb, i) => [rgb, colors[i]]));
 
-const DARK = {
-  bg: '#0b0e14',
-  fg: '#c7d0e0',
-  cursor: 'rgba(199,208,224,0.65)',
-  dot: '255, 255, 255',
-  line: '#ffffff'
-};
-
-const LIGHT = {
-  bg: '#f4f4f4',
-  fg: '#202020',
-  cursor: 'rgba(32,32,32,0.55)',
-  dot: '20, 20, 20',
-  line: '#303030'
-};
+const DARK = { fg: '#c7d0e0', cursor: 'rgba(199,208,224,0.65)' };
+const LIGHT = { fg: '#202020', cursor: 'rgba(32,32,32,0.55)' };
 
 export const themeChoices = (plugins: PluginManifest[], kind: ThemeKind): PluginChoice[] => [
   { key: BUILTIN_THEME, label: BUILTIN_LABELS[kind], description: 'Built into Panorama.' },
@@ -133,6 +120,16 @@ const paint = (colors: Record<string, string>): void => {
   painted = Object.keys(colors);
 };
 
+const readInk = (): void => {
+  const style = getComputedStyle(document.documentElement);
+  const read = (name: string): string => style.getPropertyValue(`--${name}`).trim();
+  themeInk.dot = read('canvas-dot');
+  themeInk.tile = read('minimap-tile');
+  themeInk.busy = read('status-busy');
+  themeInk.idle = read('status-idle');
+  themeInk.alert = read('status-alert');
+};
+
 export const applyTheme = (pref: ThemePref): void => {
   const resolved = resolveTheme(pref);
   const choice = savedChoice(resolved);
@@ -145,14 +142,12 @@ export const applyTheme = (pref: ThemePref): void => {
   const p = resolved === 'light' ? LIGHT : DARK;
   document.documentElement.dataset.theme = resolved;
   paint(withBorderLines(theme?.colors ?? {}));
-  termTheme.bg = p.bg;
   termTheme.fg = theme?.terminal.foreground ?? p.fg;
   termTheme.cursor = theme?.terminal.cursor ?? p.cursor;
   const palette = theme?.terminal.ansi ? ansiMap(theme.terminal.ansi) : null;
   termTheme.ansi = palette ?? (resolved === 'light' ? ansiMap(LIGHT16) : null);
   termTheme.ansiBg = palette;
-  themeInk.dot = p.dot;
-  themeInk.line = p.line;
+  readInk();
   window.dispatchEvent(new Event(THEME_EVENT));
 };
 

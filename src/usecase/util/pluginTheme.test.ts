@@ -25,13 +25,24 @@ test('bad themes explain what is wrong', () => {
   expect(parseThemes([theme({ label: '' })])).toBe('themes[0] "label" is required');
   expect(parseThemes([theme({ kind: 'dim' })])).toBe('themes[0] "kind" must be "dark" or "light"');
   expect(parseThemes([theme({ colors: [] })])).toBe('themes[0] "colors" must be an object');
-  expect(parseThemes([theme({ colors: { 'font-mono': 'x' } })])).toBe('themes[0] has an unknown color "font-mono"');
   expect(parseThemes([theme({ colors: { accent: 1 } })])).toBe('themes[0] color "accent" must be text');
   expect(parseThemes([theme({ terminal: 'x' })])).toBe('themes[0] "terminal" must be an object');
   expect(parseThemes([theme({ terminal: { foreground: 1 } })])).toBe('themes[0] terminal "foreground" must be text');
   expect(parseThemes([theme({ terminal: { cursor: '' } })])).toBe('themes[0] terminal "cursor" must be text');
   expect(parseThemes([theme({ terminal: { ansi: ansi.slice(1) } })])).toBe('themes[0] terminal "ansi" must list 16 colors');
   expect(parseThemes([theme(), theme()])).toBe('themes[1] repeats the id "night"');
+});
+
+test('unknown colors are skipped and reported, so a theme made for a newer version still loads', () => {
+  expect(parseThemes([theme({ colors: { accent: '#fff', 'font-mono': 'x' } })])).toMatchObject([
+    { colors: { accent: '#fff' }, ignored: ['font-mono'] }
+  ]);
+  expect((parseThemes([theme({ colors: { 'font-mono': 'x' } })]) as { colors: object }[])[0].colors).toEqual({});
+});
+
+test('corner radii stay within limits', () => {
+  expect(parseThemes([theme({ colors: { 'radius-md': '0px' } })])).toMatchObject([{ colors: { 'radius-md': '0px' } }]);
+  expect(parseThemes([theme({ colors: { 'radius-md': '40px' } })])).toBe('themes[0] "radius-md" must be 0px to 24px');
 });
 
 test('tile transparency and blur stay within readable limits', () => {

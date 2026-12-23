@@ -5,7 +5,7 @@
   color: var(--text-1);
   cursor: pointer;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--control-fill);
 
   &:hover:not(:disabled) {

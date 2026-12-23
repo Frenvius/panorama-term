@@ -16,7 +16,7 @@
   cursor: pointer;
   background: var(--hover-3);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   &:hover {
     background: color-mix(in srgb, var(--text-1) 20%, transparent);
@@ -46,7 +46,7 @@
   padding: 4px;
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
 }
 
@@ -56,14 +56,14 @@
   width: 100%;
   padding: 4px 8px;
   color: var(--text-1);
-  font-family: 'Hack', ui-monospace, monospace;
+  font-family: var(--font-terminal);
   font-size: 11px;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
 
   &:hover {
     background: var(--hover-1);

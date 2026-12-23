@@ -9,7 +9,7 @@
   color: var(--text-1);
   font: inherit;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &:hover,
@@ -34,7 +34,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #e0a33e;
+  background: var(--status-alert);
 }
 
 .popover {
@@ -47,7 +47,7 @@
   color: var(--text-1);
   font-size: 12px;
   border: 1px solid var(--line-popup);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
   user-select: none;
@@ -84,7 +84,7 @@
   color: var(--text-muted);
   font: inherit;
   text-align: left;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &:hover {

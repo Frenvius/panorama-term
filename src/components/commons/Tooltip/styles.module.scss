@@ -7,7 +7,7 @@
   padding: 5px 10px;
   border: 1px solid var(--line-popup);
   color: var(--text-1);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   opacity: 0;
   font-size: 12px;
   white-space: nowrap;
@@ -20,9 +20,9 @@
     padding: 1px 5px;
     border: 1px solid var(--line-control);
     color: var(--text-muted);
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     font-size: 11px;
-    font-family: Hack, monospace;
+    font-family: var(--font-terminal);
     background: var(--hover-1);
   }
 }

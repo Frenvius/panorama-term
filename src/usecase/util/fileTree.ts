@@ -1,13 +1,13 @@
 import type { FileChange, StatusSnapshot } from '~/domain/interfaces/git.interface';
 
 export const STATUS_COLOR: Record<string, string> = {
-  modified: '#6897bb',
-  added: '#629755',
-  deleted: '#6f737a',
-  renamed: '#3a87ad',
-  copied: '#3a87ad',
-  untracked: '#d1675a',
-  conflicted: '#d5756c'
+  modified: 'var(--git-modified)',
+  added: 'var(--git-added)',
+  deleted: 'var(--git-deleted)',
+  renamed: 'var(--git-renamed)',
+  copied: 'var(--git-renamed)',
+  untracked: 'var(--git-untracked)',
+  conflicted: 'var(--git-conflicted)'
 };
 
 export const statusKey = (file: FileChange): string => {

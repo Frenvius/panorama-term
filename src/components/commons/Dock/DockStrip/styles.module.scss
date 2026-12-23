@@ -7,7 +7,7 @@ $tab-gap: 2px;
   display: flex;
   gap: $tab-gap;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--hover-2);
 
   &::before {
@@ -18,7 +18,7 @@ $tab-gap: 2px;
     height: $tab-height;
     content: '';
     opacity: 0;
-    border-radius: 5px;
+    border-radius: var(--radius-md);
     background: var(--segment-active);
     box-shadow: inset 0 0 0 1px var(--line-popup);
     transform: translateX(calc(var(--active-index) * #{$tab-width + $tab-gap}));
@@ -69,7 +69,7 @@ $tab-gap: 2px;
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 0;
   background: transparent;
   touch-action: none;

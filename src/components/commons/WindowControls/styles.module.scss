@@ -31,7 +31,7 @@
     height: 28px;
     padding: 0 2px;
     border: 1px solid var(--line-popup);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--pill-bg);
     backdrop-filter: blur(8px);
   }
@@ -51,7 +51,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   transition:
     background 0.12s ease,

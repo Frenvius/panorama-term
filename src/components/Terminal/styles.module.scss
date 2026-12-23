@@ -45,7 +45,7 @@
 .selRect {
   position: absolute;
   height: 15px;
-  background: rgba(74, 144, 217, 0.35);
+  background: var(--term-selection);
 }
 
 .urlLine {
@@ -57,14 +57,14 @@
 .searchHit {
   position: absolute;
   height: 15px;
-  background: rgba(255, 220, 80, 0.22);
+  background: var(--term-search);
 }
 
 .searchCurrent {
   position: absolute;
   height: 15px;
-  background: rgba(255, 160, 40, 0.5);
-  outline: 1px solid rgba(255, 160, 40, 0.8);
+  background: var(--term-search-active);
+  outline: 1px solid var(--term-search-active);
   outline-offset: -1px;
 }
 

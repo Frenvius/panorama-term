@@ -6,7 +6,7 @@
   overflow: auto;
   background: var(--surface-2);
   border: 1px solid var(--line-island);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 .content {
@@ -45,7 +45,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   strong {
     overflow: hidden;
@@ -72,7 +72,7 @@
     padding: 12px 12px 6px;
     background: var(--surface-3);
     border-color: var(--line-control-active);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
   }
 
   [role='textbox'] {
@@ -105,7 +105,7 @@
   cursor: pointer;
   background: var(--surface-3);
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 
   kbd {
     color: var(--text-muted);

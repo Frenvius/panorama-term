@@ -4,9 +4,9 @@
   gap: 4px;
   margin: 0 6px 4px;
   padding: 8px;
-  border: 1px solid color-mix(in srgb, #e0a33e 40%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, #e0a33e 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
 }
 
 .head {
@@ -17,7 +17,7 @@
 
 .icon {
   flex: none;
-  color: #e0a33e;
+  color: var(--warning);
 }
 
 .title {
@@ -45,7 +45,7 @@
   border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   background: var(--control-fill);
 

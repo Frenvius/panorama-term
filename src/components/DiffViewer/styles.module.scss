@@ -9,7 +9,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--line-island);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-3);
   box-shadow: var(--shadow-pop);
   animation: pop 0.14s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -85,7 +85,7 @@
   font-family: var(--font-mono);
   white-space: nowrap;
   text-overflow: ellipsis;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
@@ -104,7 +104,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &:hover {
@@ -134,7 +134,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &:hover {
@@ -162,7 +162,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-1);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-family: inherit;
   white-space: nowrap;
@@ -220,7 +220,7 @@
 .eol {
   margin-left: auto;
   color: var(--text-dim);
-  font-family: Hack, monospace;
+  font-family: var(--font-terminal);
   font-size: 11px;
 }
 

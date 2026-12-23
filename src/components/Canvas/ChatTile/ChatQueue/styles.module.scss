@@ -16,7 +16,7 @@
   flex-shrink: 0;
   box-sizing: border-box;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--control-fill);
   animation: enterQueue 200ms cubic-bezier(0.2, 0, 0, 1);
 
@@ -75,7 +75,7 @@
   justify-content: center;
   padding: 2px;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--text-dim);
   cursor: pointer;
@@ -98,7 +98,7 @@
   width: 100%;
   padding: 2px 4px;
   border: 1px solid var(--line-field);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--field-fill);
   color: var(--text-1);
   font: inherit;

@@ -49,25 +49,25 @@
 }
 
 .insert {
-  background: rgba(98, 151, 85, 0.16);
+  background: color-mix(in srgb, var(--diff-add) 16%, transparent);
 }
 
 .delete {
-  background: rgba(199, 84, 80, 0.14);
+  background: color-mix(in srgb, var(--diff-del) 14%, transparent);
 }
 
 .modify {
-  background: rgba(104, 151, 187, 0.14);
+  background: color-mix(in srgb, var(--diff-modify) 14%, transparent);
 }
 
 .hl-insert {
-  background: rgba(98, 151, 85, 0.35);
+  background: color-mix(in srgb, var(--diff-add) 35%, transparent);
 }
 
 .hl-delete {
-  background: rgba(199, 84, 80, 0.3);
+  background: color-mix(in srgb, var(--diff-del) 30%, transparent);
 }
 
 .hl-modify {
-  background: rgba(104, 151, 187, 0.28);
+  background: color-mix(in srgb, var(--diff-modify) 28%, transparent);
 }

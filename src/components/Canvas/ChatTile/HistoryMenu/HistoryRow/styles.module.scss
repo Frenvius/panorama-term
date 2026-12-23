@@ -16,7 +16,7 @@
 
 .hit {
   background: color-mix(in srgb, var(--accent) 32%, transparent);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   color: inherit;
 }
 
@@ -28,7 +28,7 @@
   padding: 8px;
   background: none;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-1);
   font: inherit;
   font-size: 12px;

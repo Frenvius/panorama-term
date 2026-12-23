@@ -33,7 +33,7 @@
   cursor: grab;
   background: var(--surface-2);
   border: 1px solid var(--line-island);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-island);
 
   &:active {
@@ -137,7 +137,7 @@
   &[data-mode='docked'] {
     top: var(--shell-top);
     bottom: var(--shell-bottom);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow-island);
   }
 
@@ -295,13 +295,13 @@
   padding: 3px 8px;
   color: var(--text-muted);
   border: 1px solid var(--line-popup);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   opacity: 0;
   font-size: 11px;
   font-weight: 500;
   user-select: none;
   pointer-events: none;
-  font-family: Hack, monospace;
+  font-family: var(--font-terminal);
   background: var(--pill-bg);
   backdrop-filter: blur(4px);
   transition: opacity 0.2s ease;

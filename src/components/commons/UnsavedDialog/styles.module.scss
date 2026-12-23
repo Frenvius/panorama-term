@@ -19,7 +19,7 @@
   border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   background: var(--control-fill);
   transition:
@@ -34,22 +34,22 @@
 
 .primary {
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
 
   &:hover {
     border-color: transparent;
-    background: color-mix(in srgb, var(--accent) 85%, #fff);
+    background: color-mix(in srgb, var(--accent) 85%, var(--on-accent));
   }
 }
 
 .danger {
   border-color: transparent;
-  color: #fff;
+  color: var(--on-danger);
   background: var(--danger);
 
   &:hover {
     border-color: transparent;
-    background: color-mix(in srgb, var(--danger) 85%, #fff);
+    background: color-mix(in srgb, var(--danger) 85%, var(--on-danger));
   }
 }

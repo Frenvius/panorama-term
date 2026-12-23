@@ -6,7 +6,7 @@
   margin: 0 8px 4px;
   background: var(--surface-popup);
   border: 1px solid var(--line-popup);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   box-shadow: 0 2px 8px color-mix(in srgb, #000 30%, transparent);
   font-size: 12px;
   color: var(--text-1);
@@ -42,7 +42,7 @@
   background: transparent;
   border: none;
   padding: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   line-height: 0;
   color: var(--text-dim);
   cursor: pointer;

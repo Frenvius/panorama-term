@@ -16,11 +16,11 @@
   contain-intrinsic-block-size: 18px;
 
   &[data-kind='deleted'] {
-    background: rgba(199, 84, 80, 0.14);
+    background: color-mix(in srgb, var(--diff-del) 14%, transparent);
   }
 
   &[data-kind='added'] {
-    background: rgba(98, 151, 85, 0.16);
+    background: color-mix(in srgb, var(--diff-add) 16%, transparent);
   }
 }
 

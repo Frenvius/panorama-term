@@ -6,7 +6,7 @@
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--line-control);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   cursor: default;
   background: var(--surface-3);
   transition: border-color 0.12s ease, background-color 0.12s ease;
@@ -38,7 +38,7 @@
 
 .flagChip {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: 10.5px;
   font-weight: 600;
@@ -50,13 +50,13 @@
   }
 
   &[data-status='blocked'] {
-    color: #e07a30;
-    background: color-mix(in srgb, #e07a30 14%, transparent);
+    color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
   }
 
   &[data-status='verifying'] {
-    color: #e8b84a;
-    background: color-mix(in srgb, #e8b84a 14%, transparent);
+    color: var(--status-busy);
+    background: color-mix(in srgb, var(--status-busy) 14%, transparent);
   }
 }
 
@@ -115,7 +115,7 @@
 .metaChip,
 .modelChip {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -176,7 +176,7 @@
   height: 24px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text-muted);
   font-size: 11px;
@@ -202,7 +202,7 @@
 
 .stopError {
   padding: 4px 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--danger);
   font-size: 10.5px;
   background: transparent;
@@ -210,7 +210,7 @@
 
 .roleChip {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--accent);
   font-size: 10.5px;
   font-weight: 500;
@@ -220,19 +220,19 @@
 .waitBadge {
   flex: none;
   padding: 0 4px;
-  border-radius: 3px;
-  color: #f59e0b;
+  border-radius: var(--radius-xs);
+  color: var(--warning);
   font-size: 9.5px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  background: rgba(245, 158, 11, 0.12);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
 .ownerBadge {
   flex: none;
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--accent);
   font-size: 9.5px;
   font-weight: 600;
@@ -250,13 +250,13 @@
 }
 
 .infoMsg {
-  color: #e07a30;
+  color: var(--warning);
   font-size: 11px;
 }
 
 .startingChip {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--accent);
   font-size: 10.5px;
   font-weight: 500;
@@ -314,13 +314,13 @@
   max-width: 100%;
   overflow: hidden;
   padding: 1px 6px;
-  border-radius: 4px;
-  color: #f59e0b;
+  border-radius: var(--radius-sm);
+  color: var(--warning);
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
-  background: rgba(245, 158, 11, 0.12);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 
   &[data-kind='intervention'] {
     color: var(--danger);

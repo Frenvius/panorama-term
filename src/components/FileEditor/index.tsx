@@ -54,7 +54,7 @@ const theme = EditorView.theme({
   '.cm-panel.cm-search input, .cm-panel.cm-search button': {
     color: 'var(--text-1)',
     border: '1px solid var(--line-popup)',
-    borderRadius: '4px',
+    borderRadius: 'var(--radius-sm)',
     background: 'var(--surface-2)'
   },
   '.cm-panel.cm-search label': { color: 'var(--text-muted)' },

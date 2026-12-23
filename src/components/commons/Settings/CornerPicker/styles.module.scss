@@ -9,7 +9,7 @@
   width: 96px;
   height: 60px;
   border: 1px solid var(--border-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   flex-shrink: 0;
 }
 
@@ -20,7 +20,7 @@
   padding: 0;
   border: none;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--hover-2);
   transition: background 0.12s ease;
 

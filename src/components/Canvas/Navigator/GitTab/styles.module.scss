@@ -36,7 +36,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &:hover {
@@ -93,7 +93,7 @@
   padding: 0 8px;
   cursor: pointer;
   line-height: 1.3;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   color: var(--text-strong);
   font-size: 13px;
   background: var(--hover-soft);
@@ -122,7 +122,7 @@
 .branch {
   overflow: hidden;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-dim);
   white-space: nowrap;
   font-size: 11px;
@@ -140,7 +140,7 @@
   padding-right: 8px;
   cursor: pointer;
   line-height: 16px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 13px;
 
   > svg {
@@ -239,7 +239,7 @@
   border: none;
   cursor: pointer;
   color: var(--accent);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 12.5px;
   background: transparent;
 
@@ -265,7 +265,7 @@
   padding: 4px;
   overflow-y: auto;
   border: 1px solid var(--line-popup);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-popup);
   box-shadow: var(--shadow-pop);
 }
@@ -278,7 +278,7 @@
   padding: 5px 8px;
   border: none;
   cursor: pointer;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   text-align: left;
   background: transparent;
 
@@ -309,7 +309,7 @@
   outline: none;
   resize: vertical;
   color: var(--text-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-family: inherit;
   background: var(--field-fill);
@@ -326,7 +326,7 @@
 .error {
   padding: 6px 8px;
   color: var(--danger);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 11.5px;
   line-height: 1.4;
   word-break: break-word;
@@ -337,7 +337,7 @@
   margin-bottom: 8px;
   padding: 6px 8px;
   color: var(--text-dim);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 11.5px;
   line-height: 1.4;
   background: var(--border-2);
@@ -355,14 +355,14 @@
   padding: 0 16px;
   border: none;
   cursor: pointer;
-  color: #fff;
-  border-radius: 6px;
+  color: var(--on-accent);
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: 600;
   background: var(--accent);
 
   &:hover {
-    background: color-mix(in srgb, var(--accent) 85%, #fff);
+    background: color-mix(in srgb, var(--accent) 85%, var(--on-accent));
   }
 
   &:disabled {
@@ -391,7 +391,7 @@
   border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   white-space: nowrap;
   background: var(--control-fill);
@@ -421,7 +421,7 @@
   border: 1px solid var(--line-control);
   cursor: pointer;
   color: var(--text-1);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   background: var(--control-fill);
 
@@ -438,11 +438,11 @@
 
 .dlgDanger {
   border-color: transparent;
-  color: #fff;
+  color: var(--on-danger);
   background: var(--danger);
 
   &:hover {
     border-color: transparent;
-    background: color-mix(in srgb, var(--danger) 85%, #fff);
+    background: color-mix(in srgb, var(--danger) 85%, var(--on-danger));
   }
 }

@@ -165,7 +165,7 @@ const theme = EditorView.baseTheme({
   '.cm-md-strike': { textDecoration: 'line-through', opacity: '0.7' },
   '.cm-md-code': {
     padding: '1px 4px',
-    borderRadius: '4px',
+    borderRadius: 'var(--radius-sm)',
     fontSize: '12px',
     background: 'rgba(0, 0, 0, 0.12)'
   },
@@ -180,7 +180,7 @@ const theme = EditorView.baseTheme({
     appearance: 'none',
     boxSizing: 'border-box',
     border: '1.5px solid var(--note-text)',
-    borderRadius: '3px',
+    borderRadius: 'var(--radius-xs)',
     background: 'transparent',
     outline: 'none',
     cursor: 'pointer'

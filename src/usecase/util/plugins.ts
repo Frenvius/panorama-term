@@ -56,6 +56,10 @@ export const readPlugins = (sources: PluginSource[], disabled: readonly string[]
 export const enabledManifests = (plugins: Plugin[]): PluginManifest[] =>
   plugins.flatMap((p) => ('error' in p || !p.enabled ? [] : [p.manifest]));
 
+export const ignoredColors = (manifest: PluginManifest): string[] => [
+  ...new Set(manifest.contributes.themes.flatMap((theme) => theme.ignored ?? []))
+];
+
 export const toggleDisabled = (disabled: readonly string[], id: string): string[] =>
   disabled.includes(id) ? disabled.filter((d) => d !== id) : [...disabled, id];
 

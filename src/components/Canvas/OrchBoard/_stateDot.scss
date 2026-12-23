@@ -9,7 +9,7 @@
   }
 
   &[data-state='needsYou'] {
-    background: #f59e0b;
+    background: var(--status-alert);
   }
 
   &[data-state='paused'] {
@@ -17,7 +17,7 @@
   }
 
   &[data-state='done'] {
-    background: #6fb14e;
+    background: var(--success);
   }
 
   &[data-state='failed'] {

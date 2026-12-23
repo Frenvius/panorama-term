@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.48);
+  background: var(--scrim);
   backdrop-filter: blur(4px);
   animation: fade-in 0.12s ease-out both;
 }
@@ -28,7 +28,7 @@
   max-height: calc(100vh - 64px);
   flex-direction: column;
   border: 1px solid var(--line-popup);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--surface-2);
   box-shadow: var(--shadow-modal);
   animation: pop-in 0.14s ease-out both;
@@ -77,7 +77,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   transition:
     background 0.12s ease,
@@ -179,7 +179,7 @@
     background: var(--control-fill);
     font-family: inherit;
     font-size: 10.5px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
   }
 }
 
@@ -193,7 +193,7 @@
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
   transition:
     background 0.12s ease,

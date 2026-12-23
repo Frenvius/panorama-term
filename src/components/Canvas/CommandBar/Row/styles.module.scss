@@ -7,7 +7,7 @@
   border: none;
   cursor: pointer;
   text-align: left;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
 
   &[data-selected] {
@@ -32,7 +32,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #e6a957;
+  background: var(--status-alert);
 }
 
 .scope {
@@ -42,7 +42,7 @@
   padding: 0 6px;
   border: 1px solid var(--line-control);
   background: var(--control-fill);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: 10.5px;
   line-height: 16px;
@@ -67,7 +67,7 @@
   padding: 0 6px;
   border: 1px solid var(--line-control);
   background: var(--control-fill);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-family: inherit;
   font-size: 10.5px;

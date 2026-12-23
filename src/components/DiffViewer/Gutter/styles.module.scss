@@ -37,16 +37,16 @@
 }
 
 .insert {
-  color: #c9e9ce;
-  background: rgba(98, 151, 85, 0.25);
+  color: color-mix(in srgb, var(--diff-add) 30%, var(--text-strong));
+  background: color-mix(in srgb, var(--diff-add) 25%, transparent);
 }
 
 .delete {
-  color: #f0c8c6;
-  background: rgba(199, 84, 80, 0.22);
+  color: color-mix(in srgb, var(--diff-del) 30%, var(--text-strong));
+  background: color-mix(in srgb, var(--diff-del) 22%, transparent);
 }
 
 .modify {
-  color: #c9d9ec;
-  background: rgba(104, 151, 187, 0.22);
+  color: color-mix(in srgb, var(--diff-modify) 30%, var(--text-strong));
+  background: color-mix(in srgb, var(--diff-modify) 22%, transparent);
 }

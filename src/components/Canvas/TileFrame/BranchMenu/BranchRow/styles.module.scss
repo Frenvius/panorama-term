@@ -7,7 +7,7 @@
   padding-right: 8px;
   cursor: pointer;
   color: var(--text-1);
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 12.5px;
 
   &:hover {
@@ -46,7 +46,7 @@
   border: none;
   cursor: pointer;
   color: var(--text-dim);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
 
   &:hover {
@@ -54,7 +54,7 @@
   }
 
   &[data-on='true'] {
-    color: #e0a33e;
+    color: var(--warning);
   }
 }
 

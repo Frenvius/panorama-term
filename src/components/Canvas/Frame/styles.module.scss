@@ -1,7 +1,7 @@
 .frame {
   position: absolute;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   pointer-events: none;
   background: color-mix(in srgb, var(--frame-color) 14%, transparent);
 }
@@ -10,7 +10,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   pointer-events: none;
   border: 2px solid var(--frame-color);
   filter: brightness(1.6) saturate(1.2);
@@ -48,7 +48,7 @@
   color: #fff;
   cursor: grab;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   align-items: center;
   pointer-events: auto;
   user-select: none;
@@ -80,7 +80,7 @@
   color: #000;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: rgba(255, 255, 255, 0.9);
 }
 

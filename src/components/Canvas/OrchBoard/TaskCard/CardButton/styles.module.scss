@@ -9,7 +9,7 @@
   height: 18px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text-muted);
   background: transparent;
@@ -40,9 +40,9 @@
   }
 
   &[data-tone='accept'] {
-    --tone: #6fb14e;
+    --tone: var(--success);
 
-    color: #6fb14e;
+    color: var(--success);
   }
 
   &[data-tone='stop'] {
