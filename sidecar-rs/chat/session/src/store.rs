@@ -119,16 +119,26 @@ impl EventStore {
         Ok(sessions)
     }
 
-    pub fn last_event_times(&self) -> Result<Vec<(SessionId, i64)>, StoreError> {
-        let mut stmt = self
+    pub fn last_interaction_times(&self) -> Result<Vec<(SessionId, i64)>, StoreError> {
+        let mut sessions = self.conn.prepare("SELECT id FROM sessions")?;
+        let mut newest_first = self
             .conn
-            .prepare("SELECT session_id, MAX(at) FROM events GROUP BY session_id")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+            .prepare("SELECT at, payload FROM events WHERE session_id = ?1 ORDER BY seq DESC")?;
+        let ids = sessions
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
         let mut times = Vec::new();
-        for row in rows {
-            let (id, at) = row?;
-            if let Ok(id) = id.parse() {
-                times.push((id, at));
+        for raw_id in ids {
+            let Ok(id) = raw_id.parse() else {
+                continue;
+            };
+            let mut rows = newest_first.query([&raw_id])?;
+            while let Some(row) = rows.next()? {
+                let payload = row.get::<_, String>(1)?;
+                if serde_json::from_str::<SessionEvent>(&payload).is_ok_and(|event| event.is_interaction()) {
+                    times.push((id, row.get(0)?));
+                    break;
+                }
             }
         }
         Ok(times)
@@ -655,6 +665,35 @@ mod tests {
             store.load_events(session.id).unwrap(),
             vec![events[0].clone(), events[2].clone(), events[4].clone()]
         );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn driver_startup_events_do_not_refresh_the_last_interaction() {
+        let path =
+            std::env::temp_dir().join(format!("panorama-session-{}.db", uuid::Uuid::new_v4()));
+        let mut store = EventStore::open(&path).unwrap();
+        let add_session = |store: &EventStore| {
+            let id = SessionId::new();
+            let payload = format!(
+                r#"{{"id":"{id}","provider":"claude","cwd":"p","title":"t","provider_session_id":null,"model":null,"created_at":1,"status":"idle"}}"#
+            );
+            store
+                .conn
+                .execute("INSERT INTO sessions (id, payload) VALUES (?1, ?2)", params![id.to_string(), payload])
+                .unwrap();
+            id
+        };
+        let talked = add_session(&store);
+        let untouched = add_session(&store);
+        let startup = SessionEvent::HookPhase { hook: None };
+        let message = SessionEvent::UserMessage { text: "hi".into(), images: Vec::new() };
+        store.append_events(talked, &[message, startup.clone()]).unwrap();
+        store.append_events(untouched, &[startup]).unwrap();
+        store.conn.execute("UPDATE events SET at = seq * 1000", []).unwrap();
+
+        assert_eq!(store.last_interaction_times().unwrap(), vec![(talked, 1000)]);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

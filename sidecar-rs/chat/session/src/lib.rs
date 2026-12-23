@@ -447,6 +447,19 @@ pub enum SessionEvent {
 pub type CommitCursor = std::sync::Arc<dyn Fn(u64, Value) + Send + Sync>;
 
 impl SessionEvent {
+    // Driver startup and reconnects also emit events; those must not refresh the age of a chat.
+    pub fn is_interaction(&self) -> bool {
+        match self {
+            SessionEvent::UserMessage { .. }
+            | SessionEvent::AssistantMessage { .. }
+            | SessionEvent::ToolCall { .. }
+            | SessionEvent::PermissionRequested { .. }
+            | SessionEvent::QuestionRequested { .. } => true,
+            SessionEvent::SubagentEvent { event, .. } => event.is_interaction(),
+            _ => false,
+        }
+    }
+
     pub fn absorb_reasoning(&mut self, next: &SessionEvent) -> bool {
         let (
             SessionEvent::Reasoning { message_id, text, tokens },

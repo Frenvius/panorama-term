@@ -1179,15 +1179,17 @@ fn merge_tiles(
 }
 
 async fn tile_activity_json() -> Value {
-    let mut out = serde_json::Map::new();
+    let mut chats = serde_json::Map::new();
+    let mut terminals = serde_json::Map::new();
     if let Value::Array(tiles) = tiles_json().await {
         for tile in tiles {
             if let (Some(id), Some(at)) = (tile["tileId"].as_str(), tile["lastActivity"].as_u64()) {
-                out.insert(id.to_string(), json!(at));
+                let group = if tile["kind"] == "chat" { &mut chats } else { &mut terminals };
+                group.insert(id.to_string(), json!(at));
             }
         }
     }
-    Value::Object(out)
+    json!({ "chats": chats, "terminals": terminals })
 }
 
 async fn tiles_json() -> Value {

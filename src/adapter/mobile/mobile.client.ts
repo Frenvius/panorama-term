@@ -1,4 +1,4 @@
-import type { MobileState, MobilePairing } from '~/domain/interfaces/mobile.interface';
+import type { MobileState, BrainActivity, MobilePairing } from '~/domain/interfaces/mobile.interface';
 
 import { LOCAL_SIDECAR_HTTP } from '~/adapter/pty/sidecar.client';
 
@@ -13,7 +13,7 @@ const request = async <T>(path: string, method = 'GET'): Promise<T> => {
 
 export const fetchMobileState = (): Promise<MobileState> => request<MobileState>('state');
 
-export const fetchTileActivity = (): Promise<Record<string, number>> => request<Record<string, number>>('activity');
+export const fetchTileActivity = (): Promise<BrainActivity> => request<BrainActivity>('activity');
 
 export const startMobilePairing = (desktop = false): Promise<MobilePairing> =>
   request<MobilePairing>(`pair${desktop ? '?desktop=1' : ''}`, 'POST');

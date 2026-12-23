@@ -279,7 +279,7 @@ impl ChatSessions {
         std::fs::create_dir_all(&data_dir).map_err(|error| format!("create data dir: {error}"))?;
         let store = EventStore::open(&data_dir.join("sessions.db")).map_err(|e| e.to_string())?;
         let sessions = store.list_sessions().map_err(|e| e.to_string())?;
-        let activity = store.last_event_times().map_err(|e| e.to_string())?.into_iter().collect();
+        let activity = store.last_interaction_times().map_err(|e| e.to_string())?.into_iter().collect();
         let store_tx = spawn_store_worker(store);
         let sessions: HashMap<SessionId, Session> =
             sessions.into_iter().map(|session| (session.id, session)).collect();
@@ -1985,7 +1985,8 @@ impl ChatSessions {
 
     fn broadcast_locked(&self, inner: &State, session_id: SessionId, frame: Frame) {
         if let Frame::Events { events } = &frame {
-            if let Some(at) = events.iter().map(|event| event.at).max() {
+            let interactions = events.iter().filter(|wire| wire.event.is_interaction());
+            if let Some(at) = interactions.map(|wire| wire.at).max() {
                 let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
                 activity.insert(session_id, at);
             }

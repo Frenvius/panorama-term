@@ -81,6 +81,13 @@ export const seedActivityAt = (id: string, at: number): void => {
   commit(id, { ...prev, at });
 };
 
+export const syncChatActivityAt = (id: string, at: number, requestedAt: number): void => {
+  const prev = activity.get(id);
+  const changedSinceRequest = prev?.at !== undefined && prev.at > requestedAt;
+  if (changedSinceRequest || prev?.at === at) return;
+  commit(id, { ...prev, at });
+};
+
 export const reportModel = (id: string, model: string): void => {
   const prev = activity.get(id);
   if (prev?.model === model) return;

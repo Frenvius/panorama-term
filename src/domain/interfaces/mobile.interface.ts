@@ -9,6 +9,11 @@ export interface MobileDevice {
 
 export type RelayStatus = 'off' | 'connecting' | 'online';
 
+export interface BrainActivity {
+  chats: Record<string, number>;
+  terminals: Record<string, number>;
+}
+
 export interface MobileState {
   port: number;
   remote: boolean;

@@ -1,13 +1,15 @@
 import React from 'react';
 
-import { seedActivityAt } from '~/usecase/util/tileActivity';
 import { fetchTileActivity } from '~/adapter/mobile/mobile.client';
+import { seedActivityAt, syncChatActivityAt } from '~/usecase/util/tileActivity';
 
 const POLL_MS = 15000;
 
 const syncBrainActivity = async (): Promise<void> => {
-  const activity = await fetchTileActivity();
-  for (const [id, at] of Object.entries(activity)) seedActivityAt(id, at);
+  const requestedAt = Date.now();
+  const { chats, terminals } = await fetchTileActivity();
+  for (const [id, at] of Object.entries(chats)) syncChatActivityAt(id, at, requestedAt);
+  for (const [id, at] of Object.entries(terminals)) seedActivityAt(id, at);
 };
 
 export const useBrainActivity = (): void => {
