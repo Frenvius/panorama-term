@@ -1,12 +1,15 @@
+import type { PickerRow } from '~/usecase/util/modelPickerSections';
 import type { PromptBarModelPicker } from '~/domain/interfaces/promptBar.interface';
 
 import React from 'react';
-import { Check, RefreshCw, Search, Star, Zap } from 'lucide-react';
+import { RefreshCw, Search, Zap } from 'lucide-react';
 
-import ClaudeLogo from '~/components/commons/ClaudeLogo';
+import AgentLogo from '~/components/commons/AgentLogo';
 import ScrollArea from '~/components/commons/ScrollArea';
-import { AntigravityLogo, CodexLogo, GenericAgentLogo, KimiLogo, OpenCodeLogo, PiLogo } from '~/components/commons/AgentIcons';
+import Switch from '~/components/commons/Settings/Switch';
+import { browsePickerRows, searchPickerRows } from '~/usecase/util/modelPickerSections';
 
+import ModelRow from './ModelRow';
 import styles from './styles.module.scss';
 
 interface ModelPickerProps {
@@ -14,78 +17,78 @@ interface ModelPickerProps {
   onClose: () => void;
 }
 
-type PickerTab = 'favorites' | string;
+const EDGE_GAP = 8;
+const TAB_SLIDE = 12;
 
-interface PickerRow {
-  key: string;
-  provider: string;
-  modelId: string | null;
-  label: string;
-}
-
-const PROVIDER_ICON: Record<string, typeof ClaudeLogo> = {
-  claude: ClaudeLogo,
-  codex: CodexLogo,
-  antigravity: AntigravityLogo,
-  pi: PiLogo,
-  kimi: KimiLogo,
-  opencode: OpenCodeLogo
-};
-
-const iconFor = (provider: string) => PROVIDER_ICON[provider] ?? GenericAgentLogo;
-
-const parseFavoriteKey = (key: string): { provider: string; modelId: string | null } | null => {
-  const index = key.indexOf(':');
-  if (index <= 0) return null;
-  const provider = key.slice(0, index);
-  const modelId = key.slice(index + 1);
-  return { provider, modelId: modelId === '' ? null : modelId };
-};
+const keepSearchFocus = (e: React.MouseEvent) => e.preventDefault();
 
 const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
-  const [tab, setTab] = React.useState<PickerTab>(picker.selectedProvider);
+  const [tab, setTab] = React.useState(picker.selectedProvider);
+  const [slideFrom, setSlideFrom] = React.useState(0);
   const [search, setSearch] = React.useState('');
-  const [activeIndex, setActiveIndex] = React.useState(0);
+  const [cursor, setCursor] = React.useState<number | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
   const [refreshError, setRefreshError] = React.useState<string | null>(null);
+  const [maxHeight, setMaxHeight] = React.useState<number>();
+  const pickerRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const revealTabRef = React.useRef(false);
 
-  const modelLabel = (provider: string, modelId: string | null): string => {
-    const entry = picker.providers.find((p) => p.provider === provider);
-    const id = modelId ?? entry?.defaultModel ?? null;
-    if (id === null) return 'Model';
-    return entry?.models.find((m) => m.id === id)?.label ?? id;
-  };
-
-  const rows = React.useMemo<PickerRow[]>(() => {
-    if (tab === 'favorites') {
-      return picker.favorites
-        .map((key): PickerRow | null => {
-          const parsed = parseFavoriteKey(key);
-          if (!parsed || parsed.modelId === null) return null;
-          return { key, provider: parsed.provider, modelId: parsed.modelId, label: modelLabel(parsed.provider, parsed.modelId) };
-        })
-        .filter((row): row is PickerRow => row !== null);
-    }
-    const provider = picker.providers.find((p) => p.provider === tab);
-    return (provider?.models ?? []).map((model) => ({
-      key: `${tab}:${model.id ?? ''}`,
-      provider: tab,
-      modelId: model.id,
-      label: model.label
-    }));
-  }, [tab, picker]);
-
-  const filtered = React.useMemo(() => {
-    const query = search.toLowerCase();
-    return query ? rows.filter((row) => row.label.toLowerCase().includes(query)) : rows;
-  }, [rows, search]);
-
-  React.useEffect(() => {
-    setActiveIndex(0);
-  }, [tab, search]);
+  const { providers, favorites } = picker;
+  const searching = search.trim() !== '';
+  const sections = React.useMemo(
+    () => (searching ? searchPickerRows({ providers, favorites }, search) : browsePickerRows({ providers, favorites }, tab)),
+    [providers, favorites, searching, search, tab]
+  );
+  const rows = sections.flatMap((section) => section.rows);
 
   const isSelected = (row: PickerRow): boolean =>
     picker.selectedProvider === row.provider && (picker.selectedModel ?? null) === row.modelId;
+
+  const activeIndex = cursor ?? (searching ? 0 : rows.findIndex(isSelected));
+  const activeKey = rows[activeIndex]?.key;
+
+  React.useLayoutEffect(() => {
+    const el = pickerRef.current;
+    if (!el) return;
+    const { bottom } = el.getBoundingClientRect();
+    const tile = el.closest<HTMLElement>('[data-chat-tile]');
+    const box = tile?.getBoundingClientRect();
+    const canvasZoom = tile && box ? box.height / tile.offsetHeight : 1;
+    setMaxHeight((bottom - (box?.top ?? 0)) / canvasZoom - EDGE_GAP);
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    const row = activeKey ? list?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(activeKey)}"]`) : null;
+    if (!list || !row) return;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+    }
+  }, [activeKey, maxHeight]);
+
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !revealTabRef.current) return;
+    revealTabRef.current = false;
+    const models = list.querySelector<HTMLElement>('[data-section="provider"], [data-section="older"]');
+    list.scrollTop = models && models.offsetTop > list.clientHeight / 2 ? models.offsetTop : 0;
+  }, [tab]);
+
+  const selectTab = (provider: string) => {
+    const indexOf = (id: string) => providers.findIndex((p) => p.provider === id);
+    revealTabRef.current = provider !== tab;
+    setSlideFrom(Math.sign(indexOf(provider) - indexOf(tab)) * TAB_SLIDE);
+    setTab(provider);
+    setSearch('');
+    setCursor(null);
+  };
+
+  const changeSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setSearch(e.target.value);
+    setCursor(null);
+  };
 
   const pick = (row: PickerRow) => {
     picker.pickModel(row.provider, row.modelId);
@@ -102,11 +105,6 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
       .finally(() => setRefreshing(false));
   };
 
-  const starClick = (e: React.MouseEvent, key: string) => {
-    e.stopPropagation();
-    picker.toggleFavorite(key);
-  };
-
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -116,16 +114,16 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((prev) => Math.min(filtered.length - 1, prev + 1));
+      setCursor(Math.min(rows.length - 1, activeIndex + 1));
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((prev) => Math.max(0, prev - 1));
+      setCursor(Math.max(0, activeIndex - 1));
       return;
     }
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
-      const row = filtered[activeIndex];
+      const row = rows[activeIndex];
       if (!row) return;
       e.preventDefault();
       pick(row);
@@ -133,104 +131,84 @@ const ModelPicker = ({ picker, onClose }: ModelPickerProps) => {
   };
 
   return (
-    <div className={styles.picker} onKeyDown={onKeyDown} data-chat-popover>
-      <div className={styles.rail}>
-        <button
-          type="button"
-          className={`${styles.tab} ${tab === 'favorites' ? styles.tabActive : ''}`}
-          onClick={() => setTab('favorites')}
-          aria-label="Favorites"
-        >
-          <Star size={13} strokeWidth={2} />
-        </button>
-        {picker.providers.map((provider) => {
-          const Icon = iconFor(provider.provider);
-          return (
-            <button
-              type="button"
-              key={provider.provider}
-              className={`${styles.tab} ${tab === provider.provider ? styles.tabActive : ''}`}
-              onClick={() => setTab(provider.provider)}
-              aria-label={provider.label}
-            >
-              <Icon size={13} />
-            </button>
-          );
-        })}
-      </div>
-      <div className={styles.middle}>
-        <div className={styles.searchRow}>
-          <Search size={12} strokeWidth={2} className={styles.searchIcon} />
-          <input
-            className={styles.search}
-            autoFocus
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search models..."
-          />
+    <div ref={pickerRef} className={styles.picker} style={{ maxHeight }} onKeyDown={onKeyDown} data-chat-popover>
+      <div className={styles.tabs}>
+        {providers.map(({ provider, label }) => (
           <button
             type="button"
-            className={styles.refresh}
-            onClick={refresh}
-            onMouseDown={(e) => e.preventDefault()}
-            title={refreshing ? 'Refreshing models...' : 'Refresh models'}
-            aria-label="Refresh models"
-            aria-busy={refreshing}
+            key={provider}
+            className={styles.tab}
+            aria-label={label}
+            aria-pressed={provider === tab}
+            data-tooltip={provider === tab ? undefined : label}
+            onClick={() => selectTab(provider)}
+            onMouseDown={keepSearchFocus}
           >
-            <RefreshCw size={12} strokeWidth={2} className={refreshing ? styles.spin : undefined} />
+            <AgentLogo agent={provider} size={14} />
+            <span className={styles.tabLabel}>
+              <span>{label}</span>
+            </span>
           </button>
-        </div>
-        {refreshError && (
-          <div className={styles.refreshError} role="alert">
-            Refresh failed: {refreshError}
-          </div>
-        )}
-        <ScrollArea className={styles.rows}>
-          {filtered.length === 0 && <div className={styles.empty}>No models</div>}
-          {filtered.map((row, index) => {
-            const Icon = iconFor(row.provider);
-            const selected = isSelected(row);
-            const favorite = picker.favorites.includes(row.key);
-            return (
-              <div
-                key={row.key}
-                className={`${styles.row} ${selected ? styles.rowSelected : ''} ${index === activeIndex ? styles.rowActive : ''}`}
-                onClick={() => pick(row)}
-              >
-                <span className={styles.rowIcon}>
-                  <Icon size={12} />
-                </span>
-                <span className={styles.rowLabel}>{row.label}</span>
-                {selected && <Check size={12} strokeWidth={2} className={styles.rowCheck} />}
-                <button
-                  type="button"
-                  className={`${styles.star} ${favorite ? styles.starVisible : ''}`}
-                  onClick={(e) => starClick(e, row.key)}
-                  aria-label="Toggle favorite"
-                >
-                  <Star size={12} strokeWidth={2} className={favorite ? styles.starOn : styles.starOff} />
-                </button>
-              </div>
-            );
-          })}
-        </ScrollArea>
-        {picker.fastAvailable && picker.onToggleFast && (
-          <div className={styles.fastBar}>
-            <button
-              type="button"
-              className={picker.fast ? `${styles.fastRow} ${styles.fastOn}` : styles.fastRow}
-              onClick={picker.onToggleFast}
-              aria-pressed={picker.fast === true}
-            >
-              <span className={styles.fastLabel}>
-                <Zap size={12} />
-                Fast mode
-              </span>
-              {picker.fast && <Check size={12} strokeWidth={2} className={styles.rowCheck} />}
-            </button>
-          </div>
-        )}
+        ))}
       </div>
+      <ScrollArea ref={listRef} className={styles.list} style={{ '--slide-from': `${slideFrom}px` } as React.CSSProperties}>
+        {rows.length === 0 && <div className={styles.empty}>{searching ? `No model matches "${search.trim()}"` : 'No models'}</div>}
+        {sections.map((section) => (
+          <div
+            key={section.id === 'provider' || section.id === 'older' ? `${section.id}:${tab}` : section.id}
+            className={styles.section}
+            data-section={section.id}
+          >
+            {section.label && <div className={styles.heading}>{section.label}</div>}
+            {section.rows.map((row) => (
+              <ModelRow
+                key={row.key}
+                row={row}
+                active={row.key === activeKey}
+                selected={isSelected(row)}
+                favorite={favorites.includes(row.key)}
+                showLogo={section.id === 'favorites' || section.id === 'results'}
+                onPick={pick}
+                onToggleFavorite={picker.toggleFavorite}
+              />
+            ))}
+          </div>
+        ))}
+      </ScrollArea>
+      {refreshError && (
+        <div className={styles.refreshError} role="alert">
+          Refresh failed: {refreshError}
+        </div>
+      )}
+      <div className={styles.field}>
+        <Search size={13} strokeWidth={2} className={styles.fieldIcon} />
+        <input
+          autoFocus
+          value={search}
+          onChange={changeSearch}
+          className={styles.search}
+          aria-label="Search all models"
+          placeholder="Search all models"
+        />
+        <button
+          type="button"
+          onClick={refresh}
+          aria-busy={refreshing}
+          className={styles.refresh}
+          onMouseDown={keepSearchFocus}
+          aria-label="Refresh models"
+          data-tooltip={refreshing ? 'Refreshing models...' : 'Refresh models'}
+        >
+          <RefreshCw size={13} strokeWidth={2} className={refreshing ? styles.spin : undefined} />
+        </button>
+      </div>
+      {picker.fastAvailable && picker.onToggleFast && (
+        <label className={styles.fast}>
+          <Zap size={13} strokeWidth={2} />
+          <span className={styles.fastLabel}>Fast mode</span>
+          <Switch checked={picker.fast === true} onChange={picker.onToggleFast} label="Fast mode" />
+        </label>
+      )}
     </div>
   );
 };

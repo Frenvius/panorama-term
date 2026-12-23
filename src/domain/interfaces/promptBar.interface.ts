@@ -30,13 +30,13 @@ export interface PromptBarAccountOption {
 export interface PromptBarPickerModel {
   id: string | null;
   label: string;
+  older?: boolean;
 }
 
 export interface PromptBarPickerProvider {
   provider: string;
   label: string;
   models: PromptBarPickerModel[];
-  defaultModel?: string | null;
 }
 
 export interface PromptBarModelPicker {

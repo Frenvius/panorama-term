@@ -1,4 +1,4 @@
-import type { ChatAgentSelection, ChatCatalog, ChatCatalogModel, ChatEffort, ChatPermissionMode, ChatProvider, ChatSession, ChatSlashCommand } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatCatalog, ChatEffort, ChatPermissionMode, ChatProvider, ChatSession, ChatSlashCommand } from '~/domain/interfaces/chatSession.interface';
 import type { PromptBarSource, PromptBarSuggestion } from '~/domain/interfaces/promptBar.interface';
 import type { ChatStateFold } from '~/usecase/converter/chatSession.converter';
 import type { CwdFileHit } from '~/adapter/fs/fs.client';
@@ -63,8 +63,6 @@ interface UseChatPromptSourceParams {
 
 const contextWindowLabel = (tokens: number): string =>
   tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`;
-
-const moreRank = (model: ChatCatalogModel): number => (model.section === 'more' ? 1 : 0);
 
 const rankFileHits = (hits: CwdFileHit[], query: string): PromptBarSuggestion[] =>
   hits
@@ -248,8 +246,7 @@ export const useChatPromptSource = ({
         providers: providers.map((p) => ({
           provider: p.provider,
           label: p.label,
-          models: [...p.models].sort((a, b) => moreRank(a) - moreRank(b)).map((m) => ({ id: m.id, label: m.label })),
-          defaultModel: 'defaultModel' in p ? p.defaultModel : null
+          models: p.models.map((m) => ({ id: m.id, label: m.label, older: m.section === 'more' }))
         })),
         favorites,
         selectedProvider: selection.provider,
