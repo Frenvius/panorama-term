@@ -417,6 +417,9 @@ pub enum SessionEvent {
     Notice {
         text: String,
     },
+    PromptSuggestion {
+        text: String,
+    },
     TitleGenerated {
         title: String,
     },
@@ -836,6 +839,10 @@ mod tests {
         assert_eq!(
             json(SessionEvent::Compacted { trigger: None, pre_tokens: Some(5) }),
             serde_json::json!({"type": "compacted", "pre_tokens": 5})
+        );
+        assert_eq!(
+            json(SessionEvent::PromptSuggestion { text: "run it".into() }),
+            serde_json::json!({"type": "prompt_suggestion", "text": "run it"})
         );
         assert_eq!(
             json(SessionEvent::RateLimit { utilization: 0.5, resets_at: None, seven_day: None }),

@@ -456,6 +456,7 @@ export const foldChatState = (events: ChatSessionEvent[]): ChatStateFold => {
         suggestion = event.text;
         break;
       case 'user_message':
+      case 'turn_started':
         suggestion = null;
         break;
       default:

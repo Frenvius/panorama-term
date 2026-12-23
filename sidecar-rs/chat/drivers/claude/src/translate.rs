@@ -502,6 +502,12 @@ impl Translator {
                     });
                 }
             }
+            "prompt_suggestion" => {
+                let text = string(&value["suggestion"]);
+                if !text.trim().is_empty() {
+                    events.push(SessionEvent::PromptSuggestion { text });
+                }
+            }
             "rate_limit_event" => {
                 let info = &value["rate_limit_info"];
                 let window = info["unifiedWindows"]["five_hour"]
@@ -907,6 +913,16 @@ mod tests {
         let result = t.translate(r#"{"type":"result","subtype":"success"}"#);
         assert!(!result.iter().any(|event| matches!(event, SessionEvent::HookPhase { .. })));
         assert_eq!(t.translate(&started("Stop")), vec![phase(Some("Stop"))]);
+    }
+
+    #[test]
+    fn prompt_suggestion_is_forwarded_unless_blank() {
+        let mut t = Translator::default();
+        assert_eq!(
+            t.translate(r#"{"type":"prompt_suggestion","suggestion":"run the tests","session_id":"s"}"#),
+            vec![SessionEvent::PromptSuggestion { text: "run the tests".into() }]
+        );
+        assert!(t.translate(r#"{"type":"prompt_suggestion","suggestion":" "}"#).is_empty());
     }
 
     #[test]

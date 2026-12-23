@@ -126,6 +126,14 @@ fn write_json(stdin: &mut impl Write, value: &Value) -> std::io::Result<()> {
     stdin.flush()
 }
 
+// Asked here and not with a CLI flag: an older CLI ignores the field but exits on an unknown flag.
+fn request_prompt_suggestions(stdin: &mut impl Write) {
+    let request = json!({"type":"control_request","request_id":"initialize","request":{"subtype":"initialize","promptSuggestions":true}});
+    if let Err(error) = write_json(stdin, &request) {
+        log::warn!("Cannot ask Claude for prompt suggestions: {error}");
+    }
+}
+
 fn tail_slice(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
@@ -270,6 +278,7 @@ impl ClaudeDriver {
             strip_env: Vec::new(),
         })
         .map_err(|e| DriverError::Unavailable(format!("Cannot start Claude CLI: {e}")))?;
+        request_prompt_suggestions(&mut client.handle.input());
         let state = DriverState {
             permission_mode: request.permission_mode,
             title_requested: request.resume.is_some(),
@@ -345,7 +354,7 @@ impl Driver for ClaudeDriver {
             .spawn()
             .map_err(|e| DriverError::Unavailable(format!("Cannot start Claude CLI: {e}")))?;
 
-        let Some(stdin) = child.stdin.take() else {
+        let Some(mut stdin) = child.stdin.take() else {
             kill_and_reap(&mut child);
             return Err(DriverError::Unavailable("Claude stdin unavailable".into()));
         };
@@ -378,6 +387,7 @@ impl Driver for ClaudeDriver {
             }
         };
 
+        request_prompt_suggestions(&mut stdin);
         let mut coordinator = ClaudeCoordinator::new(
             ChildProcess::Real(child),
             stdin,
@@ -1247,6 +1257,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                         self.request_context_usage();
                     }
                 }
+                SessionEvent::PromptSuggestion { .. } if self.state.busy => {}
                 other => {
                     if matches!(other, SessionEvent::Compacted { .. }) {
                         self.state.compacted_since_usage = true;
@@ -1742,6 +1753,32 @@ mod tests {
                 SessionEvent::Exited { code: Some(0) },
             ] if text == "first"
         ));
+    }
+
+    #[test]
+    fn prompt_suggestion_is_dropped_once_the_next_turn_is_running() {
+        let send = |text: &str| {
+            Message::Command(DriverCommand::Send(UserInput {
+                text: text.into(),
+                images: Vec::new(),
+                selection: chat_session::TurnSelection { model: None, effort: None, permission_mode: PermissionMode::Ask, fast: false },
+            }))
+        };
+        let suggest = |text: &str| Message::Line(format!(r#"{{"type":"prompt_suggestion","suggestion":"{text}"}}"#));
+        let result = || Message::Line(r#"{"type":"result","subtype":"success"}"#.into());
+        let (events, _) = run_coordinator(
+            0,
+            Vec::new(),
+            vec![send("first"), result(), suggest("in time"), send("second"), suggest("too late"), result(), Message::StdoutClosed],
+        );
+        let suggestions: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::PromptSuggestion { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(suggestions, ["in time"]);
     }
 
     #[test]

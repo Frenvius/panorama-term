@@ -227,6 +227,11 @@ describe('foldChatState suggestion', () => {
     expect(folded.suggestion).toBeNull();
   });
 
+  test('a turn without a user message clears the suggestion', () => {
+    const folded = foldChatState([{ type: 'prompt_suggestion', text: 'first' }, { type: 'turn_started' }]);
+    expect(folded.suggestion).toBeNull();
+  });
+
   test('prompt suggestion does not create chat log rows', () => {
     const rows = buildChatRows([{ type: 'prompt_suggestion', text: 'suggest' }]);
     expect(rows).toEqual([]);

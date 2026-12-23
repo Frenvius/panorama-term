@@ -2916,6 +2916,7 @@ fn apply_session_event(session: &mut Session, event: &SessionEvent) -> EventTran
         | SessionEvent::CompactionStarted { .. }
         | SessionEvent::HookPhase { .. }
         | SessionEvent::Notice { .. }
+        | SessionEvent::PromptSuggestion { .. }
         | SessionEvent::Checkpoint { .. }
         | SessionEvent::QuestionRequested { .. }
         | SessionEvent::QuestionResolved { .. }
