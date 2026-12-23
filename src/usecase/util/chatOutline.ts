@@ -99,6 +99,11 @@ export const chatFiles = (rows: ChatLogRow[], statsByTurn: Map<number, ChatFileS
   return [...files.values()].reverse();
 };
 
+export const filesDiffStat = (files: ChatFileEntry[]): ChatDiffStat => ({
+  added: files.reduce((sum, file) => sum + file.added, 0),
+  removed: files.reduce((sum, file) => sum + file.removed, 0)
+});
+
 export const toTreeFile = (file: ChatFileEntry): ChatTreeFile => {
   const path = file.path.replace(/\\/g, '/');
   const slash = path.lastIndexOf('/');

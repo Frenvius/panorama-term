@@ -11,7 +11,7 @@ import { toFullPath } from '~/usecase/util/folderPath';
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { requestOpenFile } from '~/usecase/util/openFileRequest';
 import { collectFiles, collectFolderIds } from '~/usecase/util/fileTree';
-import { chatFileTree, toTreeFile } from '~/usecase/util/chatOutline';
+import { chatFileTree, filesDiffStat, toTreeFile } from '~/usecase/util/chatOutline';
 
 interface ChatFilesProps {
   cwd: string;
@@ -61,12 +61,15 @@ const ChatFiles = ({ cwd, files, sessionId }: ChatFilesProps) => {
       return next;
     });
 
-  const diffStat = (changed: ChatFileEntry[]) => (
-    <span className={styles.stat}>
-      <span className={styles.added}>+{changed.reduce((sum, file) => sum + file.added, 0)}</span>
-      <span className={styles.removed}>-{changed.reduce((sum, file) => sum + file.removed, 0)}</span>
-    </span>
-  );
+  const diffStat = (changed: ChatFileEntry[]) => {
+    const { added, removed } = filesDiffStat(changed);
+    return (
+      <span className={styles.stat}>
+        <span className={styles.added}>+{added}</span>
+        <span className={styles.removed}>-{removed}</span>
+      </span>
+    );
+  };
 
   const fileRow = (file: ChatTreeFile, depth: number) => {
     const { dir, name, path } = file;

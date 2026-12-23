@@ -10,6 +10,7 @@ import type {
 } from '~/domain/interfaces/chatSession.interface';
 import type { Tile, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { HookWait, ChatLogRow } from '~/usecase/converter/chatSession.converter';
+import type { ChatFileEntry } from '~/usecase/util/chatOutline';
 import type { ChatQuestionAnswers } from '~/usecase/hooks/useChatSession';
 
 export interface ChatTileProps {
@@ -66,6 +67,8 @@ export interface ChatHandoff {
 export interface ChatTileContext {
   centered: boolean;
   rows: ChatLogRow[];
+  files: ChatFileEntry[];
+  setRailsVisible: (visible: boolean) => void;
   session: ChatSession | null;
   queued: number;
   connected: boolean;

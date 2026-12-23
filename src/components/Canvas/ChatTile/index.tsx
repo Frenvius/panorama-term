@@ -12,7 +12,9 @@ import PromptBar from '~/components/commons/PromptBar';
 import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
 import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
 import { IMAGE_MARKER_RE, useChatPromptSource } from '~/usecase/hooks/useChatPromptSource';
+import { useChatFiles } from '~/usecase/hooks/useChatFiles';
 import { useChatSession } from '~/usecase/hooks/useChatSession';
+import { filesDiffStat } from '~/usecase/util/chatOutline';
 import { DEFAULT_SELECTION, useChatSelection } from '~/usecase/hooks/useChatSelection';
 import { deliverFirstPrompt } from '~/usecase/util/chatFirstPrompt';
 import { useTileFocusRequest } from '~/usecase/hooks/useTileFocusRequest';
@@ -20,7 +22,7 @@ import { chatNotification } from '~/usecase/util/chatNotify';
 import { markTerminalLive } from '~/usecase/util/liveTerminals';
 import { chatAgentStatus, setAgentStatus } from '~/usecase/util/agentStatus';
 import { reportChatEvent, reportModel } from '~/usecase/util/tileActivity';
-import { chatDiffStat, lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
+import { lastAssistantText, rowSearchText } from '~/usecase/util/chatFormat';
 import { getBinding, matchCombo } from '~/usecase/util/keybindings';
 import { isTileWatching } from '~/usecase/util/tileWatch';
 import ChatLog from './ChatLog';
@@ -425,7 +427,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     onDiffRef.current = onDiff;
   }, [onDiff]);
 
-  const { added, removed } = React.useMemo(() => chatDiffStat(rows), [rows]);
+  const files = useChatFiles(session?.id ?? null, rows, session?.cwd ?? '');
+  const [railsVisible, setRailsVisible] = React.useState(false);
+  const { added, removed } = React.useMemo(() => filesDiffStat(railsVisible ? [] : files), [railsVisible, files]);
   React.useEffect(() => onDiffRef.current?.(added, removed), [added, removed]);
 
   const stopTurn = () => {
@@ -585,6 +589,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   const context: ChatTileContext = {
     centered,
     rows,
+    files,
+    setRailsVisible,
     session,
     queued,
     connected,

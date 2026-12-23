@@ -456,7 +456,9 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
               cwd={cwd}
               key={session?.id}
               rows={rows}
+              files={chat.files}
               onOpenPrompt={openPrompt}
+              onVisibleChange={chat.setRailsVisible}
               sessionId={session?.id ?? null}
               activePromptId={pickedPromptId ?? activePromptId}
             />

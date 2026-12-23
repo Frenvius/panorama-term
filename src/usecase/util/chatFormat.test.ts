@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import {
-  chatDiffStat,
+  editDiff,
   buildGroupSummary,
   errorHint,
   formatDuration,
@@ -109,28 +109,11 @@ test('toolResultSummary error returns first line', () => {
   expect(summary).toBe('error: file not found');
 });
 
-test('chatDiffStat sums finished edits and writes only', () => {
-  const tool = (id: string, input: unknown, status: 'running' | 'ok' | 'error' = 'ok') => ({
-    id,
-    kind: 'tool' as const,
-    callId: id,
-    toolKind: 'file_edit' as const,
-    title: 'Edit',
-    input,
-    output: '',
-    status
-  });
-  expect(
-    chatDiffStat([
-      tool('a', { old_string: 'x\ny', new_string: 'x\ny\nz' }),
-      tool('b', { content: 'one\ntwo' }),
-      tool('c', { edits: [{ old_string: 'p', new_string: '' }, { old_string: '', new_string: 'q' }] }),
-      tool('d', { old_string: 'skip', new_string: 'skip' }, 'error'),
-      tool('e', { content: 'skip' }, 'running'),
-      tool('f', { changes: [{ path: 'a', diff: '@@ -1 +1 @@\n-old\n+new' }] })
-    ])
-  ).toEqual({ added: 7, removed: 4 });
-  expect(chatDiffStat([])).toEqual({ added: 0, removed: 0 });
+test('editDiff counts edits, writes, edit lists and patches', () => {
+  expect(editDiff({ old_string: 'x\ny', new_string: 'x\ny\nz' })).toEqual({ added: 3, removed: 2 });
+  expect(editDiff({ content: 'one\ntwo' })).toEqual({ added: 2, removed: 0 });
+  expect(editDiff({ edits: [{ old_string: 'p', new_string: '' }, { old_string: '', new_string: 'q' }] })).toEqual({ added: 1, removed: 1 });
+  expect(editDiff({ changes: [{ path: 'a', diff: '@@ -1 +1 @@\n-old\n+new' }] })).toEqual({ added: 1, removed: 1 });
 });
 
 test('mcp and image tool kinds do not crash summaries or collapsing', () => {

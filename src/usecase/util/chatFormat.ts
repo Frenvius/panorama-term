@@ -176,13 +176,6 @@ export const editDiff = (input: Record<string, unknown>): ChatDiffStat => {
   return { added: lineCount(input.content), removed: 0 };
 };
 
-export const chatDiffStat = (rows: ChatLogRow[]): ChatDiffStat =>
-  rows.reduce<ChatDiffStat>((sum, row) => {
-    if (row.kind !== 'tool' || row.toolKind !== 'file_edit' || row.status !== 'ok') return sum;
-    const part = editDiff((row.input && typeof row.input === 'object' ? row.input : {}) as Record<string, unknown>);
-    return { added: sum.added + part.added, removed: sum.removed + part.removed };
-  }, { added: 0, removed: 0 });
-
 const PATCH_SKIP_PREFIXES = ['diff --git', 'index ', '--- ', '+++ ', '@@', '\\', 'old mode', 'new mode', 'similarity ', 'dissimilarity ', 'rename '];
 
 export const patchDiffLines = (patch: string, maxRows: number = MAX_DIFF_ROWS): { lines: DiffLine[]; overflow: number } => {
