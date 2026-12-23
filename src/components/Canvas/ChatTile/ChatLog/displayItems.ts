@@ -1,7 +1,7 @@
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 
 import { SEND_FILE_TOOL } from '~/usecase/util/sentFiles';
-import { buildGroupSummary, formatDuration, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
+import { stoppedLabel, formatDuration, buildGroupSummary, isCollapsibleToolKind } from '~/usecase/util/chatFormat';
 
 export type DisplayItem =
   | { kind: 'row'; row: ChatLogRow; at?: number | null }
@@ -10,7 +10,7 @@ export type DisplayItem =
   | { kind: 'working'; id: string; startedAt: number | null };
 
 type ToolRow = Extract<ChatLogRow, { kind: 'tool' }>;
-type TurnRow = Extract<ChatLogRow, { kind: 'turn' }>;
+type TurnEndRow = Extract<ChatLogRow, { kind: 'turn' | 'interrupted' }>;
 
 const isEmptyReasoning = (row: ChatLogRow) => row.kind === 'reasoning' && !row.text?.trim();
 
@@ -77,8 +77,9 @@ const isAlwaysVisible = (row: ChatLogRow) => {
 
 const isAnswerBoundary = (row: ChatLogRow) => row.kind !== 'assistant' && row.kind !== 'turn' && !isAlwaysVisible(row);
 
-const workLabel = (work: ChatLogRow[], turn: TurnRow | undefined): string => {
-  if (turn?.startedAt != null && turn.completedAt != null) return `Worked for ${formatDuration(turn.completedAt - turn.startedAt)}`;
+const workLabel = (work: ChatLogRow[], end: TurnEndRow | undefined): string => {
+  if (end?.kind === 'interrupted') return stoppedLabel(end);
+  if (end?.startedAt != null && end.completedAt != null) return `Worked for ${formatDuration(end.completedAt - end.startedAt)}`;
   const tools = toolRowsOf(work);
   if (tools.length === 0) return 'Details';
   return buildGroupSummary(tools.map((tool) => tool.toolKind), false);
@@ -93,47 +94,59 @@ const splitTurns = (rows: ChatLogRow[]): ChatLogRow[][] => {
   return turns;
 };
 
-const buildLiveTurnItems = (rows: ChatLogRow[]): DisplayItem[] => {
+const buildOpenTurnItems = (turnRows: ChatLogRow[]): DisplayItem[] => {
+  const rows = turnRows.filter((row) => row.kind !== 'turn');
   const [head, ...rest] = rows;
   if (head?.kind !== 'user') return buildDisplayItems(rows);
   return [{ kind: 'row', row: head, at: head.at }, ...buildDisplayItems(rest)];
 };
 
-const hasEnded = (turnRows: ChatLogRow[]) => turnRows.some((row) => row.kind === 'turn' || row.kind === 'interrupted');
+const isTurnEnd = (row: ChatLogRow): row is TurnEndRow => row.kind === 'turn' || row.kind === 'interrupted';
+
+const turnEndOf = (turnRows: ChatLogRow[]): TurnEndRow | undefined => [...turnRows].reverse().find(isTurnEnd);
 
 const liveTurnStart = (turnRows: ChatLogRow[] | undefined): number | null => {
   const head = turnRows?.[0];
-  return turnRows && head?.kind === 'user' && !hasEnded(turnRows) ? head.at : null;
+  return turnRows && head?.kind === 'user' && !turnRows.some(isTurnEnd) ? head.at : null;
 };
 
-const buildTurnItems = (turnRows: ChatLogRow[], running: boolean): DisplayItem[] => {
-  if (running && !hasEnded(turnRows)) return buildLiveTurnItems(turnRows);
+const buildFoldedTurnItems = (turnRows: ChatLogRow[], end: TurnEndRow | undefined): DisplayItem[] => {
   const rows = turnRows.filter((row) => !isEmptyReasoning(row));
   let answerStart = rows.length;
   while (answerStart > 0 && !isAnswerBoundary(rows[answerStart - 1])) answerStart--;
+
+  const lastAnswer = [...rows].reverse().find((row) => row.kind === 'assistant');
+  const stopped = end?.kind === 'interrupted';
+  const isAnswer = (row: ChatLogRow, index: number) => row.kind === 'assistant' && (index >= answerStart || (stopped && row === lastAnswer));
 
   const work: ChatLogRow[] = [];
   const visible: ChatLogRow[] = [];
   rows.forEach((row, index) => {
     if (row.kind === 'turn') return;
-    if (isAlwaysVisible(row) || (row.kind === 'assistant' && index >= answerStart)) visible.push(row);
+    if (isAlwaysVisible(row) || isAnswer(row, index)) visible.push(row);
     else work.push(row);
   });
 
-  const turn = rows.find((row): row is TurnRow => row.kind === 'turn');
-  const lastAnswer = [...visible].reverse().find((row) => row.kind === 'assistant');
-  const items: DisplayItem[] = visible.map((row) => {
+  const shown = work.length > 0 ? visible.filter((row) => row !== end) : visible;
+  const items: DisplayItem[] = shown.map((row) => {
     if (row.kind === 'user') return { kind: 'row', row, at: row.at };
-    if (row === lastAnswer && turn !== undefined) return { kind: 'row', row, at: turn.completedAt };
+    if (row === lastAnswer && end !== undefined) return { kind: 'row', row, at: end.completedAt };
     return { kind: 'row', row };
   });
-  if (work.length > 0) items.push({ kind: 'work', id: `w${work[0].id}`, rows: work, label: workLabel(work, turn) });
+  if (work.length > 0) items.push({ kind: 'work', id: `w${work[0].id}`, rows: work, label: workLabel(work, end) });
   return items;
+};
+
+// A stopped turn stays open until the next message, so the user can see where the agent was.
+const buildTurnItems = (turnRows: ChatLogRow[], latest: boolean, running: boolean): DisplayItem[] => {
+  const end = turnEndOf(turnRows);
+  const open = end === undefined ? running : end.kind === 'interrupted';
+  return latest && open ? buildOpenTurnItems(turnRows) : buildFoldedTurnItems(turnRows, end);
 };
 
 export const buildChatDisplayItems = (rows: ChatLogRow[], running: boolean): DisplayItem[] => {
   const turns = splitTurns(rows);
-  const items = turns.flatMap((turnRows, index) => buildTurnItems(turnRows, running && index === turns.length - 1));
+  const items = turns.flatMap((turnRows, index) => buildTurnItems(turnRows, index === turns.length - 1, running));
   if (running) items.push({ kind: 'working', id: 'working', startedAt: liveTurnStart(turns[turns.length - 1]) });
   return items;
 };

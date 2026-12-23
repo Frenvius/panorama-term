@@ -23,7 +23,7 @@ import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import QuestionBlock from '../QuestionBlock';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
-import { errorHint, toolMainArg, formatTimeHHMM, toolResultSummary } from '~/usecase/util/chatFormat';
+import { errorHint, toolMainArg, stoppedLabel, formatTimeHHMM, toolResultSummary } from '~/usecase/util/chatFormat';
 import { computeEditDiff, computeWriteDiff } from '~/usecase/util/chatDiff';
 import {
   DECISION_LABEL,
@@ -453,7 +453,7 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
       </div>
     );
   } else if (row.kind === 'interrupted') {
-    const label = interruptedFooterLabel(row);
+    const label = appearance === 'chat' ? stoppedLabel(row) : interruptedFooterLabel(row);
     content = (
       <div className={styles.gutterRow}>
         <span className={styles.bulletDim}></span>

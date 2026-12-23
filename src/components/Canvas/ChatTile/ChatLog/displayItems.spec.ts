@@ -19,6 +19,8 @@ const turn = (id: string): ChatLogRow => ({
   completedAt: 135_000
 });
 
+const stopped = (id: string): ChatLogRow => ({ id, kind: 'interrupted', startedAt: 0, completedAt: 12_000 });
+
 const shape = (rows: ChatLogRow[], running = false) =>
   buildChatDisplayItems(rows, running).map((item) => {
     if (item.kind === 'row') return item.row.id;
@@ -59,6 +61,20 @@ describe('buildChatDisplayItems', () => {
     const items = buildChatDisplayItems([user('u'), say('a1'), tool('t1'), say('a2'), say('a3'), turn('end')], false);
     const times = items.flatMap((item) => (item.kind === 'row' ? [[item.row.id, item.at ?? null]] : []));
     expect(times).toEqual([['u', 1000], ['a2', null], ['a3', 135_000]]);
+  });
+
+  test('keeps the latest stopped turn open', () => {
+    expect(shape([user('u'), tool('t1'), say('a1'), tool('t2'), stopped('end')])).toEqual(['u', 'group:t1', 'a1', 'group:t2', 'end']);
+  });
+
+  test('folds a stopped turn once a newer message arrives, keeping its last text', () => {
+    const rows = [user('u1'), say('a1'), tool('t1'), say('a2'), tool('t2'), stopped('end'), user('u2')];
+    expect(shape(rows, true)).toEqual(['u1', 'a2', 'work:a1,t1,t2', 'u2', 'working']);
+    expect(buildChatDisplayItems(rows, true)[2]).toMatchObject({ label: 'You stopped after 12s' });
+  });
+
+  test('a stopped turn with nothing to fold keeps its stop row', () => {
+    expect(shape([user('u1'), say('a1'), stopped('end'), user('u2')])).toEqual(['u1', 'a1', 'end', 'u2']);
   });
 
   test('plain reply without tools has no work group', () => {

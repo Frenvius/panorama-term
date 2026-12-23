@@ -23,6 +23,9 @@ export const formatDuration = (ms: number): string => {
   return `${secs}s`;
 };
 
+export const stoppedLabel = ({ startedAt, completedAt }: { startedAt: number | null; completedAt: number | null }): string =>
+  startedAt === null || completedAt === null ? 'You stopped this response' : `You stopped after ${formatDuration(completedAt - startedAt)}`;
+
 export const formatTimeHHMM = (ts: number): string => {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
