@@ -1,4 +1,4 @@
-import type { DockLayout, DockMode, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
+import type { DockLayout, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 
 export const DEFAULT_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 248, right: 300 };
 
@@ -8,31 +8,20 @@ const MIN_SIDEBAR_WIDTH: Record<DockSide, number> = { left: 180, right: 260 };
 export const clampSidebarWidth = (side: DockSide, width: number): number =>
   Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH[side], Math.round(width)));
 
-export const MODE_PANELS: Record<DockMode, PanelId[]> = {
-  canvas: ['files', 'projects', 'git', 'docker'],
-  project: ['projects', 'files', 'git', 'notes', 'docker']
-};
+export const ALL_PANELS: PanelId[] = ['projects', 'files', 'git', 'notes', 'docker'];
 
-export const DEFAULT_LAYOUT: Record<DockMode, DockLayout> = {
-  canvas: {
-    left: ['files', 'projects', 'git', 'docker'],
-    right: [],
-    hidden: [],
-    active: { left: 'files', right: null }
-  },
-  project: {
-    left: ['projects'],
-    right: ['files', 'git', 'notes', 'docker'],
-    hidden: [],
-    active: { left: 'projects', right: 'files' }
-  }
+export const DEFAULT_LAYOUT: DockLayout = {
+  left: ['projects'],
+  right: ['files', 'git', 'notes', 'docker'],
+  hidden: [],
+  active: { left: 'projects', right: 'files' }
 };
 
 const clone = (layout: DockLayout): DockLayout => JSON.parse(JSON.stringify(layout)) as DockLayout;
 
-export const normalizeLayout = (mode: DockMode, raw: unknown): DockLayout => {
-  const allowed = new Set(MODE_PANELS[mode]);
-  const defaults = DEFAULT_LAYOUT[mode];
+export const normalizeLayout = (raw: unknown): DockLayout => {
+  const allowed = new Set(ALL_PANELS);
+  const defaults = DEFAULT_LAYOUT;
 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clone(defaults);
 
@@ -69,7 +58,7 @@ export const normalizeLayout = (mode: DockMode, raw: unknown): DockLayout => {
   const hidden = toIds(r.hidden).filter((id) => !left.includes(id) && !right.includes(id));
   const placed = new Set([...left, ...right, ...hidden]);
 
-  for (const id of MODE_PANELS[mode]) {
+  for (const id of ALL_PANELS) {
     if (!placed.has(id)) {
       if (defaults.left.includes(id)) left.push(id);
       else if (defaults.right.includes(id)) right.push(id);
@@ -134,10 +123,9 @@ export const hidePanel = (layout: DockLayout, id: PanelId): DockLayout => {
   return { ...without, hidden: [...without.hidden, id] };
 };
 
-export const showPanel = (layout: DockLayout, id: PanelId, mode: DockMode): DockLayout => {
+export const showPanel = (layout: DockLayout, id: PanelId): DockLayout => {
   const without = removePanelFromLayout(layout, id);
-  const defaults = DEFAULT_LAYOUT[mode];
-  const defaultSide: DockSide = defaults.left.includes(id) ? 'left' : 'right';
+  const defaultSide: DockSide = DEFAULT_LAYOUT.left.includes(id) ? 'left' : 'right';
   const left = defaultSide === 'left' ? [...without.left, id] : without.left;
   const right = defaultSide === 'right' ? [...without.right, id] : without.right;
   return {
@@ -156,7 +144,7 @@ export const setActivePanel = (layout: DockLayout, side: DockSide, id: PanelId):
   active: { ...layout.active, [side]: id }
 });
 
-export const resetLayout = (mode: DockMode): DockLayout => clone(DEFAULT_LAYOUT[mode]);
+export const resetLayout = (): DockLayout => clone(DEFAULT_LAYOUT);
 
 export const visiblePanels = (layout: DockLayout, side: DockSide, available: (id: PanelId) => boolean): PanelId[] =>
   layout[side].filter(available);

@@ -33,10 +33,6 @@ export interface ProjectPanelState {
 }
 
 export interface ProjectViewState {
-  leftOpen?: boolean;
-  rightOpen?: boolean;
-  leftWidth?: number;
-  rightWidth?: number;
   projects: string[];
   activeProject: string | null;
   byProject: Record<string, ProjectPanelState>;

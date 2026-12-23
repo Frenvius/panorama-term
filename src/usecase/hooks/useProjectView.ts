@@ -26,7 +26,6 @@ import {
   deriveProjects
 } from '~/usecase/util/projects';
 import { moveFrameOrder } from '~/usecase/util/projectOrder';
-import { clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '~/usecase/util/dockLayout';
 import { killPtySession } from '~/adapter/pty/sidecar.client';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { isHeadlessTile } from '~/usecase/util/headlessTile';
@@ -1388,65 +1387,6 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     });
   }, []);
 
-  const leftOpen = projectView.leftOpen ?? true;
-  const leftWidth = projectView.leftWidth ?? DEFAULT_SIDEBAR_WIDTH.left;
-  const rightOpen = projectView.rightOpen ?? true;
-  const rightWidth = projectView.rightWidth ?? DEFAULT_SIDEBAR_WIDTH.right;
-
-  const setLeftOpen = React.useCallback((open: boolean) => {
-    setProjectView((prev) => {
-      if ((prev.leftOpen ?? true) === open) return prev;
-      const next = { ...prev, leftOpen: open };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const setLeftWidth = React.useCallback((width: number) => {
-    const clamped = clampSidebarWidth('left', width);
-    setProjectView((prev) => {
-      if ((prev.leftWidth ?? DEFAULT_SIDEBAR_WIDTH.left) === clamped) return prev;
-      const next = { ...prev, leftWidth: clamped };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const setRightOpen = React.useCallback((open: boolean) => {
-    setProjectView((prev) => {
-      if ((prev.rightOpen ?? true) === open) return prev;
-      const next = { ...prev, rightOpen: open };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const setRightWidth = React.useCallback((width: number) => {
-    const clamped = clampSidebarWidth('right', width);
-    setProjectView((prev) => {
-      if ((prev.rightWidth ?? DEFAULT_SIDEBAR_WIDTH.right) === clamped) return prev;
-      const next = { ...prev, rightWidth: clamped };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const toggleLeftSidebar = React.useCallback(() => {
-    setProjectView((prev) => {
-      const next = { ...prev, leftOpen: !(prev.leftOpen ?? true) };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const toggleRightSidebar = React.useCallback(() => {
-    setProjectView((prev) => {
-      const next = { ...prev, rightOpen: !(prev.rightOpen ?? true) };
-      projectViewRef.current = next;
-      return next;
-    });
-  }, []);
-
   return {
     view,
     tiles,
@@ -1489,16 +1429,6 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
     reopenTile,
     patchTile,
     setTileCwd,
-    setTileOscTitle,
-    leftOpen,
-    leftWidth,
-    rightOpen,
-    rightWidth,
-    setLeftOpen,
-    setLeftWidth,
-    setRightOpen,
-    setRightWidth,
-    toggleLeftSidebar,
-    toggleRightSidebar
+    setTileOscTitle
   };
 };

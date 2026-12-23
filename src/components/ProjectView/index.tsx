@@ -34,6 +34,8 @@ import { writeNote } from '~/adapter/notes/notes.client';
 import NoteToolbar from '~/components/Canvas/NoteToolbar';
 import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import UnsavedDialog from '~/components/commons/UnsavedDialog';
+import { useSidebars } from '~/usecase/hooks/useSidebars';
+import { sidebarActions } from '~/usecase/store/sidebar';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { useProjectView } from '~/usecase/hooks/useProjectView';
 import { useRemoteTiles, useRemoteTileChanges } from '~/usecase/hooks/useRemoteTiles';
@@ -117,20 +119,13 @@ const ProjectView = () => {
     patchTile,
     setTileCwd,
     setTileOscTitle,
-    leftOpen,
-    leftWidth,
-    rightOpen,
-    rightWidth,
-    setLeftOpen,
-    setLeftWidth,
-    setRightOpen,
-    setRightWidth,
-    toggleLeftSidebar,
-    toggleRightSidebar,
     addOrchBoard
   } = useProjectView({ seed: activeState, latestSeed: latestActiveState, onPersist: saveActiveState });
 
-  const { layout, reset } = useDockLayout('project');
+  const { layout, reset } = useDockLayout();
+  const sidebars = useSidebars();
+  const leftOpen = sidebars.left.open;
+  const rightOpen = sidebars.right.open;
 
   const centerRef = React.useRef<HTMLElement>(null);
   const [homeOpen, setHomeOpen] = React.useState(false);
@@ -532,11 +527,11 @@ const ProjectView = () => {
     if (cmd === 'editor.find') return requestFind();
     if (cmd === 'editor.preview') return requestPreview();
     if (cmd === 'view.navigator') {
-      if (leftHasVisible) toggleLeftSidebar();
+      if (leftHasVisible) sidebarActions.toggle('left');
       return true;
     }
     if (cmd === 'view.inspector') {
-      if (rightHasVisible) toggleRightSidebar();
+      if (rightHasVisible) sidebarActions.toggle('right');
       return true;
     }
     if (cmd === 'view.resetPanels') {
@@ -885,10 +880,10 @@ const ProjectView = () => {
     if (activeNote) patchTile(activeNote.id, { color });
   };
 
-  const handleLeftOpen = React.useCallback(() => setLeftOpen(true), [setLeftOpen]);
-  const handleRightOpen = React.useCallback(() => setRightOpen(true), [setRightOpen]);
-  const handleLeftClose = React.useCallback(() => setLeftOpen(false), [setLeftOpen]);
-  const handleRightClose = React.useCallback(() => setRightOpen(false), [setRightOpen]);
+  const handleLeftOpen = React.useCallback(() => sidebarActions.setOpen('left', true), []);
+  const handleRightOpen = React.useCallback(() => sidebarActions.setOpen('right', true), []);
+  const handleLeftClose = React.useCallback(() => sidebarActions.setOpen('left', false), []);
+  const handleRightClose = React.useCallback(() => sidebarActions.setOpen('right', false), []);
 
   const openPanelDiff = React.useCallback((root: string, file: string) => openDiff(root, file), [openDiff]);
   const openFileInSplit = React.useCallback(
@@ -973,10 +968,7 @@ const ProjectView = () => {
             <SidebarSlot side="left" open={leftOpen} centerRef={centerRef}>
               <Sidebar
                 side="left"
-                mode="project"
-                width={leftWidth}
                 panels={leftPanels}
-                onWidth={setLeftWidth}
                 onClose={handleLeftClose}
                 renderPanel={renderPanel}
               />
@@ -1012,10 +1004,7 @@ const ProjectView = () => {
             <SidebarSlot side="right" open={rightOpen} centerRef={centerRef}>
               <Sidebar
                 side="right"
-                mode="project"
-                width={rightWidth}
                 panels={rightPanels}
-                onWidth={setRightWidth}
                 onClose={handleRightClose}
                 renderPanel={renderPanel}
               />

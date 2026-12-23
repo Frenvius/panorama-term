@@ -1,4 +1,4 @@
-import type { DockMode, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
+import type { DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 import type { PanelDescriptor } from '../panels';
 
 import React from 'react';
@@ -10,7 +10,6 @@ import { useStripReorder } from './useStripReorder';
 import styles from './styles.module.scss';
 
 interface DockStripProps {
-  mode: DockMode;
   side: DockSide;
   panels: PanelDescriptor[];
 }
@@ -26,8 +25,8 @@ interface StripMenu {
   y: number;
 }
 
-const DockStrip = ({ mode, side, panels }: DockStripProps) => {
-  const { layout, move, hide, show, reset, reorder, setActive } = useDockLayout(mode);
+const DockStrip = ({ side, panels }: DockStripProps) => {
+  const { layout, move, hide, show, reset, reorder, setActive } = useDockLayout();
   const [iconMenu, setIconMenu] = React.useState<IconMenu | null>(null);
   const [stripMenu, setStripMenu] = React.useState<StripMenu | null>(null);
 
@@ -96,7 +95,7 @@ const DockStrip = ({ mode, side, panels }: DockStripProps) => {
           x={stripMenu.x}
           y={stripMenu.y}
           onClose={closeStripMenu}
-          items={buildStripMenu({ mode, layout, show, hide, reset })}
+          items={buildStripMenu({ layout, show, hide, reset })}
         />
       )}
     </div>

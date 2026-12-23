@@ -471,10 +471,6 @@ export const syncProjectViewWithTiles = (
   if (tiles.length > 0) byProject[GLOBAL_PANEL] = syncPanelStateForProject(view?.byProject[GLOBAL_PANEL], tiles);
 
   return {
-    leftOpen: view?.leftOpen,
-    rightOpen: view?.rightOpen,
-    leftWidth: view?.leftWidth,
-    rightWidth: view?.rightWidth,
     projects: knownProjects,
     activeProject,
     byProject

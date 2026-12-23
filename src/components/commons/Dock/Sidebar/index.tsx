@@ -1,4 +1,4 @@
-import type { DockMode, DockSide, PanelId } from '~/domain/interfaces/dock.interface';
+import type { DockSide, PanelId } from '~/domain/interfaces/dock.interface';
 import type { PanelDescriptor } from '~/components/commons/Dock/panels';
 
 import React from 'react';
@@ -6,31 +6,29 @@ import { PanelLeftClose, PanelRightClose } from 'lucide-react';
 
 import DockStrip from '~/components/commons/Dock/DockStrip';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
-import { clampSidebarWidth } from '~/usecase/util/dockLayout';
+import { sidebarActions } from '~/usecase/store/sidebar';
+import { useSidebars } from '~/usecase/hooks/useSidebars';
 import { useSwitchAnimation } from '~/usecase/hooks/useSwitchAnimation';
 
 import styles from './styles.module.scss';
 
 interface SidebarProps {
-  width: number;
   side: DockSide;
-  mode: DockMode;
   floating?: boolean;
   onClose: () => void;
   panels: PanelDescriptor[];
-  onWidth: (width: number) => void;
   renderPanel: (id: PanelId) => React.ReactNode;
 }
 
-const Sidebar = ({ side, mode, width, panels, floating, onWidth, onClose, renderPanel }: SidebarProps) => {
-  const { layout } = useDockLayout(mode);
+const Sidebar = ({ side, panels, floating, onClose, renderPanel }: SidebarProps) => {
+  const { layout } = useDockLayout();
+  const { width } = useSidebars()[side];
   const savedId = layout.active[side];
   const activeId = panels.some((panel) => panel.id === savedId) ? savedId : (panels[0]?.id ?? null);
   const activeIndex = panels.findIndex((panel) => panel.id === activeId);
   const hasFiles = panels.some((panel) => panel.id === 'files');
   const bodyRef = useSwitchAnimation<HTMLDivElement>(activeId, activeIndex);
 
-  const clampedWidth = clampSidebarWidth(side, width);
   const closeLabel = `Close ${side} sidebar`;
   const CloseIcon = side === 'left' ? PanelLeftClose : PanelRightClose;
 
@@ -42,7 +40,7 @@ const Sidebar = ({ side, mode, width, panels, floating, onWidth, onClose, render
 
     const onMove = (ev: PointerEvent) => {
       const delta = side === 'left' ? ev.clientX - startX : startX - ev.clientX;
-      onWidth(clampSidebarWidth(side, clampedWidth + delta));
+      sidebarActions.setWidth(side, width + delta);
     };
     const onUp = () => {
       el.removeEventListener('pointermove', onMove);
@@ -66,10 +64,10 @@ const Sidebar = ({ side, mode, width, panels, floating, onWidth, onClose, render
   );
 
   return (
-    <aside className={styles.sidebar} style={{ width: clampedWidth }} data-floating={floating || undefined}>
+    <aside className={styles.sidebar} style={{ width }} data-floating={floating || undefined}>
       <div className={styles.header} data-window-drag>
         {side === 'left' && closeButton}
-        <DockStrip mode={mode} side={side} panels={panels} />
+        <DockStrip side={side} panels={panels} />
         {side === 'right' && closeButton}
       </div>
 

@@ -19,11 +19,14 @@ import TileFrame from '~/components/Canvas/TileFrame';
 import Workbench, { type WorkbenchHandlers } from '~/components/Workbench';
 import UnsavedDialog from '~/components/commons/UnsavedDialog';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
+import { useSidebars } from '~/usecase/hooks/useSidebars';
+import { sidebarActions } from '~/usecase/store/sidebar';
 import { dockerAvailable } from '~/adapter/docker/docker.client';
-import { visiblePanels, clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '~/usecase/util/dockLayout';
+import { visiblePanels } from '~/usecase/util/dockLayout';
 import Sidebar from '~/components/commons/Dock/Sidebar';
 import GitPanel from '~/components/commons/Dock/GitPanel';
 import FilesPanel from '~/components/commons/Dock/FilesPanel';
+import NotesPanel from '~/components/commons/Dock/NotesPanel';
 import DockerPanel from '~/components/commons/Dock/DockerPanel';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
@@ -75,7 +78,7 @@ import type { CommandBarSources } from '~/usecase/hooks/useCommandBarItems';
 import { tabKey, openTab, pinTab, type OpenRequest } from '~/usecase/util/editorTabs';
 import type { FsBox, ChatTilePatch } from '~/domain/interfaces/canvas.interface';
 import type { EditorTab } from '~/domain/interfaces/editor.interface';
-import type { DockSide, PanelId } from '~/domain/interfaces/dock.interface';
+import type { PanelId } from '~/domain/interfaces/dock.interface';
 import type { NotifyKind, NotifyTarget } from '~/domain/interfaces/notify.interface';
 
 import styles from './styles.module.scss';
@@ -90,13 +93,6 @@ const SPLIT_KEY = 'panorama:fsSplit';
 const savedSplit = (): number => {
   const raw = Number(getPref(SPLIT_KEY));
   return raw > 0 && raw < 1 ? raw : 0.5;
-};
-
-const WIDTH_KEYS: Record<DockSide, string> = { left: 'panorama:navWidth', right: 'panorama:dockRightWidth' };
-
-const savedWidth = (side: DockSide): number => {
-  const raw = Number(getPref(WIDTH_KEYS[side]));
-  return raw > 0 ? clampSidebarWidth(side, raw) : DEFAULT_SIDEBAR_WIDTH[side];
 };
 
 const DBLCLICK_MS = 400;
@@ -223,14 +219,10 @@ const Canvas = () => {
   const [size, setSize] = React.useState({ w: window.innerWidth, h: window.innerHeight });
   const [fsId, setFsId] = React.useState<string | null>(null);
   const [fsExit, setFsExit] = React.useState(false);
-  const [navOpen, setNavOpen] = React.useState(() => getPref('panorama:navOpen') === '1');
-  const [dockRightOpen, setDockRightOpen] = React.useState(() => {
-    const v = getPref('panorama:dockRightOpen');
-    return v === null || v === '1';
-  });
   const backdrop = useBackdrop();
-  const [navWidth, setNavWidth] = React.useState(() => savedWidth('left'));
-  const [dockRightWidth, setDockRightWidth] = React.useState(() => savedWidth('right'));
+  const sidebars = useSidebars();
+  const { open: navOpen, width: navWidth } = sidebars.left;
+  const { open: dockRightOpen, width: dockRightWidth } = sidebars.right;
   const [sidebarMode, setSidebarMode] = React.useState(getCanvasSidebarMode);
   const [fsSplit, setFsSplit] = React.useState(savedSplit);
   const [commandBarOpen, setCommandBarOpen] = React.useState(false);
@@ -254,12 +246,6 @@ const Canvas = () => {
     addChatTile(undefined, hit.cwd, undefined, hit.sessionId);
   };
   React.useEffect(() => {
-    setPref('panorama:navOpen', navOpen ? '1' : '0');
-  }, [navOpen]);
-  React.useEffect(() => {
-    setPref('panorama:dockRightOpen', dockRightOpen ? '1' : '0');
-  }, [dockRightOpen]);
-  React.useEffect(() => {
     setPref(SPLIT_KEY, String(fsSplit));
   }, [fsSplit]);
   React.useEffect(() => {
@@ -268,7 +254,7 @@ const Canvas = () => {
     return () => window.removeEventListener(CANVAS_SIDEBAR_MODE_EVENT, onMode);
   }, []);
 
-  const { layout: canvasLayout, reset: resetCanvasLayout } = useDockLayout('canvas');
+  const { layout: canvasLayout, reset: resetCanvasLayout } = useDockLayout();
   const [hasDocker, setHasDocker] = React.useState(false);
 
   React.useEffect(() => {
@@ -277,7 +263,10 @@ const Canvas = () => {
       .catch(() => setHasDocker(false));
   }, []);
 
-  const panelAvailable = React.useCallback((id: PanelId) => id !== 'docker' || hasDocker, [hasDocker]);
+  const panelAvailable = React.useCallback(
+    (id: PanelId) => id !== 'docker' || hasDocker,
+    [hasDocker]
+  );
   const leftPanels = visiblePanels(canvasLayout, 'left', panelAvailable).map((id) => PANEL_DESCRIPTORS[id]);
   const rightPanels = visiblePanels(canvasLayout, 'right', panelAvailable).map((id) => PANEL_DESCRIPTORS[id]);
   const leftHasVisible = leftPanels.length > 0;
@@ -478,11 +467,11 @@ const Canvas = () => {
       return true;
     }
     if (cmd === 'view.navigator') {
-      if (leftHasVisible) setNavOpen((v) => !v);
+      if (leftHasVisible) sidebarActions.toggle('left');
       return true;
     }
     if (cmd === 'view.inspector') {
-      if (rightHasVisible) setDockRightOpen((v) => !v);
+      if (rightHasVisible) sidebarActions.toggle('right');
       return true;
     }
     if (cmd === 'view.resetPanels') {
@@ -858,18 +847,10 @@ const Canvas = () => {
     [activateAndClear, focusTile]
   );
 
-  const hideNav = () => setNavOpen(false);
-  const showNav = () => setNavOpen(true);
-  const hideDockRight = () => setDockRightOpen(false);
-  const resizeNav = (width: number) => {
-    setNavWidth(width);
-    setPref(WIDTH_KEYS.left, String(width));
-  };
-  const resizeDockRight = (width: number) => {
-    setDockRightWidth(width);
-    setPref(WIDTH_KEYS.right, String(width));
-  };
-  const showDockRight = () => setDockRightOpen(true);
+  const hideNav = () => sidebarActions.setOpen('left', false);
+  const showNav = () => sidebarActions.setOpen('left', true);
+  const hideDockRight = () => sidebarActions.setOpen('right', false);
+  const showDockRight = () => sidebarActions.setOpen('right', true);
 
   const closeCommandBar = React.useCallback(() => setCommandBarOpen(false), []);
 
@@ -1310,6 +1291,16 @@ const Canvas = () => {
     return null;
   }, [canvasGroups, activeTile]);
 
+  const lastGroupKeyRef = React.useRef<string | null>(null);
+  if (activeGroupKey) lastGroupKeyRef.current = activeGroupKey;
+  const notesGroup = canvasGroups.find((group) => group.key === lastGroupKeyRef.current) ?? null;
+  const canvasNotes = React.useMemo(() => {
+    const scope = notesGroup ? [...notesGroup.tiles, ...notesGroup.outside] : tiles;
+    return scope.filter((t) => t.type === 'note');
+  }, [notesGroup, tiles]);
+
+  const addPanelNote = () => (notesGroup ? canvasSpawnNote(notesGroup) : addNote());
+
   const projectSignals = React.useMemo(() => ({ alerts: alertKinds, agents }), [alertKinds, agents]);
 
   const activeCwd = tiles.find((t) => t.id === activeTile)?.cwd ?? null;
@@ -1343,6 +1334,16 @@ const Canvas = () => {
             onOpenDiff={openDiff}
             onDiffFiles={setDiffFiles}
             onOpenFile={openEditorFile}
+          />
+        );
+      case 'notes':
+        return (
+          <NotesPanel
+            notes={canvasNotes}
+            activeTileId={activeTile}
+            onNewNote={addPanelNote}
+            onFocusNote={navFocus}
+            onCloseNote={requestCloseTile}
           />
         );
       case 'docker':
@@ -1587,11 +1588,8 @@ const Canvas = () => {
         <div className={styles.dock} data-side="left" data-mode={sidebarMode}>
           <Sidebar
             side="left"
-            mode="canvas"
-            width={navWidth}
             panels={leftPanels}
             onClose={hideNav}
-            onWidth={resizeNav}
             renderPanel={renderPanel}
             floating={sidebarMode === 'overlay'}
           />
@@ -1610,11 +1608,8 @@ const Canvas = () => {
         <div className={styles.dock} data-side="right" data-mode={sidebarMode}>
           <Sidebar
             side="right"
-            mode="canvas"
-            width={dockRightWidth}
             panels={rightPanels}
             onClose={hideDockRight}
-            onWidth={resizeDockRight}
             renderPanel={renderPanel}
             floating={sidebarMode === 'overlay'}
           />
