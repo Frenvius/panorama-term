@@ -28,6 +28,8 @@ import GitPanel from '~/components/commons/Dock/GitPanel';
 import FilesPanel from '~/components/commons/Dock/FilesPanel';
 import NotesPanel from '~/components/commons/Dock/NotesPanel';
 import DockerPanel from '~/components/commons/Dock/DockerPanel';
+import { cornerInset } from '~/usecase/util/cornerInset';
+import SidebarReveal from '~/components/commons/Dock/SidebarReveal';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import NoteToolbar from '~/components/Canvas/NoteToolbar';
@@ -607,8 +609,8 @@ const Canvas = () => {
   const splitting = fsId !== null && activeEditorTab !== null;
   const fsWidth = splitting ? Math.min(Math.max(Math.round(areaW * fsSplit), FS_MIN), areaW - FS_MIN - FS_GAP) : areaW;
   const fsBox: FsBox = { x: navInset - dockedLeft, y: 0, width: fsWidth, height: size.h - SHELL_CHROME_Y };
-  const cornerLeft = navInset > 0 ? '0px' : 'var(--window-controls-left)';
-  const cornerRight = rightInset > 0 ? '0px' : 'var(--window-controls-right)';
+  const cornerLeft = cornerInset('left', leftHasVisible, navOpen);
+  const cornerRight = cornerInset('right', rightHasVisible, dockRightOpen);
   const rootStyle = {
     ['--nav-inset' as string]: `${navInset}px`,
     ['--dock-right-inset' as string]: `${rightInset}px`,
@@ -618,7 +620,8 @@ const Canvas = () => {
     ['--bench-corner-left' as string]: splitting ? '0px' : cornerLeft,
     ['--tile-corner-right' as string]: splitting ? '0px' : cornerRight
   };
-  const controlsFloating = rightInset === 0 && fsId === null && activeEditorTab === null;
+  const canvasExposed = fsId === null && activeEditorTab === null;
+  const controlsFloating = rightInset === 0 && canvasExposed;
 
   React.useLayoutEffect(() => {
     if (!controlsFloating) return;
@@ -1631,28 +1634,8 @@ const Canvas = () => {
       {tileToClose && (
         <UnsavedDialog paths={[tileToClose.path]} onSave={onSaveTile} onDiscard={discardTile} onCancel={cancelCloseTile} />
       )}
-      {!navOpen && leftHasVisible && (
-        <div className={styles.navRevealZone}>
-          <button
-            className={styles.navReveal}
-            onClick={showNav}
-            data-tooltip="Show menu"
-            data-shortcut={formatCombo(getBinding('view.navigator'))}
-            aria-label="Show menu"
-          />
-        </div>
-      )}
-      {!dockRightOpen && rightHasVisible && (
-        <div className={styles.dockRightRevealZone}>
-          <button
-            className={styles.dockRightReveal}
-            onClick={showDockRight}
-            data-tooltip="Show right panel"
-            data-shortcut={formatCombo(getBinding('view.inspector'))}
-            aria-label="Show right panel"
-          />
-        </div>
-      )}
+      {!navOpen && leftHasVisible && <SidebarReveal side="left" floating={canvasExposed} onOpen={showNav} />}
+      {!dockRightOpen && rightHasVisible && <SidebarReveal side="right" floating={canvasExposed} onOpen={showDockRight} />}
       {!fsId && activeNote && activeNoteEditor && (
         <NoteToolbar
           editor={activeNoteEditor}

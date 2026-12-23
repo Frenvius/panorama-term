@@ -16,7 +16,6 @@ import React from 'react';
 import styles from './styles.module.scss';
 import HomeView from './HomeView';
 import SidebarSlot from './SidebarSlot';
-import SidebarReveal from './SidebarReveal';
 import PanelSplitTree from './PanelSplitTree';
 import ProjectsPanel from '~/components/commons/ProjectsPanel';
 import AddProjectModal from './AddProjectModal';
@@ -25,7 +24,9 @@ import Sidebar from '~/components/commons/Dock/Sidebar';
 import GitPanel from '~/components/commons/Dock/GitPanel';
 import FilesPanel from '~/components/commons/Dock/FilesPanel';
 import NotesPanel from '~/components/commons/Dock/NotesPanel';
+import { cornerInset } from '~/usecase/util/cornerInset';
 import DockerPanel from '~/components/commons/Dock/DockerPanel';
+import SidebarReveal from '~/components/commons/Dock/SidebarReveal';
 import { PANEL_DESCRIPTORS } from '~/components/commons/Dock/panels';
 import { fileKey } from '~/usecase/util/fileTree';
 import { onRefDiff } from '~/usecase/util/refDiff';
@@ -171,8 +172,8 @@ const ProjectView = () => {
   const rightHasVisible = rightPanels.length > 0;
 
   const centerCorners = {
-    ['--corner-left' as string]: leftHasVisible && leftOpen ? '0px' : 'var(--window-controls-left)',
-    ['--corner-right' as string]: rightHasVisible && rightOpen ? '0px' : 'var(--window-controls-right)'
+    ['--corner-left' as string]: cornerInset('left', leftHasVisible, leftOpen),
+    ['--corner-right' as string]: cornerInset('right', rightHasVisible, rightOpen)
   };
 
   const commandBarRef = React.useRef(commandBarOpen);
