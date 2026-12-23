@@ -11,14 +11,14 @@
   padding: 0;
   color: var(--text-muted);
   cursor: pointer;
-  background: var(--control-fill);
+  background: var(--hover-3);
   border: 1px solid var(--line-control);
   border-radius: 5px;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 
   &:hover {
     color: var(--text-1);
-    background: var(--hover-3);
+    background: color-mix(in srgb, var(--text-1) 20%, transparent);
     border-color: var(--line-control-active);
   }
 
