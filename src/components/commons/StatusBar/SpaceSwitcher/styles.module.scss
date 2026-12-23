@@ -61,6 +61,12 @@
   overflow-y: auto;
 }
 
+.newSpaces {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+
 .separator {
   height: 1px;
   margin: 4px;

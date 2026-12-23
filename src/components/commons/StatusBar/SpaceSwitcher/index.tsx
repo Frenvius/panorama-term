@@ -162,14 +162,16 @@ const SpaceSwitcher = () => {
               })}
             </div>
             <div className={styles.separator} />
-            <button type="button" className={styles.option} onClick={createCanvasSpace}>
-              <LayoutGrid size={14} strokeWidth={1.75} />
-              <span className={styles.optionLabel}>New Canvas space</span>
-            </button>
-            <button type="button" className={styles.option} onClick={createFocusSpace}>
-              <Columns3 size={14} strokeWidth={1.75} />
-              <span className={styles.optionLabel}>New Focus space</span>
-            </button>
+            <div className={styles.newSpaces}>
+              <button type="button" className={styles.option} onClick={createCanvasSpace} aria-label="New Canvas space">
+                <LayoutGrid size={14} strokeWidth={1.75} />
+                <span className={styles.optionLabel}>New Canvas</span>
+              </button>
+              <button type="button" className={styles.option} onClick={createFocusSpace} aria-label="New Focus space">
+                <Columns3 size={14} strokeWidth={1.75} />
+                <span className={styles.optionLabel}>New Focus</span>
+              </button>
+            </div>
             <div className={styles.separator} />
             <button type="button" className={styles.option} onClick={goFullscreen}>
               <Maximize2 size={14} strokeWidth={1.75} />
