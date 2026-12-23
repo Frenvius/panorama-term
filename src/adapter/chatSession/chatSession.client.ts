@@ -1,4 +1,5 @@
 import type {
+  ChatTurnFiles,
   ChatCatalog,
   ChatClientFrame,
   ChatHistoryEntry,
@@ -56,3 +57,6 @@ export const postChatPrefs = async (prefs: ChatPrefs): Promise<void> => {
 
 export const getChatHistory = (cwd: string): Promise<ChatHistoryEntry[]> =>
   getJson(`/chat-sessions/history?cwd=${encodeURIComponent(cwd)}`);
+
+export const getChatTurnFiles = (sessionId: string, turns: number[]): Promise<ChatTurnFiles[]> =>
+  getJson(`/chat-sessions/turn-files?sessionId=${encodeURIComponent(sessionId)}&turns=${turns.join(',')}`);

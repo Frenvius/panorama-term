@@ -89,7 +89,7 @@ export const buildGroupSummary = (kinds: ChatToolKind[], active: boolean): strin
     })
     .join(', ');
 
-const relativePath = (filePath: string, cwd: string): string => {
+export const relativePath = (filePath: string, cwd: string): string => {
   if (!cwd) return filePath;
   const file = filePath.replace(/\\/g, '/');
   const base = cwd.replace(/\\/g, '/').replace(/\/?$/, '/');
@@ -158,13 +158,20 @@ export const toolResultSummary = (title: string, kind: ChatToolKind, input: unkn
 
 const lineCount = (value: unknown): number => (typeof value === 'string' && value ? value.split('\n').length : 0);
 
-const editDiff = (input: Record<string, unknown>): ChatDiffStat => {
-  if (Array.isArray(input.edits)) {
-    return input.edits.reduce<ChatDiffStat>((sum, edit) => {
+const patchDiff = (patch: string): ChatDiffStat => {
+  const { lines } = patchDiffLines(patch, Infinity);
+  return { added: lines.filter((line) => line.kind === '+').length, removed: lines.filter((line) => line.kind === '-').length };
+};
+
+export const editDiff = (input: Record<string, unknown>): ChatDiffStat => {
+  const parts = input.edits ?? input.changes;
+  if (Array.isArray(parts)) {
+    return parts.reduce<ChatDiffStat>((sum, edit) => {
       const part = editDiff((edit && typeof edit === 'object' ? edit : {}) as Record<string, unknown>);
       return { added: sum.added + part.added, removed: sum.removed + part.removed };
     }, { added: 0, removed: 0 });
   }
+  if (typeof input.diff === 'string') return patchDiff(input.diff);
   if ('old_string' in input) return { added: lineCount(input.new_string), removed: lineCount(input.old_string) };
   return { added: lineCount(input.content), removed: 0 };
 };

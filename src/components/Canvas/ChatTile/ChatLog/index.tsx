@@ -12,6 +12,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import LogRow from './LogRow';
 import styles from './styles.module.scss';
 import FindBar from './FindBar';
+import ChatRails from './ChatRails';
 import HandoffNotice from './HandoffNotice';
 import ChatSpinner from '../ChatSpinner';
 import RevertChoice from './RevertChoice';
@@ -34,6 +35,8 @@ const TAIL_THRESHOLD = 24;
 const OVERSCAN = 8;
 const ESTIMATED_ITEM_HEIGHT = 40;
 const LIST_TOP_OFFSET = 8;
+const ACTIVE_PROMPT_OFFSET = 48;
+const STICKY_PROMPT_SPACE = 32;
 
 const fitsViewport = (el: HTMLElement) => el.scrollHeight - el.clientHeight <= TAIL_THRESHOLD;
 
@@ -49,6 +52,8 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
   const releasedRef = React.useRef(false);
   const [atBottom, setAtBottom] = React.useState(true);
   const [stickyPromptId, setStickyPromptId] = React.useState<string | null>(null);
+  const [pickedPromptId, setPickedPromptId] = React.useState<string | null>(null);
+  const [activePromptId, setActivePromptId] = React.useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = React.useState<Set<string>>(new Set());
 
   const appearance = useChatAppearance();
@@ -109,7 +114,8 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     estimateSize: () => ESTIMATED_ITEM_HEIGHT,
     measureElement: measureItem,
     getItemKey,
-    overscan: OVERSCAN
+    overscan: OVERSCAN,
+    scrollPaddingStart: appearance === 'chat' ? LIST_TOP_OFFSET : STICKY_PROMPT_SPACE
   });
 
   const virtualItems = virtualizer.getVirtualItems();
@@ -123,6 +129,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     releasedRef.current = false;
     followRef.current = true;
     setAtBottom(true);
+    setPickedPromptId(null);
   }, []);
 
   React.useEffect(() => {
@@ -136,15 +143,21 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     const firstRendered = virtualItems.length > 0 ? virtualItems[0].index : 0;
     const rendered = new Map(virtualItems.map((item): [number, VirtualItem] => [item.index, item]));
     let passed: string | null = null;
+    let reached: string | null = null;
     for (const { id, index } of userRowItems) {
       if (index < firstRendered) {
         passed = id;
+        reached = id;
         continue;
       }
       const item = rendered.get(index);
-      if (item !== undefined && LIST_TOP_OFFSET + item.end <= scrollTop) passed = id;
+      if (item === undefined) continue;
+      if (LIST_TOP_OFFSET + item.end <= scrollTop) passed = id;
+      if (LIST_TOP_OFFSET + item.start <= scrollTop + ACTIVE_PROMPT_OFFSET) reached = id;
     }
+    const atEnd = el.scrollHeight - scrollTop - el.clientHeight <= TAIL_THRESHOLD;
     setStickyPromptId(passed);
+    setActivePromptId(atEnd ? null : reached);
   }, [userRowItems, virtualItems]);
 
   const updateFollow = () => {
@@ -182,12 +195,16 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
 
   const applyWheelIntent = (event: React.WheelEvent<HTMLDivElement>) => {
     if (event.deltaY === 0 || event.ctrlKey || event.shiftKey) return;
+    if ((event.target as Element).closest('[data-chat-rail]')) return;
+    setPickedPromptId(null);
     releasedRef.current = event.deltaY < 0 && event.currentTarget.scrollTop > 0;
     updateFollow();
   };
 
   const allowFollowOnScrollbarDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest('.os-scrollbar')) releasedRef.current = false;
+    if (!(event.target as Element).closest('.os-scrollbar')) return;
+    releasedRef.current = false;
+    setPickedPromptId(null);
   };
 
   const copyMouseSelection = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -200,12 +217,22 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     if (text) chat.copySelection(text);
   };
 
-  const jumpToStickyPrompt = () => {
-    if (stickyPromptId === null) return;
-    const index = rowItemIndexRef.current.get(stickyPromptId);
+  const scrollToPrompt = (promptId: string) => {
+    const index = rowItemIndexRef.current.get(promptId);
     if (index === undefined) return;
     virtualizer.scrollToIndex(index, { align: 'start' });
   };
+
+  const openPrompt = (promptId: string) => {
+    setPickedPromptId(promptId);
+    scrollToPrompt(promptId);
+  };
+
+  const jumpToStickyPrompt = () => {
+    if (stickyPromptId !== null) openPrompt(stickyPromptId);
+  };
+
+  React.useEffect(() => setPickedPromptId(null), [userRowItems.length]);
 
   React.useEffect(() => {
     if (!followRef.current) return;
@@ -264,6 +291,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     revealRow(find.currentRowId);
   }, [find.currentRowId, revealRow]);
 
+  const showSticky = appearance !== 'chat' && !atBottom;
   const stickyPrompt = stickyPromptId === null ? null : rows.find((row) => row.id === stickyPromptId) ?? null;
 
   const rollback = session ? chat.catalog?.providers.find((p) => p.provider === session.provider)?.conversationRollback : undefined;
@@ -408,11 +436,21 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
         onPointerDown={allowFollowOnScrollbarDrag}
       >
         <div className={styles.stickyAnchor}>
-          {!atBottom && stickyPrompt?.kind === 'user' && (
+          {showSticky && stickyPrompt?.kind === 'user' && (
             <button type="button" className={styles.stickyPrompt} onClick={jumpToStickyPrompt} title={stickyPrompt.text}>
               <span className={styles.stickyCaret}>❯</span>
               <span className={styles.stickyText}>{stickyPrompt.text}</span>
             </button>
+          )}
+          {chat.centered && (
+            <ChatRails
+              cwd={cwd}
+              key={session?.id}
+              rows={rows}
+              onOpenPrompt={openPrompt}
+              sessionId={session?.id ?? null}
+              activePromptId={pickedPromptId ?? activePromptId}
+            />
           )}
         </div>
         <div ref={listRef} className={hasHandoff ? styles.virtualList : `${styles.virtualList} ${styles.virtualListFill}`} style={{ height: virtualizer.getTotalSize() }}>

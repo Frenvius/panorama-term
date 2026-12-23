@@ -64,6 +64,7 @@ import { setAgentStatus, getAgentStatuses, subscribeAgentStatuses } from '~/usec
 import { isCapturing, getBinding, formatCombo, matchCommand, type CommandId } from '~/usecase/util/keybindings';
 import { isDirty, requestSave, requestFind, dispatchSave, subscribeDirty, requestPreview } from '~/usecase/util/dirtyFiles';
 import { requestTileRestart, requestTileRestartOnMount } from '~/usecase/util/tileRestart';
+import { onOpenFileRequest } from '~/usecase/util/openFileRequest';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { coordinatorActions, useOrchRuns } from '~/usecase/hooks/useOrchCoordinator';
@@ -901,6 +902,8 @@ const Canvas = () => {
     () => onOrchDiffRequest(({ root, file, commit, base }) => openEditorTab({ kind: 'diff', root, path: file, commit, base })),
     []
   );
+
+  React.useEffect(() => onOpenFileRequest(({ root, path }) => openEditorTab({ kind: 'file', root, path, preview: true })), []);
 
   const pinEditorTab = (key: string) => setEditorTabs((prev) => pinTab(prev, key));
 

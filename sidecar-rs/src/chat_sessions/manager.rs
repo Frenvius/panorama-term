@@ -744,16 +744,15 @@ impl ChatSessions {
         session_id: SessionId,
         turn: usize,
     ) -> Result<String, String> {
-        let cwd = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner
-                .sessions
-                .get(&session_id)
-                .map(|session| session.cwd.clone())
-                .ok_or_else(|| format!("session not found: {session_id}"))?
-        };
+        let cwd = self.session_cwd(session_id).ok_or_else(|| format!("session not found: {session_id}"))?;
         let diff = checkpoint::turn_diff(&cwd, &session_id, turn)?;
         serde_json::to_string(&diff).map_err(|error| error.to_string())
+    }
+
+    pub fn turn_files(&self, session_id: SessionId, turns: &[usize]) -> Result<String, String> {
+        let cwd = self.session_cwd(session_id).ok_or_else(|| format!("session not found: {session_id}"))?;
+        let files = checkpoint::turn_files(&cwd, &session_id, turns)?;
+        serde_json::to_string(&files).map_err(|error| error.to_string())
     }
 
     pub fn mcp(&self, session_id: SessionId, action: McpAction) -> Result<(), String> {

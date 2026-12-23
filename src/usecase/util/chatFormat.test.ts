@@ -126,9 +126,10 @@ test('chatDiffStat sums finished edits and writes only', () => {
       tool('b', { content: 'one\ntwo' }),
       tool('c', { edits: [{ old_string: 'p', new_string: '' }, { old_string: '', new_string: 'q' }] }),
       tool('d', { old_string: 'skip', new_string: 'skip' }, 'error'),
-      tool('e', { content: 'skip' }, 'running')
+      tool('e', { content: 'skip' }, 'running'),
+      tool('f', { changes: [{ path: 'a', diff: '@@ -1 +1 @@\n-old\n+new' }] })
     ])
-  ).toEqual({ added: 6, removed: 3 });
+  ).toEqual({ added: 7, removed: 4 });
   expect(chatDiffStat([])).toEqual({ added: 0, removed: 0 });
 });
 

@@ -581,7 +581,9 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
           from: { provider: session.provider, model: modelLabel(session.provider, session.model) }
         }
       : null;
+  const centered = !tile.chatWide;
   const context: ChatTileContext = {
+    centered,
     rows,
     session,
     queued,
@@ -626,7 +628,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
   return (
     <div
       ref={rootRef}
-      className={styles.root}
+      className={centered ? `${styles.root} ${styles.centered}` : styles.root}
       data-chat-tile={tile.id}
       tabIndex={0}
       onKeyDown={onTileKeyDown}

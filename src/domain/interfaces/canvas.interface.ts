@@ -5,7 +5,7 @@ export type TileType = 'term' | 'note' | 'code' | 'editor' | 'image' | 'graph' |
 
 export type ChatTilePatch = Pick<
   Tile,
-  'cwd' | 'chatSessionId' | 'autoTitle' | 'chatProvider' | 'chatSelection' | 'chatResumeProvider' | 'chatResumeId'
+  'cwd' | 'chatWide' | 'chatSessionId' | 'autoTitle' | 'chatProvider' | 'chatSelection' | 'chatResumeProvider' | 'chatResumeId'
 >;
 
 export interface Tile {
@@ -35,6 +35,7 @@ export interface Tile {
   color?: string;
   content?: string;
   pinned?: boolean;
+  chatWide?: boolean;
   preview?: boolean;
   notifyMuted?: boolean;
   runId?: string;

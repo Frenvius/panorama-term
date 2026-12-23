@@ -9,6 +9,13 @@ export const toSlashes = (raw: string): string => raw.replace(/\\/g, '/');
 
 export const isAbsolutePath = (path: string): boolean => /^([A-Za-z]:(\/|$)|~?\/)/.test(path);
 
+export const toFullPath = (root: string, filePath: string): string => {
+  if (/^(?:[A-Za-z]:[\\/]|\/)/.test(filePath)) return filePath;
+  const normRoot = root.replace(/[\\/]+$/, '');
+  const normRel = filePath.replace(/^[\\/]+/, '');
+  return normRoot ? `${normRoot}/${normRel}` : filePath;
+};
+
 export const asFolder = (path: string): string => (path && !path.endsWith('/') ? `${path}/` : path);
 
 export const cleanPastedPath = (raw: string): string => toSlashes(raw.trim().replace(/^(["'])(.*)\1$/, '$2'));

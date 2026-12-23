@@ -10,7 +10,14 @@
   outline: none;
 }
 
+.centered {
+  --chat-column: 768px;
+  --chat-gutter-start: max(0px, calc((100% - var(--chat-column)) / 2 + var(--chat-shift, 0px)));
+  --chat-gutter-end: max(0px, calc((100% - var(--chat-column)) / 2 - var(--chat-shift, 0px)));
+}
+
 .activityRow {
+  margin-inline: var(--chat-gutter-start, 0px) var(--chat-gutter-end, 0px);
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -19,6 +26,7 @@
 }
 
 .copyAnchor {
+  margin-inline: var(--chat-gutter-start, 0px) var(--chat-gutter-end, 0px);
   position: relative;
   flex-shrink: 0;
   height: 0;

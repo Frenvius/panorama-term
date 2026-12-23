@@ -37,6 +37,19 @@ pub struct TurnStats {
     pub removed: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileStat {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TurnFiles {
+    pub turn: usize,
+    pub files: Vec<FileStat>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TurnDiff {
     pub files: Vec<TurnDiffFile>,
@@ -218,21 +231,46 @@ pub fn turn_stats(cwd: &Path, session_id: &SessionId, turn: usize) -> Result<Tur
     let start = ref_sha(&top, session_id, turn, CheckpointPhase::Start)?;
     let end = ref_sha(&top, session_id, turn, CheckpointPhase::End)?;
     let raw = git_run(&top, &["diff", "--numstat", &start, &end], &[])?;
-    let mut stats = TurnStats::default();
-    for line in String::from_utf8_lossy(&raw).lines() {
-        let mut parts = line.split('\t');
-        let (Some(added), Some(removed)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        stats.files += 1;
-        if let Ok(value) = added.parse::<usize>() {
-            stats.added += value;
-        }
-        if let Ok(value) = removed.parse::<usize>() {
-            stats.removed += value;
+    let files = parse_numstat(&raw);
+    Ok(TurnStats {
+        files: files.len(),
+        added: files.iter().map(|file| file.added).sum(),
+        removed: files.iter().map(|file| file.removed).sum(),
+    })
+}
+
+// Binary files report "-" for both counts and are kept with zero lines.
+fn parse_numstat(raw: &[u8]) -> Vec<FileStat> {
+    String::from_utf8_lossy(raw)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let added = parts.next()?.parse().unwrap_or(0);
+            let removed = parts.next()?.parse().unwrap_or(0);
+            let path = parts.next()?.to_string();
+            Some(FileStat { path, added, removed })
+        })
+        .collect()
+}
+
+pub fn turn_files(cwd: &Path, session_id: &SessionId, turns: &[usize]) -> Result<Vec<TurnFiles>, String> {
+    let top = repo_root(cwd)?;
+    let mut out = Vec::new();
+    for &turn in turns {
+        let start = ref_name(session_id, turn, CheckpointPhase::Start);
+        let end = ref_name(session_id, turn, CheckpointPhase::End);
+        match git_run(&top, &["diff", "--numstat", "--no-renames", &start, &end], &[]) {
+            Ok(raw) => {
+                let mut files = parse_numstat(&raw);
+                for file in &mut files {
+                    file.path = format!("{}/{}", top.display(), file.path);
+                }
+                out.push(TurnFiles { turn, files });
+            }
+            Err(error) => log::warn!("chat files of turn {turn} unavailable: {error}"),
         }
     }
-    Ok(stats)
+    Ok(out)
 }
 
 pub fn turn_diff(cwd: &Path, session_id: &SessionId, turn: usize) -> Result<TurnDiff, String> {
@@ -437,6 +475,26 @@ mod tests {
         assert_eq!(by_path.get("removed.txt"), Some(&"D"));
         assert_eq!(by_path.get("created.txt"), Some(&"A"));
         assert!(diff.files.iter().all(|file| !file.patch.is_empty()));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn turn_files_lists_each_turn_and_skips_missing_ones() {
+        let (dir, sid) = setup_repo();
+        capture(&dir, &sid, 0, CheckpointPhase::Start).unwrap();
+        std::fs::write(dir.join("tracked.txt"), "two\nthree\n").unwrap();
+        capture_end(&dir, &sid, 0).unwrap();
+        capture(&dir, &sid, 1, CheckpointPhase::Start).unwrap();
+        std::fs::rename(dir.join("removed.txt"), dir.join("moved.txt")).unwrap();
+        capture_end(&dir, &sid, 1).unwrap();
+        let top = repo_root(&dir).unwrap().display().to_string();
+        let nested = dir.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let turns = turn_files(&nested, &sid, &[0, 1, 7]).unwrap();
+        assert_eq!(turns.iter().map(|entry| entry.turn).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(turns[0].files, vec![FileStat { path: format!("{top}/tracked.txt"), added: 2, removed: 1 }]);
+        let paths: Vec<&str> = turns[1].files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, vec![format!("{top}/moved.txt"), format!("{top}/removed.txt")]);
         cleanup(&dir);
     }
 

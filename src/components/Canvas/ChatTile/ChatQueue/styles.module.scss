@@ -1,4 +1,5 @@
 .queue {
+  margin-inline: var(--chat-gutter-start, 0px) var(--chat-gutter-end, 0px);
   display: flex;
   flex-direction: column;
   gap: 4px;

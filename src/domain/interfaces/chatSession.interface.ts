@@ -45,6 +45,17 @@ export interface ChatTodoItem {
   status: ChatTodoStatus;
 }
 
+export interface ChatFileStat {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface ChatTurnFiles {
+  turn: number;
+  files: ChatFileStat[];
+}
+
 export type ChatCompactionTrigger = 'manual' | 'auto';
 
 export interface ChatQuestionOption {

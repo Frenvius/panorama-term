@@ -61,6 +61,7 @@ import { canSleep } from '~/usecase/util/dormant';
 import { PREVIEW_TABS_KEY } from '~/usecase/util/constants';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { isTerminalBusy } from '~/adapter/pty/sidecar.client';
+import { onOpenFileRequest } from '~/usecase/util/openFileRequest';
 import { onOpenTerminalRequest } from '~/usecase/util/openTerminalRequest';
 import { type ShowWorkerRequest, onOrchBoardRequest, onOrchDiffRequest, onShowWorkerRequest, onNewBoardRequest, getProjectLastBoard, setProjectLastBoard } from '~/usecase/util/orchBoardRequest';
 import { OPEN_CHAT_TILE_EVENT, type OpenChatTileRequest } from '~/components/Canvas/ChatTile/types';
@@ -226,6 +227,8 @@ const ProjectView = () => {
       }),
     [openDiff]
   );
+
+  React.useEffect(() => onOpenFileRequest(({ root, path }) => openFile(root, path, { preview: true })), [openFile]);
 
   const alertKinds = React.useMemo(
     () => new Map([...alerts].map(([id, alert]): [string, NotifyKind] => [id, alert.kind])),

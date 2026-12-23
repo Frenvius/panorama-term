@@ -2,6 +2,8 @@ import type { DockSide } from '~/domain/interfaces/dock.interface';
 
 import React from 'react';
 
+import { startCenterSlide } from '~/usecase/util/centerSlide';
+
 interface SidebarSlideOptions {
   open: boolean;
   side: DockSide;
@@ -48,11 +50,16 @@ export const useSidebarSlide = <T extends HTMLElement>({ open, side, centerRef }
       [{ transform: `translateX(${direction * from}px)` }, { transform: `translateX(${direction * to}px)` }],
       TIMING
     );
-    const center = centerRef.current?.animate([centerFrame(side, from), centerFrame(side, to)], TIMING);
+    const slotOffset = () => Math.abs(new DOMMatrix(getComputedStyle(slot).transform).m41);
+    const centerEl = centerRef.current;
+    const center = centerEl?.animate([centerFrame(side, from), centerFrame(side, to)], TIMING);
+    if (centerEl && center) {
+      startCenterSlide({ animation: center, read: () => ({ side, full, offset: slotOffset(), center: centerEl.getBoundingClientRect() }) });
+    }
     slide.onfinish = () => setSliding(false);
 
     return () => {
-      interruptedAt.current = Math.abs(new DOMMatrix(getComputedStyle(slot).transform).m41);
+      interruptedAt.current = slotOffset();
       slide.cancel();
       center?.cancel();
     };

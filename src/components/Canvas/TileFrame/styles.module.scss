@@ -260,6 +260,10 @@
   &:active {
     transform: scale(0.92);
   }
+
+  &[aria-pressed='true'] {
+    color: var(--accent);
+  }
 }
 
 .pinned {

@@ -38,6 +38,7 @@ import TasksTile from '~/components/Canvas/TasksTile';
 import DiffViewer from '~/components/DiffViewer';
 import { tileLabel } from '~/usecase/util/title';
 import { noteTabs } from '~/usecase/util/noteTabs';
+import { toFullPath } from '~/usecase/util/folderPath';
 import ChatTile from '~/components/Canvas/ChatTile';
 import NoteTile from '~/components/Canvas/NoteTile';
 import ClaudeLogo from '~/components/commons/ClaudeLogo';
@@ -54,6 +55,7 @@ import ErrorBoundary from '~/components/commons/ErrorBoundary';
 import { isDirty, subscribeDirty } from '~/usecase/util/dirtyFiles';
 import { fitCells, TERM_ROW_PX } from '~/usecase/util/termGrid';
 import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
+import { useWindowCenterShift } from '~/usecase/hooks/useWindowCenterShift';
 import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
 import { PiLogo, KimiLogo, CodexLogo, OpenCodeLogo, GenericAgentLogo, AntigravityLogo } from '~/components/commons/AgentIcons';
@@ -90,13 +92,6 @@ const renderTileTypeIcon = (tile: Tile, agentType: AgentType | null) => {
   }
   if (tile.type === 'tasks') return <ListChecks size={13} strokeWidth={1.75} />;
   return <SquareTerminal size={13} strokeWidth={1.75} />;
-};
-
-const toFullPath = (root: string, filePath: string): string => {
-  if (/^(?:[A-Za-z]:[\\/]|\/)/.test(filePath)) return filePath;
-  const normRoot = root.replace(/[\\/]+$/, '');
-  const normRel = filePath.replace(/^[\\/]+/, '');
-  return normRoot ? `${normRoot}/${normRel}` : filePath;
 };
 
 const PanelGroupView = (props: PanelGroupViewProps) => {
@@ -176,6 +171,7 @@ const PanelGroupView = (props: PanelGroupViewProps) => {
   const isFocusedRef = React.useRef(isFocused);
   isFocusedRef.current = isFocused;
   const activeChatId = activeTile?.type === 'chat' ? activeTile.id : null;
+  useWindowCenterShift(bodyRef, activeChatId !== null && (isMaximized || !canCloseGroup));
 
   React.useEffect(() => {
     if (activeChatId && isFocusedRef.current) requestTileFocus(activeChatId);

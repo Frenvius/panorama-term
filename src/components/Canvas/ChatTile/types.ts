@@ -64,6 +64,7 @@ export interface ChatHandoff {
 }
 
 export interface ChatTileContext {
+  centered: boolean;
   rows: ChatLogRow[];
   session: ChatSession | null;
   queued: number;

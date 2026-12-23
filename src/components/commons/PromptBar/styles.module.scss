@@ -500,7 +500,7 @@ $accent: #d97757;
   position: relative;
   inset: auto;
   flex-shrink: 0;
-  margin: 0 4px 4px;
+  margin: 0 calc(4px + var(--chat-gutter-end, 0px)) 4px calc(4px + var(--chat-gutter-start, 0px));
   border-color: var(--line-control);
   box-shadow: none;
 

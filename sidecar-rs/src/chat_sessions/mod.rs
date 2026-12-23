@@ -630,6 +630,10 @@ pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, 
             Ok(body) => (200, body),
             Err((status, message)) => (status, json!({ "error": message }).to_string()),
         },
+        "turn-files" => match turn_files(query).await {
+            Ok(body) => (200, body),
+            Err((status, message)) => (status, json!({ "error": message }).to_string()),
+        },
         _ => (404, json!({ "error": format!("unknown command: {cmd}") }).to_string()),
     }
 }
@@ -952,16 +956,35 @@ async fn search(query: &str) -> String {
     }
 }
 
-async fn turn_diff(query: &str) -> Result<String, (u16, String)> {
-    let params = crate::parse_query(query);
-    let session_raw = params.get("sessionId").cloned().unwrap_or_default();
-    let turn_raw = params.get("turn").cloned().unwrap_or_default();
-    if session_raw.is_empty() {
+fn parse_session_id(raw: &str) -> Result<SessionId, (u16, String)> {
+    if raw.is_empty() {
         return Err((400, "missing sessionId".to_string()));
     }
-    let session_id = session_raw
-        .parse::<SessionId>()
-        .map_err(|_| (400, format!("invalid sessionId: {session_raw}")))?;
+    raw.parse::<SessionId>().map_err(|_| (400, format!("invalid sessionId: {raw}")))
+}
+
+async fn turn_files(query: &str) -> Result<String, (u16, String)> {
+    let params = crate::parse_query(query);
+    let session_id = parse_session_id(&params.get("sessionId").cloned().unwrap_or_default())?;
+    let turns = params
+        .get("turns")
+        .cloned()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::parse)
+        .collect::<Result<Vec<usize>, _>>()
+        .map_err(|_| (400, "invalid turns".to_string()))?;
+    let mgr = manager().ok_or((503, "chat sessions unavailable".to_string()))?;
+    tokio::task::spawn_blocking(move || mgr.turn_files(session_id, &turns))
+        .await
+        .map_err(|error| (500, error.to_string()))?
+        .map_err(|error| (500, error))
+}
+
+async fn turn_diff(query: &str) -> Result<String, (u16, String)> {
+    let params = crate::parse_query(query);
+    let session_id = parse_session_id(&params.get("sessionId").cloned().unwrap_or_default())?;
+    let turn_raw = params.get("turn").cloned().unwrap_or_default();
     let turn: usize = turn_raw.parse().map_err(|_| (400, "invalid turn".to_string()))?;
     let mgr = manager().ok_or((503, "chat sessions unavailable".to_string()))?;
     tokio::task::spawn_blocking(move || mgr.turn_diff(session_id, turn))

@@ -1,6 +1,6 @@
 import { isRemote } from '~/adapter/transport';
 import React from 'react';
-import { X, Pin, Bell, Play, BellOff, Power, History, Minus, Square, Link2, PinOff, Copy, Focus, Pencil, Hammer, Trash2, ArrowUp, Loader2, Maximize, Minimize, RotateCw, CopyPlus, ArrowDown, Link2Off, GitBranch, ShieldCheck, SquareTerminal, SquareKanban, ChevronDown, FolderOpen, ClipboardCopy, ClipboardPaste, ArrowLeftRight } from 'lucide-react';
+import { X, Pin, Bell, Play, BellOff, Power, History, Minus, Square, Link2, PinOff, Copy, Focus, Pencil, Hammer, Trash2, ArrowUp, Loader2, Maximize, Minimize, RotateCw, CopyPlus, ArrowDown, Link2Off, GitBranch, ShieldCheck, SquareTerminal, SquareKanban, ChevronDown, FolderOpen, ClipboardCopy, ClipboardPaste, ArrowLeftRight, FoldHorizontal } from 'lucide-react';
 
 import type { Tile, View } from '~/domain/interfaces/canvas.interface';
 import type { RunPhase } from '~/domain/interfaces/run.interface';
@@ -237,6 +237,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     setHistoryMenu(null);
     chatControls.current?.resume(entry);
   };
+  const toggleChatWide = () => onPatchChatTile(tile.id, { chatWide: !tile.chatWide });
   const openChatHit = (hit: ChatSearchHit) => {
     setHistoryMenu(null);
     chatControls.current?.openSession(hit.sessionId, hit.seq);
@@ -928,6 +929,17 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 <span className={styles.rawGlyph}>
                   <Link2 size={12} strokeWidth={2} />
                 </span>
+              </button>
+            )}
+            {chat && (
+              <button
+                className={styles.action}
+                onClick={toggleChatWide}
+                aria-label="Center chat"
+                aria-pressed={!tile.chatWide}
+                data-tooltip={tile.chatWide ? 'Center chat' : 'Use full width'}
+              >
+                <FoldHorizontal size={13} strokeWidth={2} />
               </button>
             )}
             {!note && !runView && parts.fullscreen && (

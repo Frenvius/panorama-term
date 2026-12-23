@@ -27,6 +27,7 @@ import {
   FolderOpen,
   GitCompare,
   ChevronDown,
+  FoldHorizontal,
   SquareTerminal
 } from 'lucide-react';
 
@@ -37,6 +38,7 @@ import { writeNote } from '~/adapter/notes/notes.client';
 import { useBranches } from '~/usecase/hooks/useBranches';
 import { revealPath } from '~/adapter/shell/shell.client';
 import ContextMenu from '~/components/commons/ContextMenu';
+import { toFullPath } from '~/usecase/util/folderPath';
 import { isMarkdownFile } from '~/usecase/util/codeEditor';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { useHeaderParts } from '~/usecase/hooks/useHeaderParts';
@@ -95,13 +97,6 @@ const toRelativePath = (root: string, fullPath: string): string => {
     return normFile.slice(normRoot.length + 1);
   }
   return fullPath;
-};
-
-const toFullPath = (root: string, filePath: string): string => {
-  if (/^(?:[A-Za-z]:[\\/]|\/)/.test(filePath)) return filePath;
-  const normRoot = root.replace(/[\\/]+$/, '');
-  const normRel = filePath.replace(/^[\\/]+/, '');
-  return normRoot ? `${normRoot}/${normRel}` : filePath;
 };
 
 const PanelToolbar = (props: PanelToolbarProps) => {
@@ -303,6 +298,7 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     setHistoryMenu(null);
     handlers.onResumeChat(entry);
   };
+  const toggleChatWide = () => handlers.onPatchTile(tile.id, { chatWide: !tile.chatWide });
   const openChatHit = (hit: ChatSearchHit) => {
     setHistoryMenu(null);
     handlers.onOpenChatHit(hit);
@@ -597,6 +593,19 @@ const PanelToolbar = (props: PanelToolbarProps) => {
               data-tooltip="Conversations"
             >
               <History size={13} strokeWidth={2} />
+            </button>
+          )}
+
+          {isChat && (
+            <button
+              type="button"
+              className={tile.chatWide ? styles.toolBtn : `${styles.toolBtn} ${styles.toolActive}`}
+              onClick={toggleChatWide}
+              aria-label="Center chat"
+              aria-pressed={!tile.chatWide}
+              data-tooltip={tile.chatWide ? 'Center chat' : 'Use full width'}
+            >
+              <FoldHorizontal size={13} strokeWidth={2} />
             </button>
           )}
 
