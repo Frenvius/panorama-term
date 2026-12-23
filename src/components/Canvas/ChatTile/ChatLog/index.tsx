@@ -15,6 +15,7 @@ import ChatRails from './ChatRails';
 import HandoffNotice from './HandoffNotice';
 import ChatSpinner from '../ChatSpinner';
 import RevertChoice from './RevertChoice';
+import Collapse from '~/components/commons/Collapse';
 import ScrollArea from '~/components/commons/ScrollArea';
 import { useTurnAnimation } from '~/usecase/hooks/useTurnAnimation';
 import { useChatAppearance } from '~/usecase/util/chatAppearance';
@@ -363,7 +364,7 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
           {item.failed > 0 && <span className={styles.toolGroupFailed}> ({item.failed} failed)</span>}
           <ChevronRight size={12} className={`${styles.groupChevron}${isExpanded ? ` ${styles.groupChevronOpen}` : ''}`} />
         </button>
-        {isExpanded && item.rows.map((row) => renderRow(row))}
+        <Collapse open={isExpanded}>{item.rows.map((row) => renderRow(row))}</Collapse>
       </div>
     );
   };

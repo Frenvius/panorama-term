@@ -22,6 +22,7 @@ import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
 import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import QuestionBlock from '../QuestionBlock';
+import Collapse from '~/components/commons/Collapse';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
 import { errorHint, toolMainArg, stoppedLabel, formatTimeHHMM, toolResultSummary } from '~/usecase/util/chatFormat';
@@ -281,7 +282,11 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
           ) : (
             <span className={styles.thinkingLabel}>{label}</span>
           )}
-          {expanded && hasText && <div className={styles.thinkingBody}>{row.text}</div>}
+          {hasText && (
+            <Collapse open={expanded}>
+              <div className={styles.thinkingBody}>{row.text}</div>
+            </Collapse>
+          )}
         </div>
       </div>
     );
@@ -353,41 +358,45 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, findQuery, f
               {highlightText(summary, findQuery, findActive)}
             </div>
           )}
-          {hasInlineDiff && !diffHidden && (
-            <div className={styles.toolDiffBlock}>
-              {editDiff && <InlineDiff lang={lang} lines={editDiff.lines} overflow={editDiff.overflow} />}
-              {writeDiff && <InlineDiff lang={lang} lines={writeDiff.lines} overflow={writeDiff.overflow} />}
-              {legacyDiffs.map((entry, i) => (
-                <div key={i} className={styles.legacyDiff}>
-                  {entry.path && <div className={styles.diffPath}>{entry.path}</div>}
-                  {entry.diff.split('\n').map((line, j) => (
-                    <div
-                      key={j}
-                      className={
-                        line.startsWith('+') && !line.startsWith('+++')
-                          ? styles.diffAdd
-                          : line.startsWith('-') && !line.startsWith('---')
-                            ? styles.diffDel
-                            : styles.diffCtx
-                      }
-                    >
-                      <span className={styles.diffMarker}>{line[0] ?? ' '}</span>
-                      <span className={styles.diffText}>{line.slice(1)}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
+          {hasInlineDiff && (
+            <Collapse open={!diffHidden}>
+              <div className={styles.toolDiffBlock}>
+                {editDiff && <InlineDiff lang={lang} lines={editDiff.lines} overflow={editDiff.overflow} />}
+                {writeDiff && <InlineDiff lang={lang} lines={writeDiff.lines} overflow={writeDiff.overflow} />}
+                {legacyDiffs.map((entry, i) => (
+                  <div key={i} className={styles.legacyDiff}>
+                    {entry.path && <div className={styles.diffPath}>{entry.path}</div>}
+                    {entry.diff.split('\n').map((line, j) => (
+                      <div
+                        key={j}
+                        className={
+                          line.startsWith('+') && !line.startsWith('+++')
+                            ? styles.diffAdd
+                            : line.startsWith('-') && !line.startsWith('---')
+                              ? styles.diffDel
+                              : styles.diffCtx
+                        }
+                      >
+                        <span className={styles.diffMarker}>{line[0] ?? ' '}</span>
+                        <span className={styles.diffText}>{line.slice(1)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </Collapse>
           )}
-          {expanded && !hasInlineDiff && row.output && (
-            <div className={styles.toolOutputBlock}>
-              <pre className={isError ? styles.toolOutputError : styles.toolOutput}>{visibleOutput.join('\n')}</pre>
-              {(hiddenLines > 0 || showAll) && (
-                <button type="button" className={styles.toolToggle} onClick={showAll ? showLessClick : showMoreClick}>
-                  {showAll ? 'show less' : `show more (${hiddenLines} more lines)`}
-                </button>
-              )}
-            </div>
+          {!hasInlineDiff && row.output && (
+            <Collapse open={expanded}>
+              <div className={styles.toolOutputBlock}>
+                <pre className={isError ? styles.toolOutputError : styles.toolOutput}>{visibleOutput.join('\n')}</pre>
+                {(hiddenLines > 0 || showAll) && (
+                  <button type="button" className={styles.toolToggle} onClick={showAll ? showLessClick : showMoreClick}>
+                    {showAll ? 'show less' : `show more (${hiddenLines} more lines)`}
+                  </button>
+                )}
+              </div>
+            </Collapse>
           )}
         </div>
       </div>
