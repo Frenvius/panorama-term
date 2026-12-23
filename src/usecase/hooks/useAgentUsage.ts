@@ -27,7 +27,14 @@ const CONVERTERS: Record<UsageProvider, (data: any) => UsageWindow[]> = {
   antigravity: antigravityUsageConverter
 };
 
-const getPrimaryId = (provider: UsageProvider, reply: AccountListReply | null): string => {
+let lastAccounts: AccountListReply | null = null;
+
+const loadAccounts = async (): Promise<AccountListReply | null> => {
+  lastAccounts = await listAccounts().catch(() => lastAccounts);
+  return lastAccounts;
+};
+
+const getPrimaryId =(provider: UsageProvider, reply: AccountListReply | null): string => {
   if (!reply) return SYSTEM_ACCOUNT;
   if (provider === 'antigravity') return reply.liveAgy ?? SYSTEM_ACCOUNT;
   return reply.defaults[provider] || SYSTEM_ACCOUNT;
@@ -185,7 +192,7 @@ export const useAgentUsage = (providers: UsageProvider[]) => {
     const active = USAGE_PROVIDERS.filter((p) => key.split(',').includes(p));
     setLoading(true);
     const run = async () => {
-      const reply = await listAccounts().catch(() => null);
+      const reply = await loadAccounts();
       return Promise.all(active.map((p) => load(p, reply)));
     };
     void run()
