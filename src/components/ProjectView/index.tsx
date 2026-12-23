@@ -35,6 +35,7 @@ import NoteToolbar from '~/components/Canvas/NoteToolbar';
 import { applyFrontTitle } from '~/usecase/util/noteMeta';
 import UnsavedDialog from '~/components/commons/UnsavedDialog';
 import { useSidebars } from '~/usecase/hooks/useSidebars';
+import { useDockerAvailable } from '~/usecase/hooks/useDockerAvailable';
 import { sidebarActions } from '~/usecase/store/sidebar';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { useProjectView } from '~/usecase/hooks/useProjectView';
@@ -43,7 +44,6 @@ import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { requestTileFocus } from '~/usecase/hooks/useTileFocusRequest';
 import { visiblePanels } from '~/usecase/util/dockLayout';
 import { useSpacesContext } from '~/usecase/context/SpacesContext';
-import { dockerAvailable } from '~/adapter/docker/docker.client';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
 import { setAlert, getAlerts, clearAlert, subscribeAlerts } from '~/usecase/util/alerts';
@@ -150,7 +150,7 @@ const ProjectView = () => {
     return () => { unsubBoard(); unsubWorker(); unsubDiff(); unsubNewBoard(); unsubOpenTerm(); };
   }, [addOrchBoard, openDiff, addTerminal]);
 
-  const [hasDocker, setHasDocker] = React.useState(false);
+  const hasDocker = useDockerAvailable();
   const [draggingTab, setDraggingTab] = React.useState<DraggingTabState | null>(null);
   const [commandBarOpen, setCommandBarOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
@@ -161,12 +161,6 @@ const ProjectView = () => {
   const [newBoard, setNewBoard] = React.useState<{ repo: string; tileId?: string } | null>(null);
 
   const allRuns = useOrchRuns();
-
-  React.useEffect(() => {
-    dockerAvailable()
-      .then(setHasDocker)
-      .catch(() => setHasDocker(false));
-  }, []);
 
   const panelAvailable = React.useCallback((id: PanelId) => id !== 'docker' || hasDocker, [hasDocker]);
 

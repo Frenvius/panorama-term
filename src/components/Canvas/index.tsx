@@ -20,8 +20,8 @@ import Workbench, { type WorkbenchHandlers } from '~/components/Workbench';
 import UnsavedDialog from '~/components/commons/UnsavedDialog';
 import { useDockLayout } from '~/usecase/hooks/useDockLayout';
 import { useSidebars } from '~/usecase/hooks/useSidebars';
+import { useDockerAvailable } from '~/usecase/hooks/useDockerAvailable';
 import { sidebarActions } from '~/usecase/store/sidebar';
-import { dockerAvailable } from '~/adapter/docker/docker.client';
 import { visiblePanels } from '~/usecase/util/dockLayout';
 import Sidebar from '~/components/commons/Dock/Sidebar';
 import GitPanel from '~/components/commons/Dock/GitPanel';
@@ -255,13 +255,7 @@ const Canvas = () => {
   }, []);
 
   const { layout: canvasLayout, reset: resetCanvasLayout } = useDockLayout();
-  const [hasDocker, setHasDocker] = React.useState(false);
-
-  React.useEffect(() => {
-    dockerAvailable()
-      .then(setHasDocker)
-      .catch(() => setHasDocker(false));
-  }, []);
+  const hasDocker = useDockerAvailable();
 
   const panelAvailable = React.useCallback(
     (id: PanelId) => id !== 'docker' || hasDocker,
