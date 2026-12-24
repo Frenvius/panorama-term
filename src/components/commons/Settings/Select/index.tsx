@@ -50,6 +50,8 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
 
   const closePopover = () => setOpen(false);
 
+  const togglePopover = () => (open ? closePopover() : openPopover());
+
   const selectOption = (val: string) => {
     onChange(val);
     closePopover();
@@ -105,7 +107,7 @@ const Select = ({ options, value, onChange, placeholder, disabled, size = 'md' }
       <button
         type="button"
         disabled={disabled}
-        onClick={openPopover}
+        onClick={togglePopover}
         onKeyDown={handleTriggerKey}
         aria-haspopup="listbox"
         aria-expanded={open}

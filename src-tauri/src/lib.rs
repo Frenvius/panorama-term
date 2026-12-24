@@ -1094,10 +1094,13 @@ fn compact_traffic_lights(ns_window: tauri::Result<*mut std::ffi::c_void>) {
 
 // Suspected cause, not reproduced: on Wayland, WebKitGTK's DMABUF renderer leaves the main window
 // black after it is maximized while the toast overlay is up (reported on KDE with an AMD GPU).
-// The older renderer avoids it; a value the user set wins.
+// The older renderer avoids it but costs a lot: canvas frames take ~2.6x longer (about 23 fps
+// instead of 60 when panning), so it stays limited to KDE, where the report came from. A value
+// the user set wins, so WEBKIT_DISABLE_DMABUF_RENDERER=1 still works anywhere.
 #[cfg(any(target_os = "linux", test))]
-fn disable_dmabuf(session: Option<&str>, user_set: bool) -> bool {
-    session == Some("wayland") && !user_set
+fn disable_dmabuf(session: Option<&str>, desktop: Option<&str>, user_set: bool) -> bool {
+    let kde = desktop.is_some_and(|d| d.split(':').any(|part| part.eq_ignore_ascii_case("kde")));
+    session == Some("wayland") && kde && !user_set
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1107,6 +1110,7 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     if disable_dmabuf(
         std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
         std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some(),
     ) {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
@@ -1275,11 +1279,14 @@ pub fn run() {
 mod instance_tests {
     use super::*;
     #[test]
-    fn dmabuf_is_disabled_only_on_wayland_when_the_user_did_not_choose() {
-        assert!(disable_dmabuf(Some("wayland"), false));
-        assert!(!disable_dmabuf(Some("wayland"), true));
-        assert!(!disable_dmabuf(Some("x11"), false));
-        assert!(!disable_dmabuf(None, false));
+    fn dmabuf_is_disabled_only_on_kde_wayland_when_the_user_did_not_choose() {
+        assert!(disable_dmabuf(Some("wayland"), Some("KDE"), false));
+        assert!(!disable_dmabuf(Some("wayland"), Some("KDE"), true));
+        assert!(!disable_dmabuf(Some("x11"), Some("KDE"), false));
+        assert!(!disable_dmabuf(None, Some("KDE"), false));
+        assert!(!disable_dmabuf(Some("wayland"), Some("Hyprland"), false));
+        assert!(!disable_dmabuf(Some("wayland"), Some("GNOME"), false));
+        assert!(!disable_dmabuf(Some("wayland"), None, false));
     }
 
     #[test]
