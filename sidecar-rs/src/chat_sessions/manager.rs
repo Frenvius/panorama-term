@@ -267,6 +267,7 @@ pub struct ChatSessions {
     starter: DriverStarter,
     activity: Mutex<HashMap<SessionId, i64>>,
     asking: Mutex<HashSet<SessionId>>,
+    answered: Mutex<HashSet<SessionId>>,
     queue_file: Mutex<QueueFile>,
 }
 
@@ -310,6 +311,7 @@ impl ChatSessions {
             starter,
             activity: Mutex::new(activity),
             asking: Mutex::new(HashSet::new()),
+            answered: Mutex::new(HashSet::new()),
             queue_file: Mutex::new(queue_file),
         }))
     }
@@ -1873,6 +1875,11 @@ impl ChatSessions {
             .get(&session_id)
             .is_some_and(|session| matches!(session.status, SessionStatus::Idle))
             && !turn_in_progress(&inner, session_id);
+        if let Some(session) = inner.sessions.get(&session_id) {
+            for event in self.phone_alerts(session_id, &batch, still_idle) {
+                crate::mobile::chat_event(session.clone(), event);
+            }
+        }
         if turn_completed && still_idle {
             self.maybe_arm_idle_compaction(&mut inner, session_id);
             if unwatched(&inner, session_id) {
@@ -1968,6 +1975,30 @@ impl ChatSessions {
 
     pub fn is_asking(&self, session_id: SessionId) -> bool {
         self.asking.lock().unwrap_or_else(|e| e.into_inner()).contains(&session_id)
+    }
+
+    // A compaction is also reported as a turn, so only a turn with an answer counts as finished.
+    fn phone_alerts(&self, session_id: SessionId, batch: &[SessionEvent], idle: bool) -> Vec<SessionEvent> {
+        let mut answered = self.answered.lock().unwrap_or_else(|e| e.into_inner());
+        let mut alerts = Vec::new();
+        for event in batch {
+            match event {
+                SessionEvent::AssistantMessage { .. } => {
+                    answered.insert(session_id);
+                }
+                SessionEvent::TurnStarted | SessionEvent::TurnInterrupted | SessionEvent::Exited { .. } => {
+                    answered.remove(&session_id);
+                }
+                SessionEvent::TurnCompleted { .. } => {
+                    if answered.remove(&session_id) && idle {
+                        alerts.push(event.clone());
+                    }
+                }
+                SessionEvent::PermissionRequested { .. } | SessionEvent::QuestionRequested { .. } => alerts.push(event.clone()),
+                _ => {}
+            }
+        }
+        alerts
     }
 
     fn track_question(&self, session_id: SessionId, event: &SessionEvent) {
@@ -3662,6 +3693,20 @@ mod tests {
 
     fn turn_completed() -> SessionEvent {
         SessionEvent::TurnCompleted { usage: None, cost_usd: None }
+    }
+
+    #[test]
+    fn phone_alerts_cover_answers_and_prompts_but_not_compactions() {
+        let (mgr, id, _command_rx) = running_manager("phone-alerts", SessionStatus::Running);
+        let compacted = SessionEvent::Compacted { trigger: None, pre_tokens: None };
+        let question = SessionEvent::QuestionRequested { request_id: "q1".into(), questions: Vec::new() };
+
+        assert!(mgr.phone_alerts(id, &[SessionEvent::TurnStarted, assistant_msg("m1")], false).is_empty());
+        assert_eq!(mgr.phone_alerts(id, &[turn_completed()], true), [turn_completed()]);
+        assert!(mgr.phone_alerts(id, &[SessionEvent::TurnStarted, compacted, turn_completed()], true).is_empty());
+        assert!(mgr.phone_alerts(id, &[assistant_msg("m2"), turn_completed()], false).is_empty(), "a queued prompt follows");
+        assert!(mgr.phone_alerts(id, &[assistant_msg("m3"), SessionEvent::TurnInterrupted], true).is_empty());
+        assert_eq!(mgr.phone_alerts(id, &[question.clone()], false), [question]);
     }
 
     #[tokio::test]

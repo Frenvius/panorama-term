@@ -215,6 +215,15 @@ fn permission_prompt(request_id: &str, kind: &ToolKind, title: &str) -> Value {
     })
 }
 
+// Pushes go through outside services: the tool title can quote the command, so only the tool name is kept.
+pub(super) fn push_prompt(event: &SessionEvent) -> Option<Value> {
+    match event {
+        SessionEvent::PermissionRequested { request_id, kind, .. } => Some(permission_prompt(request_id, kind, "")),
+        SessionEvent::QuestionRequested { request_id, questions } => Some(question_prompt(request_id, questions)),
+        _ => None,
+    }
+}
+
 fn question_prompt(request_id: &str, questions: &[Question]) -> Value {
     let qs: Vec<Value> = questions.iter().map(|q| {
         let options: Vec<Value> = q.options.iter().map(|o| {
@@ -799,6 +808,20 @@ mod tests {
         assert_eq!(body["offset"], 9);
         assert_eq!(body["items"][0]["files"][0]["ref"], "9:f0");
         assert_eq!(sub.image_path("9:f0"), Some(PathBuf::from("C:\\a\\s.png")));
+    }
+
+    #[test]
+    fn push_prompt_names_the_tool_without_its_title() {
+        let list = events(json!([
+            { "type": "permission_requested", "request_id": "p1", "call_id": null, "kind": { "other": "Task" }, "title": "secret plan", "detail": "secret" },
+            asked(),
+            { "type": "turn_completed", "usage": null, "cost_usd": null },
+        ]));
+        let permission = push_prompt(&list[0]).unwrap();
+        assert_eq!((permission["id"].as_str(), permission["tool"].as_str()), (Some("p1"), Some("Task")));
+        assert!(!permission.to_string().contains("secret"));
+        assert_eq!(push_prompt(&list[1]).unwrap()["kind"], "question");
+        assert!(push_prompt(&list[2]).is_none());
     }
 
     #[test]

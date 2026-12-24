@@ -1361,11 +1361,19 @@ fn has_devices() -> bool {
     st.enabled && !st.devices.is_empty()
 }
 
-fn prompt_title(view: &Value) -> String {
+fn agent_name(agent: &str) -> &'static str {
+    match agent {
+        "codex" => "Codex",
+        "acp" | "antigravity" => "Antigravity",
+        _ => "Claude",
+    }
+}
+
+fn prompt_title(name: &str, view: &Value) -> String {
     match view["kind"].as_str() {
-        Some("question") => "Claude has a question".into(),
-        Some("plan") => "Claude has a plan ready".into(),
-        _ => format!("Claude wants to use {}", view["tool"].as_str().unwrap_or("a tool")),
+        Some("question") => format!("{name} has a question"),
+        Some("plan") => format!("{name} has a plan ready"),
+        _ => format!("{name} wants to use {}", view["tool"].as_str().unwrap_or("a tool")),
     }
 }
 
@@ -1384,22 +1392,60 @@ pub fn agent_event(tile_id: &str, event: &str, evt: &Value) -> Option<String> {
         "permission" if has_devices() => {
             let view = prompt::open(tile_id, evt);
             if !worker {
-                notify(tile_id, &prompt_title(&view), Some(&view));
+                notify(&terminal_push(tile_id, prompt_title("Claude", &view), Some(&view)));
             }
             view["id"].as_str().map(str::to_string)
         }
         "stop" if worker => None,
         "stop" => {
-            let title = if evt["agent"].as_str() == Some("codex") {
-                "Codex finished"
-            } else {
-                "Claude finished"
-            };
-            notify(tile_id, title, None);
+            let title = format!("{} finished", agent_name(evt["agent"].as_str().unwrap_or_default()));
+            notify(&terminal_push(tile_id, title, None));
             None
         }
         _ => None,
     }
+}
+
+fn terminal_push<'a>(tile_id: &'a str, title: String, prompt: Option<&'a Value>) -> AgentPush<'a> {
+    let cwd = lookup(tile_id).and_then(|s| s.effective_cwd()).unwrap_or_default();
+    let agent = read_binding_rec(tile_id)
+        .and_then(|b| b["agent"].as_str().map(String::from))
+        .unwrap_or_else(|| "claude".into());
+    AgentPush { tile_id, title, prompt, agent, project: project_name(std::path::Path::new(&cwd)) }
+}
+
+pub fn chat_event(session: chat_session::Session, event: chat_session::SessionEvent) {
+    if !has_devices() {
+        return;
+    }
+    tokio::spawn(async move {
+        let Some(tile_id) = chat_session_tile(session.id).await else { return };
+        if crate::orch::worker_tiles().contains_key(&tile_id) {
+            return;
+        }
+        let agent = native_chat::provider_label(session.provider);
+        let prompt = native_chat::push_prompt(&event);
+        let title = match &prompt {
+            Some(view) => prompt_title(agent_name(agent), view),
+            None => format!("{} finished", agent_name(agent)),
+        };
+        notify(&AgentPush {
+            tile_id: &tile_id,
+            title,
+            prompt: prompt.as_ref(),
+            agent: agent.to_string(),
+            project: project_name(&session.cwd),
+        });
+    });
+}
+
+// Only mounted chats are in the tile map, so a chat in another space is found through the saved canvas.
+async fn chat_session_tile(session_id: chat_session::SessionId) -> Option<String> {
+    let id = session_id.to_string();
+    let saved = canvas_all_tiles().await.into_iter().find(|tile| tile.chat_session_id.as_deref() == Some(id.as_str()));
+    saved.map(|tile| tile.id).or_else(|| {
+        crate::chat_sessions::tile_sessions().into_iter().find(|(_, session)| *session == session_id).map(|(tile, _)| tile)
+    })
 }
 
 fn is_push_token(token: &str) -> bool {
@@ -1437,12 +1483,8 @@ fn drop_push_tokens(tokens: &[String]) {
     save_state(&st);
 }
 
-fn tile_project(tile_id: &str) -> String {
-    let cwd = lookup(tile_id)
-        .and_then(|s| s.effective_cwd())
-        .unwrap_or_default();
-    std::path::Path::new(&cwd)
-        .file_name()
+fn project_name(cwd: &std::path::Path) -> String {
+    cwd.file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("Panorama")
         .to_string()
@@ -1461,7 +1503,16 @@ fn set_push_sound(msg: &mut Value, sound: bool) {
     }
 }
 
-fn notify(tile_id: &str, title: &str, prompt: Option<&Value>) {
+struct AgentPush<'a> {
+    tile_id: &'a str,
+    title: String,
+    project: String,
+    agent: String,
+    prompt: Option<&'a Value>,
+}
+
+fn notify(push: &AgentPush) {
+    let AgentPush { tile_id, title, project, agent, prompt } = push;
     let (devices, host_key) = {
         let st = state();
         if !st.enabled {
@@ -1473,12 +1524,8 @@ fn notify(tile_id: &str, title: &str, prompt: Option<&Value>) {
     if devices.is_empty() {
         return;
     }
-    let project = tile_project(tile_id);
     let body = format!("{project} · {}", host_name());
     let extra = prompt.map(prompt_push).unwrap_or(Value::Null);
-    let agent = read_binding_rec(tile_id)
-        .and_then(|b| b["agent"].as_str().map(String::from))
-        .unwrap_or_else(|| "claude".into());
     let messages: Vec<Value> = devices
         .iter()
         .map(|(to, sound)| {
