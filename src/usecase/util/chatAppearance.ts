@@ -7,7 +7,7 @@ export type ChatAppearance = 'detailed' | 'chat';
 const KEY = 'chatAppearance';
 const EVENT = 'panorama-chat-appearance';
 
-export const getChatAppearance = (): ChatAppearance => (getSetting<string>(KEY, 'detailed') === 'chat' ? 'chat' : 'detailed');
+export const getChatAppearance = (): ChatAppearance => (getSetting<string>(KEY, 'chat') === 'detailed' ? 'detailed' : 'chat');
 
 export const setChatAppearance = (appearance: ChatAppearance): void => {
   void setSetting(KEY, appearance);

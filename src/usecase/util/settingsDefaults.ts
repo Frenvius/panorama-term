@@ -56,7 +56,7 @@ export const resetAgents = (): void => {
   setTasksDetail('normal');
   setUsageProviders(USAGE_PROVIDERS);
   setMemoryVisible(true);
-  setChatAppearance('detailed');
+  setChatAppearance('chat');
 };
 
 export const resetOrchestration = (): void => {
