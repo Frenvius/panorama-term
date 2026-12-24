@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.7.0]
+
+### Added
+- Chat tiles: Chat transcript style, with messages as bubbles and the agent's work folded under each reply. It is the new default. Switch back to Detailed in Settings > Agents > Transcript style.
+- Chat tiles: suggestions for your next prompt.
+- Chat tiles: queued prompts show as separate cards.
+- Chat tiles: each reply shows how long it took, with a copy button beside it.
+- Projects: set default agent accounts for new terminals and chats.
+- Notes are available in the canvas sidebar.
+- Plugin themes can set state colors, corners, borders and more.
+
+### Changed
+- New borderless look: the title bar is replaced by corner controls and a space menu.
+- Canvas and Focus mode share the same sidebars, with corner buttons to reopen them when closed.
+- Chats are centered, with the message list and changes on the sides.
+- Model picker: redesigned with tabs at the top and pinned favorites.
+- Status bar: usage shows as one ring per account.
+- Chat tiles: images stay inline where you placed them in a sent message.
+- Chat tiles: a stopped turn stays open until your next message, and finished work reopens as the original turn.
+- Smoother animations when switching tabs and projects, sending messages and expanding chat blocks.
+
+### Performance
+- Canvas: clicking a tile no longer redraws all the others.
+- Linux: much smoother canvas on Wayland outside KDE.
+
+### Fixed
+- Usage no longer gets stuck on "Rate limited" when checked too often, and stays visible when the account list fails to load.
+- Chat tiles: queued prompts are sent one per turn, and a queued compact is dropped when the chat has just compacted on its own.
+- Chat tiles: chat ages are kept when the background service restarts.
+- Chat tiles: no more empty space at the end after content shrinks, and the copy notice no longer shifts the layout.
+- Dropdowns stay in place and close first inside dialogs.
+- Settings: clicking an open select closes it.
+- Sidebars no longer change when switching between Canvas and Focus mode.
+
 ## [0.6.1]
 
 ### Added
