@@ -463,6 +463,14 @@ fn push_item(sub: &mut NativeChatSub, item: Value) {
     sub.dirty = true;
 }
 
+fn push_event(sub: &mut NativeChatSub, seq: Option<u64>, event: &SessionEvent) {
+    let Some(seq) = seq else { return };
+    for item in event_items(&seq.to_string(), event, &sub.cwd, &mut sub.images) {
+        push_item(sub, item);
+        sub.last_seq = seq;
+    }
+}
+
 fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
     match frame {
         Frame::Snapshot { session, events, queue, .. } => {
@@ -504,12 +512,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                             sub.live_message_id.clear();
                             sub.live_dirty = true;
                         }
-                        if let Some(s) = seq {
-                            if let Some(item) = event_to_item(&s.to_string(), &we.event) {
-                                push_item(sub, item);
-                                sub.last_seq = s;
-                            }
-                        }
+                        push_event(sub, seq, &we.event);
                         if matches!(we.event, SessionEvent::TurnCompleted { .. }) {
                             clear_prompt(sub);
                             sub.hook = Value::Null;
@@ -522,22 +525,12 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                         sub.hook = Value::Null;
                         sub.compacting = false;
                         sub.dirty = true;
-                        if let Some(s) = seq {
-                            if let Some(item) = event_to_item(&s.to_string(), &we.event) {
-                                push_item(sub, item);
-                                sub.last_seq = s;
-                            }
-                        }
+                        push_event(sub, seq, &we.event);
                     }
                     SessionEvent::Compacted { .. } => {
                         sub.compacting = false;
                         sub.dirty = true;
-                        if let Some(s) = seq {
-                            if let Some(item) = event_to_item(&s.to_string(), &we.event) {
-                                push_item(sub, item);
-                                sub.last_seq = s;
-                            }
-                        }
+                        push_event(sub, seq, &we.event);
                     }
                     SessionEvent::CompactionStarted { .. } => {
                         sub.compacting = true;
@@ -581,15 +574,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                         sub.context = json!({ "tokens": used_tokens, "window": window_tokens, "percent": percent });
                         sub.dirty = true;
                     }
-                    ref event => {
-                        if let Some(s) = seq {
-                            let cwd = sub.cwd.clone();
-                            for item in event_items(&s.to_string(), event, &cwd, &mut sub.images) {
-                                push_item(sub, item);
-                                sub.last_seq = s;
-                            }
-                        }
-                    }
+                    ref event => push_event(sub, seq, event),
                 }
             }
         }
@@ -775,6 +760,45 @@ mod tests {
         assert_eq!(images["9:f1"], PathBuf::from("C:\\a\\r.pdf"));
         let plain = events(json!([{ "type": "assistant_message", "message_id": "m2", "text": "no files" }]));
         assert!(event_items("10", &plain[0], Path::new("/work"), &mut images)[0].get("files").is_none());
+    }
+
+    fn empty_sub() -> NativeChatSub {
+        NativeChatSub {
+            session_id: SessionId::from_str("00000000-0000-4000-8000-000000000001").unwrap(),
+            cwd: PathBuf::from("/work"),
+            rx: broadcast::channel(1).1,
+            last_seq: 0,
+            items: Vec::new(),
+            images: ImagePaths::new(),
+            pending: Vec::new(),
+            reset_pending: false,
+            queue: json!([]),
+            status: json!("busy"),
+            compacting: false,
+            hook: Value::Null,
+            model: Value::Null,
+            effort: Value::Null,
+            context: Value::Null,
+            prompt: Value::Null,
+            pending_permission_id: None,
+            pending_question_id: None,
+            live_text: String::new(),
+            live_message_id: String::new(),
+            live_seq: 0,
+            dirty: false,
+            live_dirty: false,
+        }
+    }
+
+    #[test]
+    fn live_assistant_message_pushes_files_and_registers_refs() {
+        let event = events(json!([{ "type": "assistant_message", "message_id": "m1", "text": "![s](C:\\a\\s.png)" }])).remove(0);
+        let mut sub = empty_sub();
+        apply_frame(&mut sub, Frame::Events { events: vec![WireEvent { seq: Some(9), at: 0, event }] });
+        let body = take_push_body(&mut sub);
+        assert_eq!(body["offset"], 9);
+        assert_eq!(body["items"][0]["files"][0]["ref"], "9:f0");
+        assert_eq!(sub.image_path("9:f0"), Some(PathBuf::from("C:\\a\\s.png")));
     }
 
     #[test]
