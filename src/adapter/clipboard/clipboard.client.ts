@@ -39,6 +39,22 @@ const MIME_EXT: Record<string, string> = {
   'image/avif': 'avif'
 };
 
+// The WebKitGTK bundled in the AppImage (2.50) fires the paste event with an empty clipboardData
+// when the clipboard holds an image; only the async API sees it there.
+export const readClipboardImages = async (): Promise<Blob[]> => {
+  if (!navigator.clipboard?.read) return [];
+  try {
+    const out: Blob[] = [];
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t in MIME_EXT);
+      if (type) out.push(await item.getType(type));
+    }
+    return out;
+  } catch {
+    return [];
+  }
+};
+
 export const writeTempImage = async (blob: Blob, token: string): Promise<string> => {
   if (blob.size > 5 * 1024 * 1024) throw new Error('image too large (>5MB)');
   const ext = MIME_EXT[blob.type];
