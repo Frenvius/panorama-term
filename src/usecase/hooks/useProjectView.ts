@@ -15,6 +15,7 @@ import { createId } from '~/usecase/util/id';
 import { getTabScope, subscribeTabScope } from '~/usecase/util/tabScope';
 import { touchTile } from '~/usecase/util/tileRecency';
 import { placeTileInFrame } from '~/usecase/util/frameLayout';
+import { currentProjectSizing } from '~/usecase/util/newProjectSetting';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { showToast } from '~/usecase/util/toasts';
 import {
@@ -341,6 +342,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
       frames: framesRef.current,
       tiles: tilesRef.current,
       path: norm,
+      sizing: currentProjectSizing(),
       spacing: currentLayoutSpacing()
     });
     if (created) {

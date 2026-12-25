@@ -18,6 +18,21 @@ export const snapTermSize = (width: number, height: number, cellW: number): { wi
   return { width: TERM_INSET_W + cols * cellW, height: TERM_INSET_H + rows * TERM_ROW_PX };
 };
 
+// largest terminal up to width x height that stays inside maxWidth x maxHeight
+export const fitTermSize = (
+  size: { width: number; height: number },
+  max: { width: number; height: number },
+  cellW: number
+): { width: number; height: number } => {
+  const snapped = snapTermSize(Math.min(size.width, max.width), Math.min(size.height, max.height), cellW);
+  if (snapped.width <= max.width && snapped.height <= max.height) return snapped;
+  return snapTermSize(
+    snapped.width > max.width ? snapped.width - cellW : snapped.width,
+    snapped.height > max.height ? snapped.height - TERM_ROW_PX : snapped.height,
+    cellW
+  );
+};
+
 // project panel chrome from the panel edge to the terminal box
 export const PANEL_CHROME_W = 10;
 export const PANEL_CHROME_H = 48;

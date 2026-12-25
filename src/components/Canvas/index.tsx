@@ -50,6 +50,7 @@ import { TileHostProvider } from '~/usecase/context/TileHostContext';
 import { useNotifyBridge } from '~/components/commons/Notifications/bridge';
 import { useOrchNotifications } from '~/components/commons/Notifications/orchWatch';
 import { CELL, TILE_GAP, CULL_MARGIN, MIN_LIVE_WIDTH, TILE_WIDTH, TILE_HEIGHT, NOTE_WIDTH, NOTE_HEIGHT, CHAT_WIDTH, CHAT_HEIGHT, TOOLBAR_HEIGHT, SHELL_CHROME_Y, FRAME_COLOR } from '~/usecase/util/constants';
+import { currentProjectSizing } from '~/usecase/util/newProjectSetting';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { showToast } from '~/usecase/util/toasts';
 import { sleepIdleTerminals } from '~/usecase/util/dormant';
@@ -131,6 +132,7 @@ const Canvas = () => {
     addNote,
     noteRenderDefault,
     addTile,
+    openProject,
     addChatTile,
     openRemoteTile,
     addCode,
@@ -1079,20 +1081,9 @@ const Canvas = () => {
   const addProjectNear = React.useCallback((point?: { x: number; y: number }) => {
     void openFolderPicker().then((path) => {
       if (!path) return;
-      const norm = normalizeProjectPath(path);
-      const existing = findProjectFrame(framesR.current, norm);
-      if (existing) {
-        focusFrame(existing.id);
-        addTile(undefined, norm);
-        return;
-      }
-      const near = point ?? getCanvasCenter();
-      const rect = planProjectFrame({ frames: framesR.current, tiles: tilesR.current, path: norm, near, spacing: currentLayoutSpacing() });
-      const frameId = createFrame({ ...rect, title: projectName(norm), color: FRAME_COLOR, path: norm });
-      focusFrame(frameId);
-      addTile(undefined, norm);
+      focusFrame(openProject(normalizeProjectPath(path), point ?? getCanvasCenter(), point !== undefined));
     });
-  }, [openFolderPicker, getCanvasCenter, focusFrame, addTile, createFrame]);
+  }, [openFolderPicker, getCanvasCenter, focusFrame, openProject]);
 
   const canvasOnAddProject = React.useCallback(() => addProjectNear(), [addProjectNear]);
 
@@ -1183,7 +1174,7 @@ const Canvas = () => {
           return;
         }
         const near = getCanvasCenterRef.current();
-        const rect = planProjectFrame({ frames: framesR.current, tiles: tilesR.current, path: repo, near, spacing: currentLayoutSpacing() });
+        const rect = planProjectFrame({ frames: framesR.current, tiles: tilesR.current, path: repo, near, sizing: currentProjectSizing(), spacing: currentLayoutSpacing() });
         const frameId = createFrame({ ...rect, title: projectName(repo), color: FRAME_COLOR, path: repo });
         setNewBoard({ repo, nearTileId: tileId, frameId });
       });
