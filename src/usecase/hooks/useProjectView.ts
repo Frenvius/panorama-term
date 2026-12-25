@@ -14,7 +14,9 @@ import { getPref, setPref } from '~/usecase/util/prefs';
 import { createId } from '~/usecase/util/id';
 import { getTabScope, subscribeTabScope } from '~/usecase/util/tabScope';
 import { touchTile } from '~/usecase/util/tileRecency';
+import { termMetrics } from '~/usecase/util/fonts';
 import { placeTileInFrame } from '~/usecase/util/frameLayout';
+import { currentProjectSizing } from '~/usecase/util/newProjectSetting';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { showToast } from '~/usecase/util/toasts';
 import {
@@ -22,6 +24,7 @@ import {
   reorderFramesByPaths,
   applyDeleteProject,
   applySetProjectFolder,
+  fitTermInFrame,
   ensureProjectFrame,
   deriveProjects
 } from '~/usecase/util/projects';
@@ -341,6 +344,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
       frames: framesRef.current,
       tiles: tilesRef.current,
       path: norm,
+      sizing: currentProjectSizing(),
       spacing: currentLayoutSpacing()
     });
     if (created) {
@@ -402,7 +406,10 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
         const id = createId();
         spawnedTileId = id;
         const prevTiles = tilesRef.current;
-        const slot = projectSlot(norm, TILE_WIDTH, TILE_HEIGHT);
+        const frame = findProjectFrame(framesRef.current, norm);
+        const base = { width: TILE_WIDTH, height: TILE_HEIGHT };
+        const size = frame ? fitTermInFrame({ size: base, frame, spacing: currentLayoutSpacing(), cellW: termMetrics.cellW }) : base;
+        const slot = projectSlot(norm, size.width, size.height);
         const zIndex = prevTiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
         const newTile: Tile = {
           id,
@@ -412,8 +419,7 @@ export const useProjectView = ({ seed, latestSeed, onPersist }: UseProjectViewAr
           autoTitle: norm,
           x: slot.x,
           y: slot.y,
-          width: TILE_WIDTH,
-          height: TILE_HEIGHT,
+          ...size,
           zIndex
         };
         const nextTiles = [...prevTiles, newTile];

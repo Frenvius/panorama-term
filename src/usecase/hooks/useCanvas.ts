@@ -32,10 +32,11 @@ import { NOTE_DEFAULT_COLOR } from '~/usecase/util/note';
 import { toStored, toRuntime, type RuntimeCanvas } from '~/usecase/util/spaceCanvas';
 import { shouldPersist, listenPointerInteraction } from '~/usecase/util/storeSync';
 import { planFrameReorder, planCanvasCluster, planCanvasReorder } from '~/usecase/util/reorderLayout';
+import { currentProjectSizing } from '~/usecase/util/newProjectSetting';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
 import { createId } from '~/usecase/util/id';
 import { moveFrameOrder } from '~/usecase/util/projectOrder';
-import { deriveProjects, applyDeleteProject, reorderFramesByPaths } from '~/usecase/util/projects';
+import { deriveProjects, applyDeleteProject, openProjectWithTile, reorderFramesByPaths } from '~/usecase/util/projects';
 import { projectName, projectRootPath, tileMatchesProject } from '~/usecase/util/projectLayout';
 import { endTasks, getTasksOpen, placeTasksTile } from '~/usecase/util/bgTasks';
 import {
@@ -367,6 +368,11 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     });
   }, [cellW]);
 
+  const nextTermSize = React.useCallback((current: Tile[]): { width: number; height: number } => {
+    const last = lastTermSize.current ?? [...current].reverse().find((t) => t.type === 'term');
+    return snapTermSize(last?.width ?? TILE_WIDTH, last?.height ?? TILE_HEIGHT, termMetrics.cellW);
+  }, []);
+
   const placeTerm = React.useCallback((seed: Pick<Tile, 'id' | 'cwd' | 'orchWorker'>, at?: { x: number; y: number }) => {
     setView((v) => {
       const p = at ?? mouseRef.current;
@@ -374,8 +380,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
       const cy = p ? p.y : ((window.innerHeight - TOOLBAR_HEIGHT) / 2 - v.y) / v.k;
       setTiles((prev) => {
         if (prev.some((tile) => tile.id === seed.id)) return prev;
-        const last = lastTermSize.current ?? [...prev].reverse().find((t) => t.type === 'term');
-        const { width, height } = snapTermSize(last?.width ?? TILE_WIDTH, last?.height ?? TILE_HEIGHT, termMetrics.cellW);
+        const { width, height } = nextTermSize(prev);
         return [
           ...prev,
           {
@@ -391,12 +396,32 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
       });
       return v;
     });
-  }, []);
+  }, [nextTermSize]);
 
   const addTile = React.useCallback(
     (at?: { x: number; y: number }, cwd?: string) => placeTerm({ id: createId(), ...(cwd ? { cwd } : {}) }, at),
     [placeTerm]
   );
+
+  // Refs are updated right away so focusFrame can find the new frame before the next render.
+  const openProject = React.useCallback((path: string, near: { x: number; y: number }, nearestSide = false): string => {
+    const next = openProjectWithTile({
+      path,
+      near,
+      nearestSide,
+      cellW: termMetrics.cellW,
+      sizing: currentProjectSizing(),
+      tiles: tilesRef.current,
+      frames: framesRef.current,
+      spacing: currentLayoutSpacing(),
+      tile: { id: createId(), type: 'term', cwd: path, ...nextTermSize(tilesRef.current) }
+    });
+    tilesRef.current = next.tiles;
+    framesRef.current = next.frames;
+    setTiles(next.tiles);
+    setFrames(next.frames);
+    return next.frameId;
+  }, [nextTermSize]);
 
   const placeGroupedTerm = React.useCallback(
     (id: string, cwd: string, group: { id: string; title: string }, orchWorker?: boolean) => {
@@ -1329,6 +1354,7 @@ export const useCanvas = ({ seed, latestSeed, spaceId, onPersist }: UseCanvasArg
     gridRef,
     onWheel,
     addTile,
+    openProject,
     openRemoteTile,
     addCode,
     addEditor,

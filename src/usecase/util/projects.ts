@@ -2,11 +2,12 @@ import type { Spacing } from '~/usecase/util/reorderLayout';
 import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
 import type { Tile, Frame, CanvasState } from '~/domain/interfaces/canvas.interface';
 
-import { frameOf } from '~/usecase/util/frame';
+import { frameOf, withFramePatched } from '~/usecase/util/frame';
 import { dominantProject } from '~/usecase/util/projectGroups';
 import { createId as defaultCreateId } from '~/usecase/util/id';
-import { findFreeRect, planGroupFrame } from '~/usecase/util/frameLayout';
-import { FRAME_WIDTH, FRAME_HEIGHT, FRAME_COLOR } from '~/usecase/util/constants';
+import { findFreeRect, planGroupFrame, placeTileInFrame, growFrameDownPushingBelow } from '~/usecase/util/frameLayout';
+import { fitTermSize } from '~/usecase/util/termGrid';
+import { FRAME_WIDTH, FRAME_HEIGHT, FRAME_COLOR, FRAME_BAR_SPACE } from '~/usecase/util/constants';
 import {
   DEFAULT_PROJECT,
   projectName,
@@ -90,11 +91,64 @@ export const deriveProjects = (frames: Frame[], tiles: Tile[]): string[] => {
   return result;
 };
 
+export interface ProjectSizing {
+  width: number;
+  height: number;
+  match: boolean;
+}
+
+const PROJECT_GAP = 16;
+
+const nearestFirst = (frames: Frame[], near: { x: number; y: number }): Frame[] => {
+  const distance = (f: Frame): number => Math.hypot(f.x + f.width / 2 - near.x, f.y + f.height / 2 - near.y);
+  return [...frames].sort((a, b) => distance(a) - distance(b));
+};
+
+// the title bar hangs above the frame, so it takes part in collisions
+const withTitleBar = <T extends { y: number; height: number }>(rect: T): T => ({
+  ...rect,
+  y: rect.y - FRAME_BAR_SPACE,
+  height: rect.height + FRAME_BAR_SPACE
+});
+
+const newProjectSize = (projects: Frame[], frames: Frame[], tiles: Tile[], sizing: ProjectSizing): { width: number; height: number } => {
+  // an empty project was never laid out, so its size is not a pattern to follow
+  const model = sizing.match ? projects.find((f) => tiles.some((t) => frameOf(frames, t)?.id === f.id)) : undefined;
+  return { width: model?.width ?? sizing.width, height: model?.height ?? sizing.height };
+};
+
+const besideProject = (
+  projects: Frame[],
+  obstacles: { x: number; y: number; width: number; height: number }[],
+  size: { width: number; height: number },
+  gap: number,
+  toward?: { x: number; y: number }
+): { x: number; y: number } | null => {
+  const gapY = gap + FRAME_BAR_SPACE;
+  const distance = (spot: { x: number; y: number }, to: { x: number; y: number }): number =>
+    Math.hypot(spot.x + size.width / 2 - to.x, spot.y + size.height / 2 - to.y);
+  for (const f of projects) {
+    const spots = [
+      { x: f.x + f.width + gap, y: f.y },
+      { x: f.x - size.width - gap, y: f.y },
+      { x: f.x, y: f.y + f.height + gapY },
+      { x: f.x, y: f.y - size.height - gapY }
+    ];
+    if (toward) spots.sort((a, b) => distance(a, toward) - distance(b, toward));
+    const free = spots.find((spot) => !obstacles.some((ob) => rectsOverlap(withTitleBar({ ...spot, ...size }), ob)));
+    if (free) return free;
+  }
+  return null;
+};
+
 interface PlanProjectFrameArgs {
   frames: Frame[];
   tiles: Tile[];
   path: string;
   near?: { x: number; y: number };
+  // use the free side closest to `near` instead of trying right first
+  nearestSide?: boolean;
+  sizing?: ProjectSizing;
   spacing: Spacing;
 }
 
@@ -103,6 +157,8 @@ export const planProjectFrame = ({
   tiles,
   path,
   near,
+  nearestSide,
+  sizing,
   spacing
 }: PlanProjectFrameArgs): { x: number; y: number; width: number; height: number } => {
   const pathNorm = projectRootPath(path).toLowerCase();
@@ -123,8 +179,122 @@ export const planProjectFrame = ({
         }
       : near ?? { x: 0, y: 0 };
 
+  if (sizing) {
+    const gap = Math.max(spacing.gap, PROJECT_GAP);
+    const obstacles = [...frames.map(withTitleBar), ...tiles];
+    const projects = nearestFirst(frames.filter((f) => f.path), centroid);
+    const size = newProjectSize(projects, frames, tiles, sizing);
+    const beside = projectTiles.length > 0 ? null : besideProject(projects, obstacles, size, gap, nearestSide ? centroid : undefined);
+    if (beside) return { ...beside, ...size };
+    const free = findFreeRect({ ...withTitleBar({ ...size, y: 0 }), gap, obstacles, near: { x: centroid.x, y: centroid.y - FRAME_BAR_SPACE } });
+    return { x: free.x, y: free.y + FRAME_BAR_SPACE, ...size };
+  }
+
   const { x, y } = findFreeRect({ width: FRAME_WIDTH, height: FRAME_HEIGHT, near: centroid, obstacles: frames });
   return { x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT };
+};
+
+interface FitTermInFrameArgs {
+  cellW: number;
+  spacing: Spacing;
+  size: { width: number; height: number };
+  frame: { width: number; height: number };
+}
+
+export const fitTermInFrame = ({ size, frame, spacing, cellW }: FitTermInFrameArgs): { width: number; height: number } =>
+  fitTermSize(size, { width: frame.width - 2 * spacing.pad, height: frame.height - 2 * spacing.pad }, cellW);
+
+interface MakeRoomArgs {
+  frame: Frame;
+  tiles: Tile[];
+  frames: Frame[];
+  grown: { x: number; y: number; width: number; height: number };
+}
+
+// Grows a frame right and down, shifting whatever is past each edge by the same amount: gaps are kept
+// and tiles travel with the project that holds them.
+const growMakingRoom = ({ frame, grown, tiles, frames }: MakeRoomArgs): { frames: Frame[]; tiles: Tile[] } => {
+  const right = frame.x + frame.width;
+  const bottom = frame.y + frame.height;
+  const dx = grown.x + grown.width - right;
+  const dy = grown.y + grown.height - bottom;
+  const shift = <T extends { x: number; y: number }>(item: T, box: { x: number; y: number }): T => ({
+    ...item,
+    x: item.x + (box.x >= right ? dx : 0),
+    y: item.y + (box.y >= bottom ? dy : 0)
+  });
+  return {
+    frames: frames.map((f) => (f.id === frame.id ? { ...f, ...grown } : shift(f, f))),
+    tiles: tiles.map((t) => {
+      const owner = frameOf(frames, t);
+      return owner?.id === frame.id ? t : shift(t, owner ?? t);
+    })
+  };
+};
+
+interface OpenProjectArgs {
+  path: string;
+  tiles: Tile[];
+  frames: Frame[];
+  spacing: Spacing;
+  cellW: number;
+  nearestSide?: boolean;
+  sizing: ProjectSizing;
+  createId?: () => string;
+  near: { x: number; y: number };
+  tile: Pick<Tile, 'id' | 'type' | 'cwd' | 'width' | 'height'>;
+}
+
+export const openProjectWithTile = ({
+  path,
+  tile,
+  near,
+  tiles,
+  cellW,
+  nearestSide,
+  frames,
+  sizing,
+  spacing,
+  createId = defaultCreateId
+}: OpenProjectArgs): { frames: Frame[]; tiles: Tile[]; frameId: string } => {
+  let size = { width: tile.width, height: tile.height };
+  let frame = findProjectFrame(frames, path);
+  let nextFrames = frames;
+  if (!frame) {
+    const rect = planProjectFrame({ frames, tiles, path, near, nearestSide, sizing, spacing });
+    frame = { ...rect, id: createId(), title: projectName(path), color: FRAME_COLOR, path };
+    nextFrames = [...frames, frame];
+    size = fitTermInFrame({ size, frame, spacing, cellW });
+  }
+  const frameId = frame.id;
+  const target = frame;
+  const obstacles = [
+    ...nextFrames.filter((f) => f.id !== frameId).map(withTitleBar),
+    ...tiles.filter((t) => !frameOf(nextFrames, t))
+  ];
+  const place = () => {
+    const spot = placeTileInFrame({ frame: target, ...size, tiles, frames: nextFrames, spacing });
+    const grown = spot.frame;
+    const covers = grown !== null && obstacles.some((ob) => rectsOverlap(withTitleBar(grown), ob) && !rectsOverlap(withTitleBar(target), ob));
+    return covers ? { ...spot, fitted: false } : spot;
+  };
+  const zIndex = tiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
+
+  let placed = place();
+  if (!placed.fitted && size.width > frame.width - 2 * spacing.pad) {
+    // boxed in: narrow the terminal before pushing the neighbors away
+    const { width } = fitTermInFrame({ size, frame, spacing, cellW });
+    size = { ...size, width };
+    placed = place();
+  }
+  if (placed.fitted) {
+    if (placed.frame) nextFrames = withFramePatched(nextFrames, frameId, placed.frame);
+    return { frameId, frames: nextFrames, tiles: [...tiles, { ...tile, ...size, x: placed.x, y: placed.y, zIndex }] };
+  }
+
+  const plan = growFrameDownPushingBelow({ frame, ...size, tiles, frames: nextFrames, spacing });
+  const room = growMakingRoom({ frame, grown: plan.frame, tiles, frames: nextFrames });
+  return { frameId, frames: room.frames, tiles: [...room.tiles, { ...tile, ...size, x: plan.x, y: plan.y, zIndex }] };
 };
 
 interface EnsureProjectFrameArgs {
@@ -132,6 +302,7 @@ interface EnsureProjectFrameArgs {
   tiles: Tile[];
   path: string;
   spacing: Spacing;
+  sizing?: ProjectSizing;
   createId?: () => string;
 }
 
@@ -139,13 +310,14 @@ export const ensureProjectFrame = ({
   frames,
   tiles,
   path,
+  sizing,
   spacing,
   createId = defaultCreateId
 }: EnsureProjectFrameArgs): { frames: Frame[]; frameId: string; created: boolean } => {
   const existing = findProjectFrame(frames, path);
   if (existing) return { frames, frameId: existing.id, created: false };
 
-  const rect = planProjectFrame({ frames, tiles, path, spacing });
+  const rect = planProjectFrame({ frames, tiles, path, sizing, spacing });
   const id = createId();
   const norm = projectRootPath(path);
   const frame: Frame = {

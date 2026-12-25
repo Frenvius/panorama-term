@@ -31,6 +31,16 @@ export const SNAP_PX = 8;
 
 export const FRAME_WIDTH = 400;
 export const FRAME_HEIGHT = 300;
+export const NEW_PROJECT_SIZING_KEY = 'newProjectSizing';
+export const NEW_PROJECT_WIDTH_KEY = 'newProjectWidth';
+export const NEW_PROJECT_HEIGHT_KEY = 'newProjectHeight';
+// room for a 2x2 grid of default terminals
+export const NEW_PROJECT_WIDTH_DEFAULT = 1400;
+export const NEW_PROJECT_HEIGHT_DEFAULT = 900;
+export const NEW_PROJECT_WIDTH_MIN = 400;
+export const NEW_PROJECT_WIDTH_MAX = 3000;
+export const NEW_PROJECT_HEIGHT_MIN = 300;
+export const NEW_PROJECT_HEIGHT_MAX = 2000;
 export const FRAME_MIN_WIDTH = 120;
 export const FRAME_MIN_HEIGHT = 80;
 export const FRAME_COLOR = '#6b7280';
