@@ -2771,10 +2771,52 @@ fn codex_launch_args(args: &[String]) -> Vec<String> {
     out
 }
 
+// Set for the wrapper codex-launch starts. Seeing it again means a wrapper between this shim and
+// codex ran the first codex on PATH past its own directory, which was this shim.
+const CODEX_LAUNCH_ENV: &str = "PANORAMA_CODEX_LAUNCHING";
+
+// The codex a wrapper meant to reach: the first on PATH that is neither this shim nor the
+// wrapper the shim started.
+fn codex_past_wrappers(path: &std::ffi::OsStr, original: &Path) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd", "codex.bat"] } else { &["codex"] };
+    let shims: Vec<&str> = codex_shim_files().iter().map(|(_, body)| *body).collect();
+    let original = std::fs::canonicalize(original).unwrap_or_else(|_| original.to_path_buf());
+    std::env::split_paths(path)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| {
+            if !candidate.is_file() || !is_launchable(candidate) {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if std::fs::metadata(candidate).map(|m| m.permissions().mode() & 0o111 == 0).unwrap_or(true) {
+                    return false;
+                }
+            }
+            if std::fs::canonicalize(candidate).is_ok_and(|c| c == original) {
+                return false;
+            }
+            !std::fs::read_to_string(candidate).is_ok_and(|body| shims.contains(&body.as_str()))
+        })
+}
+
 fn codex_launch_cmd() {
     let Some(original) = std::env::var_os("PANORAMA_CODEX_ORIGINAL") else { std::process::exit(1) };
     let args: Vec<String> = std::env::args().skip(2).collect();
-    let status = std::process::Command::new(original).args(codex_launch_args(&args)).status();
+    let status = if std::env::var_os(CODEX_LAUNCH_ENV).is_some() {
+        // Running the original again would loop forever, adding the hooks each time
+        // (seen with Omarchy's agent account dispatcher, which skips only its own directory).
+        // The args already went through codex_launch_args on the first pass.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let Some(codex) = codex_past_wrappers(&path, Path::new(&original)) else {
+            eprintln!("codex: command not found");
+            std::process::exit(127);
+        };
+        std::process::Command::new(codex).args(&args).env_remove(CODEX_LAUNCH_ENV).status()
+    } else {
+        std::process::Command::new(original).args(codex_launch_args(&args)).env(CODEX_LAUNCH_ENV, "1").status()
+    };
     std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
 }
 
@@ -6677,7 +6719,7 @@ mod tests {
         codex_shim_files,
         dim, resize_parser, view_shift, AtomicUsize,
         agent_event_body, agent_event_ws_msg, agent_state_ws_msg, decode_osc52, default_status_line, diff_lines, is_claude_event,
-        codex_hook_state, codex_launch_args, history, is_launchable, original_command, merge_agent_state, merge_plugin_dirs, sanitize_event_text, seal_restored_screen, splice_saved_history, status_ws_msg,
+        codex_hook_state, codex_launch_args, codex_past_wrappers, history, is_launchable, original_command, merge_agent_state, merge_plugin_dirs, sanitize_event_text, seal_restored_screen, splice_saved_history, status_ws_msg,
         program_stem, strip_claude_hooks, strip_mod_owned, utf8_valid_len, Arc, AtomicBool, CwdSink, Ordering, Path, RunLog, DA1_RESPONSE, OSC_BG_RESPONSE, OSC_FG_RESPONSE,
         SCROLLBACK_LINES, render_disk_row, DEFAULT_FG,
     };
@@ -6746,6 +6788,30 @@ mod tests {
         let hook = resume.iter().find(|arg| arg.starts_with("hooks.SessionStart=")).unwrap();
         assert!(hook.contains("PANORAMA_CLI") && !hook.contains("runtime"));
         assert_eq!(codex_launch_args(&["exec".into(), "hello".into()]), ["exec", "hello"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_past_wrappers_skips_the_shim_and_the_wrapper_it_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::test_scratch::scratch_path("codex-past-wrappers");
+        let write = |dir: &str, body: &str| {
+            let dir = root.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("codex");
+            std::fs::write(&file, body).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file
+        };
+        let shim_body = codex_shim_files()[0].1;
+        write("shim", shim_body);
+        let wrapper = write("accounts", "#!/bin/sh\nexec dispatcher codex \"$@\"\n");
+        let real = write("real", "#!/bin/sh\necho real\n");
+        let path = std::env::join_paths(["shim", "accounts", "real"].iter().map(|d| root.join(d))).unwrap();
+        assert_eq!(codex_past_wrappers(&path, &wrapper), Some(real));
+
+        let only_wrappers = std::env::join_paths(["shim", "accounts"].iter().map(|d| root.join(d))).unwrap();
+        assert_eq!(codex_past_wrappers(&only_wrappers, &wrapper), None);
     }
 
     #[test]
