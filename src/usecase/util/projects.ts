@@ -275,7 +275,7 @@ export const openProjectWithTile = ({
   const place = () => {
     const spot = placeTileInFrame({ frame: target, ...size, tiles, frames: nextFrames, spacing });
     const grown = spot.frame;
-    const covers = grown !== null && obstacles.some((ob) => rectsOverlap(grown, ob) && !rectsOverlap(target, ob));
+    const covers = grown !== null && obstacles.some((ob) => rectsOverlap(withTitleBar(grown), ob) && !rectsOverlap(withTitleBar(target), ob));
     return covers ? { ...spot, fitted: false } : spot;
   };
   const zIndex = tiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
