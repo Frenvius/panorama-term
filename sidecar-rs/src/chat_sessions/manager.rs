@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
-    AgentSelection, CommitCursor, ContextUsageInfo, ConversationState, DriverError, DriverSession,
+    AgentSelection, CommitCursor, ContextUsageInfo, ConversationState, DriverError, DriverSession, Effort,
     EventStore, ForkSpec, HANDOFF_TOKEN_BUDGET, McpAction, ParkedThread, PermissionDecision, PermissionMode,
     Provider, RequestedTurn, SearchHit, Session, SessionEvent, SessionId, SessionStatus,
     StartRequest, StoredEvent, StoreError, Transition, TurnRequest, TurnSelection, UserInput,
@@ -222,6 +222,12 @@ struct RunningDriver {
     awaiting_turn: bool,
 }
 
+pub struct SelectionPatch {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub keep_fast: bool,
+}
+
 struct PumpArgs {
     session_id: SessionId,
     events_rx: Receiver<SessionEvent>,
@@ -259,6 +265,8 @@ struct State {
     open_checkpoints: HashMap<SessionId, usize>,
     tile_ids: HashMap<SessionId, String>,
     last_notes_contexts: HashMap<SessionId, String>,
+    // Drivers started before a change they can only pick up by restarting.
+    stale_drivers: HashSet<SessionId>,
 }
 
 pub struct ChatSessions {
@@ -304,6 +312,7 @@ impl ChatSessions {
             open_checkpoints: HashMap::new(),
             tile_ids: HashMap::new(),
             last_notes_contexts: HashMap::new(),
+            stale_drivers: HashSet::new(),
         };
         Ok(Arc::new(Self {
             inner: Mutex::new(state),
@@ -948,6 +957,46 @@ impl ChatSessions {
         Ok(())
     }
 
+    // Applies from the next message on, queued ones included; a running turn is left alone.
+    pub fn select(self: &Arc<Self>, session_id: SessionId, patch: SelectionPatch) -> Result<Session, String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = &mut *inner;
+        let session = inner
+            .sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        let before = session.clone();
+        if let Some(model) = patch.model {
+            if session.provider == Provider::Custom {
+                session.account = Some(model.clone());
+            }
+            session.model = Some(model);
+        }
+        session.effort = patch.effort;
+        session.fast = session.fast && patch.keep_fast;
+        let snapshot = session.clone();
+        if snapshot == before {
+            return Ok(snapshot);
+        }
+        let effort_needs_restart = matches!(snapshot.provider, Provider::Claude | Provider::Custom);
+        if snapshot.account != before.account || (effort_needs_restart && snapshot.effort != before.effort) {
+            inner.stale_drivers.insert(session_id);
+        }
+        for queued in inner.turn_queue.get_mut(&session_id).into_iter().flatten() {
+            let QueuedItem::Turn(request) = &mut queued.item else { continue };
+            if request.provider != snapshot.provider {
+                continue;
+            }
+            request.account.clone_from(&snapshot.account);
+            request.selection.model.clone_from(&snapshot.model);
+            request.selection.effort = snapshot.effort;
+            request.selection.fast = snapshot.fast;
+        }
+        self.send_store(StoreCommand::UpdateSession(snapshot.clone()));
+        self.broadcast_session_locked(inner, session_id);
+        Ok(snapshot)
+    }
+
     pub fn start_fresh(self: &Arc<Self>, old: SessionId, tile_id: Option<String>) -> Result<SessionId, String> {
         let new_id = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1169,7 +1218,9 @@ impl ChatSessions {
                 .iter()
                 .any(|thread| thread.provider == request.provider),
         };
+        let stale = state.live && inner.stale_drivers.contains(&session_id);
         match decide_transition(&state, &requested) {
+            Transition::Send if stale => self.restart_and_resume(inner, session_id, request),
             Transition::Send => self.send_with_settings(inner, session_id, request),
             Transition::RestartAndResume => self.restart_and_resume(inner, session_id, request),
             Transition::Handoff | Transition::ResumePreviousProvider => {
@@ -1569,6 +1620,7 @@ impl ChatSessions {
         };
 
         let provider = session.provider;
+        inner.stale_drivers.remove(&session_id);
         let fork = inner.fork_targets.remove(&session_id);
         let mut env = vec![(
             OsString::from("PANORAMA_SESSION_ID"),
@@ -3398,6 +3450,7 @@ mod tests {
             open_checkpoints: HashMap::new(),
             tile_ids: HashMap::new(),
             last_notes_contexts: HashMap::new(),
+            stale_drivers: HashSet::new(),
         }
     }
 
@@ -3533,6 +3586,24 @@ mod tests {
             .unwrap();
         let command = command_rx.recv().unwrap();
         assert!(matches!(command, DriverCommand::Steer(input) if input.text == "steered mid turn"));
+    }
+
+    #[test]
+    fn selecting_an_effort_updates_the_queue_and_marks_the_driver_for_restart() {
+        let (mgr, id, _command_rx) = running_manager("select", SessionStatus::Running);
+        mgr.send(id, turn_request("queued")).unwrap();
+        let patch = |effort| SelectionPatch { model: Some("m2".into()), effort, keep_fast: false };
+
+        mgr.select(id, patch(None)).unwrap();
+        assert!(!mgr.inner.lock().unwrap().stale_drivers.contains(&id));
+
+        let session = mgr.select(id, patch(Some(Effort::Low))).unwrap();
+        assert_eq!((session.model.as_deref(), session.effort), (Some("m2"), Some(Effort::Low)));
+        let inner = mgr.inner.lock().unwrap();
+        assert!(inner.stale_drivers.contains(&id));
+        assert!(inner.drivers.contains_key(&id));
+        let QueuedItem::Turn(request) = &inner.turn_queue[&id][0].item else { panic!("queued turn") };
+        assert_eq!((request.selection.model.as_deref(), request.selection.effort), (Some("m2"), Some(Effort::Low)));
     }
 
     #[test]
@@ -3853,6 +3924,41 @@ mod tests {
         assert!(!releasable(&mgr.inner.lock().unwrap(), id), "a watched driver must stay");
         drop(outcome.rx);
         assert!(releasable(&mgr.inner.lock().unwrap(), id));
+    }
+
+    #[tokio::test]
+    async fn the_turn_after_a_selected_effort_runs_on_a_restarted_driver() {
+        let dir = temp_data_dir("select-restart");
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let (efforts, echo) = (started.clone(), echo_starter(Arc::new(Mutex::new(Vec::new()))));
+        let starter: DriverStarter = Arc::new(move |provider, account, request| {
+            efforts.lock().unwrap().push(request.effort);
+            echo(provider, account, request)
+        });
+        let mgr = ChatSessions::open_with_starter(dir.clone(), starter).unwrap();
+        let outcome = mgr
+            .open(OpenRequest {
+                session_id: None,
+                cwd: dir.join("cwd"),
+                tile_id: None,
+                selection: None,
+                resume: None,
+                after_seq: None,
+            })
+            .unwrap();
+        let id = outcome.session.id;
+        wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&id).then_some(())).await.expect("driver started");
+
+        let patch = SelectionPatch { model: None, effort: Some(Effort::High), keep_fast: true };
+        let session = mgr.select(id, patch).unwrap();
+        let mut request = turn_request("hi");
+        request.account = session.account;
+        request.selection.effort = session.effort;
+        mgr.send(id, request).unwrap();
+
+        wait_for(|| (started.lock().unwrap().len() == 2).then_some(())).await.expect("driver restarted");
+        assert_eq!(*started.lock().unwrap(), [None, Some(Effort::High)]);
+        assert!(!mgr.inner.lock().unwrap().stale_drivers.contains(&id));
     }
 
     #[tokio::test]

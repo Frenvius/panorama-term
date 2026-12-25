@@ -1,4 +1,4 @@
-import type { ChatProvider } from '~/domain/interfaces/chatSession.interface';
+import type { ChatAgentSelection, ChatProvider } from '~/domain/interfaces/chatSession.interface';
 
 export interface MobileDevice {
   id: string;
@@ -41,7 +41,8 @@ export interface TileOpenRequest {
 export type TileChangeRequest =
   | { t: 'tile.rename'; tileId: string; title: string }
   | { t: 'tile.close'; tileId: string }
-  | { t: 'tile.chat'; tileId: string; chatSessionId: string };
+  | { t: 'tile.chat'; tileId: string; chatSessionId: string }
+  | { t: 'tile.selection'; tileId: string; chatSelection: ChatAgentSelection };
 
 export interface MobilePairing {
   uri: string;

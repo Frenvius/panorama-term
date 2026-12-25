@@ -8,6 +8,7 @@ import React from 'react';
 import { getSetting } from '~/adapter/settings/settings.client';
 import { CHAT_COPY_ON_SELECT_KEY } from '~/usecase/util/constants';
 import { writeClipboard } from '~/adapter/clipboard/clipboard.client';
+import { watchTileChanges } from '~/adapter/ui/ui.client';
 import PromptBar from '~/components/commons/PromptBar';
 import { isDraftEmpty } from '~/components/commons/PromptBar/editor';
 import { clearNotify, notifyClaude } from '~/components/commons/Notifications/bridge';
@@ -159,6 +160,16 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
       };
     });
   }, [prefsReady, session]);
+
+  React.useEffect(
+    () =>
+      watchTileChanges((request) => {
+        if (request.t !== 'tile.selection' || request.tileId !== tile.id) return;
+        const { model, effort, fast } = request.chatSelection;
+        changeSelection({ model, effort, fast });
+      }),
+    [tile.id, changeSelection]
+  );
 
   React.useEffect(() => {
     if (restoredPrompt === null) return;

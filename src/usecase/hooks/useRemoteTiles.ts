@@ -65,6 +65,7 @@ export const useRemoteTileChanges = (
   React.useEffect(() => watchTileChanges((request) => {
     if (request.t === 'tile.rename') handlers.current.renameTile(request.tileId, request.title);
     else if (request.t === 'tile.chat') handlers.current.patchTile(request.tileId, chatSessionPatch(request.chatSessionId));
+    else if (request.t === 'tile.selection') handlers.current.patchTile(request.tileId, { chatSelection: request.chatSelection });
     else handlers.current.closeTile(request.tileId);
   }), []);
 };
@@ -81,6 +82,10 @@ export const useRemoteChangesElsewhere = (activeSpaceId: string | null) => {
     }
     if (request.t === 'tile.chat') {
       void spacesService.patchTileElsewhere(request.tileId, chatSessionPatch(request.chatSessionId), active);
+      return;
+    }
+    if (request.t === 'tile.selection') {
+      void spacesService.patchTileElsewhere(request.tileId, { chatSelection: request.chatSelection }, active);
       return;
     }
     void spacesService.removeTileElsewhere(request.tileId, active).then((removed) => {

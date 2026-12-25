@@ -32,6 +32,7 @@ use crate::local_origins::LOCAL_ORIGINS;
 
 mod desktop_routes;
 pub(crate) mod groups;
+mod models;
 mod native_chat;
 mod presence;
 mod prompt;
@@ -1939,7 +1940,7 @@ const METHODS: &[&str] = &[
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "fs.dirs", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
     "agent.attach", "agent.send", "agent.stop", "push.register", "push.prefs", "push.setPrefs", "push.mute",
-    "agent.usage", "agent.history", "accounts.list", "accounts.switch", "accounts.rename",
+    "agent.usage", "agent.history", "agent.models", "agent.select", "accounts.list", "accounts.switch", "accounts.rename",
     "accounts.project", "accounts.setProject",
 ];
 
@@ -1956,6 +1957,18 @@ async fn set_tile_chat_session(tile_id: &str, session_id: &str) -> Result<(), St
     if ui::set_tile_chat_session(tile_id, session_id) {
         return Ok(());
     }
+    patch_canvas_tile(tile_id, |tile| {
+        tile["chatSessionId"] = json!(session_id);
+        if let Some(obj) = tile.as_object_mut() {
+            obj.remove("autoTitle");
+            obj.remove("chatResumeProvider");
+            obj.remove("chatResumeId");
+        }
+    })
+    .await
+}
+
+async fn patch_canvas_tile(tile_id: &str, patch: impl Fn(&mut Value)) -> Result<(), String> {
     let index = crate::service_bridge::call("store_read", json!({"name": "spaces.json"}))
         .await
         .map_err(|_| "open this chat on the desktop first".to_string())?;
@@ -1983,12 +1996,7 @@ async fn set_tile_chat_session(tile_id: &str, session_id: &str) -> Result<(), St
                 if tile["id"].as_str() != Some(tile_id) {
                     continue;
                 }
-                tile["chatSessionId"] = json!(session_id);
-                if let Some(obj) = tile.as_object_mut() {
-                    obj.remove("autoTitle");
-                    obj.remove("chatResumeProvider");
-                    obj.remove("chatResumeId");
-                }
+                patch(tile);
                 break;
             }
         }
@@ -2049,6 +2057,17 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
         }
         "chat.endpoints" => Ok(chat_endpoints()),
         "agent.history" => agent_history(p).await,
+        "agent.models" => {
+            let tile_id = str_param(p, "tileId")?;
+            let chat = native_chat_target(tile_id, subs).await?;
+            models::options(tile_id, chat).await
+        }
+        "agent.select" => {
+            let tile_id = str_param(p, "tileId")?;
+            let chat = native_chat_target(tile_id, subs).await?;
+            models::select(tile_id, chat, p).await?;
+            Ok(json!({}))
+        }
         "tile.rename" => ui::rename_tile(str_param(p, "tileId")?, str_param(p, "title")?),
         "tile.close" => ui::close_tile(str_param(p, "tileId")?),
         "run.list" => run_overview(str_param(p, "tileId")?).await,

@@ -19,7 +19,7 @@ use tokio_tungstenite::WebSocketStream;
 
 pub use manager::{
     ChatSessions, DriverStarter, Frame, OpenOutcome, OpenRequest, PermissionResolution, QueuedPrompt,
-    RevertTarget, WireEvent,
+    RevertTarget, SelectionPatch, WireEvent,
 };
 
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -676,6 +676,16 @@ async fn catalog(query: &str) -> String {
     })
     .await;
     result.unwrap_or_else(|_| json!({ "providers": [] })).to_string()
+}
+
+pub(crate) fn provider_models(provider: Provider) -> Value {
+    let Some(base) = crate::panorama_dir() else { return Value::Null };
+    if provider == Provider::Custom {
+        return custom_entry(&base).unwrap_or(Value::Null);
+    }
+    let profile = manager::provider_agent(provider);
+    crate::orch::model_catalog::prepare(vec![profile.to_string()], base.clone(), false);
+    provider_entry(provider, profile, &base)
 }
 
 fn claude_entry(catalog: crate::orch::model_catalog::ClaudeCatalog, accounts: Vec<Value>) -> Value {

@@ -251,6 +251,11 @@ pub fn set_tile_chat_session(tile_id: &str, session_id: &str) -> bool {
     channel().send(event.to_string()).is_ok()
 }
 
+pub fn set_tile_selection(tile_id: &str, selection: &Value) -> bool {
+    let event = json!({ "t": "tile.selection", "tileId": tile_id, "chatSelection": selection });
+    channel().send(event.to_string()).is_ok()
+}
+
 pub fn close_tile(tile_id: &str) -> Result<Value, String> {
     forget_tile_session(tile_id);
     let event = json!({ "t": "tile.close", "tileId": tile_id });
