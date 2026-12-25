@@ -204,6 +204,34 @@ interface FitTermInFrameArgs {
 export const fitTermInFrame = ({ size, frame, spacing, cellW }: FitTermInFrameArgs): { width: number; height: number } =>
   fitTermSize(size, { width: frame.width - 2 * spacing.pad, height: frame.height - 2 * spacing.pad }, cellW);
 
+interface MakeRoomArgs {
+  frame: Frame;
+  tiles: Tile[];
+  frames: Frame[];
+  grown: { x: number; y: number; width: number; height: number };
+}
+
+// Grows a frame right and down, shifting whatever is past each edge by the same amount: gaps are kept
+// and tiles travel with the project that holds them.
+const growMakingRoom = ({ frame, grown, tiles, frames }: MakeRoomArgs): { frames: Frame[]; tiles: Tile[] } => {
+  const right = frame.x + frame.width;
+  const bottom = frame.y + frame.height;
+  const dx = grown.x + grown.width - right;
+  const dy = grown.y + grown.height - bottom;
+  const shift = <T extends { x: number; y: number }>(item: T, box: { x: number; y: number }): T => ({
+    ...item,
+    x: item.x + (box.x >= right ? dx : 0),
+    y: item.y + (box.y >= bottom ? dy : 0)
+  });
+  return {
+    frames: frames.map((f) => (f.id === frame.id ? { ...f, ...grown } : shift(f, f))),
+    tiles: tiles.map((t) => {
+      const owner = frameOf(frames, t);
+      return owner?.id === frame.id ? t : shift(t, owner ?? t);
+    })
+  };
+};
+
 interface OpenProjectArgs {
   path: string;
   tiles: Tile[];
@@ -240,12 +268,21 @@ export const openProjectWithTile = ({
   }
   const frameId = frame.id;
   const target = frame;
-  const place = () => placeTileInFrame({ frame: target, ...size, tiles, frames: nextFrames, spacing });
+  const obstacles = [
+    ...nextFrames.filter((f) => f.id !== frameId).map(withTitleBar),
+    ...tiles.filter((t) => !frameOf(nextFrames, t))
+  ];
+  const place = () => {
+    const spot = placeTileInFrame({ frame: target, ...size, tiles, frames: nextFrames, spacing });
+    const grown = spot.frame;
+    const covers = grown !== null && obstacles.some((ob) => rectsOverlap(grown, ob) && !rectsOverlap(target, ob));
+    return covers ? { ...spot, fitted: false } : spot;
+  };
   const zIndex = tiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
 
   let placed = place();
   if (!placed.fitted && size.width > frame.width - 2 * spacing.pad) {
-    // boxed in: the fallback only pushes what is below, so the frame must not get wider
+    // boxed in: narrow the terminal before pushing the neighbors away
     const { width } = fitTermInFrame({ size, frame, spacing, cellW });
     size = { ...size, width };
     placed = place();
@@ -256,12 +293,8 @@ export const openProjectWithTile = ({
   }
 
   const plan = growFrameDownPushingBelow({ frame, ...size, tiles, frames: nextFrames, spacing });
-  const moves = new Map([...plan.frameMoves, ...plan.tileMoves].map(({ id, x, y }) => [id, { x, y }]));
-  return {
-    frameId,
-    frames: nextFrames.map((f) => (f.id === frameId ? { ...f, ...plan.frame } : { ...f, ...moves.get(f.id) })),
-    tiles: [...tiles.map((t) => ({ ...t, ...moves.get(t.id) })), { ...tile, ...size, x: plan.x, y: plan.y, zIndex }]
-  };
+  const room = growMakingRoom({ frame, grown: plan.frame, tiles, frames: nextFrames });
+  return { frameId, frames: room.frames, tiles: [...room.tiles, { ...tile, ...size, x: plan.x, y: plan.y, zIndex }] };
 };
 
 interface EnsureProjectFrameArgs {

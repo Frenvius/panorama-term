@@ -339,3 +339,64 @@ test('a first terminal fitted to a new fixed-size project does not grow it', () 
   expect(placed.fitted).toBe(true);
   expect(placed.frame).toBeNull();
 });
+
+const titled = (f: Frame): Frame => ({ ...f, y: f.y - 28, height: f.height + 28 });
+
+test('openProjectWithTile pushes the project on the right when the narrowest terminal does not fit', () => {
+  const frames = [makeFrame('f1', { path: '/work/b', width: 160 }), makeFrame('right', { path: '/work/a', x: 180 })];
+  const inRight = makeTile('t1', { x: 200, y: 20, width: 300, height: 200 });
+  const result = openProjectWithTile({ ...openArgs, frames, tiles: [inRight] });
+  const frame = result.frames.find((f) => f.id === 'f1')!;
+  const right = result.frames.find((f) => f.id === 'right')!;
+  expect(contains(frame, result.tiles.find((t) => t.id === 'new')!)).toBe(true);
+  expect(overlaps(frame, right)).toBe(false);
+  expect(contains(right, result.tiles.find((t) => t.id === 't1')!)).toBe(true);
+});
+
+test('openProjectWithTile does not grow a project over the title bar below it', () => {
+  const frames = [makeFrame('f1', { path: '/work/b' }), makeFrame('right', { x: 420 }), makeFrame('below', { y: 455 })];
+  const result = openProjectWithTile({ ...openArgs, frames, tiles: [] });
+  expect(overlaps(result.frames.find((f) => f.id === 'f1')!, titled(result.frames.find((f) => f.id === 'below')!))).toBe(false);
+});
+
+test('openProjectWithTile never creates overlaps in random layouts', () => {
+  let seed = 7;
+  const rand = (min: number, max: number): number => {
+    seed = (seed * 48271) % 2147483647;
+    return min + (seed % (max - min + 1));
+  };
+  for (let round = 0; round < 1500; round++) {
+    const frames: Frame[] = [];
+    const tiles: Tile[] = [];
+    const isFree = (box: Frame): boolean => !frames.some((f) => overlaps(titled(box), titled(f))) && !tiles.some((t) => overlaps(titled(box), t));
+    for (let i = 0; i < 9; i++) {
+      const box = makeFrame(`f${i}`, { path: `/work/${i}`, x: rand(-900, 900), y: rand(-900, 900), width: rand(120, 700), height: rand(80, 700) });
+      if (!isFree(box)) continue;
+      if (rand(0, 3) === 0) {
+        tiles.push(makeTile(`loose${i}`, { x: box.x, y: box.y, width: Math.max(200, box.width), height: box.height }));
+        if (frames.some((f) => overlaps(titled(f), tiles[tiles.length - 1]!)) || tiles.slice(0, -1).some((t) => overlaps(box, t) || overlaps({ ...box, width: Math.max(200, box.width) }, t))) tiles.pop();
+        continue;
+      }
+      frames.push(box);
+      if (box.width >= 240 && box.height >= 160) tiles.push(makeTile(`in${i}`, { x: box.x + 20, y: box.y + 20, width: box.width - 40, height: box.height - 40 }));
+    }
+    const path = round % 4 === 0 || !frames.length ? '/work/new' : frames[0]!.path!;
+    const home = new Map(tiles.map((t) => [t.id, frames.find((f) => contains(f, t))?.id]));
+    const result = openProjectWithTile({ ...openArgs, path, frames, tiles, createId: () => 'created' });
+    const opened = result.frames.find((f) => f.id === result.frameId)!;
+    const label = `round ${round}`;
+    // the name tag sits on the left, so a frame that grew keeps the tag it had
+    const parts = (f: Frame): Frame[] => [f, { ...f, y: f.y - 28, height: 28, width: frames.find((b) => b.id === f.id)?.width ?? f.width }];
+    if (!contains(opened, result.tiles.find((t) => t.id === 'new')!)) throw new Error(`${label}: terminal outside`);
+    result.frames.forEach((a, i) => result.frames.slice(i + 1).forEach((b) => {
+      if (parts(a).some((p) => parts(b).some((q) => overlaps(p, q)))) throw new Error(`${label}: ${a.id} over ${b.id}`);
+    }));
+    result.tiles.forEach((t, i) => {
+      const owner = t.id === 'new' ? opened.id : home.get(t.id);
+      const frame = result.frames.find((f) => f.id === owner);
+      if (frame && !contains(frame, t)) throw new Error(`${label}: ${t.id} left ${frame.id}`);
+      if (result.frames.some((f) => f.id !== owner && parts(f).some((p) => overlaps(p, t)))) throw new Error(`${label}: ${t.id} under another project`);
+      if (result.tiles.slice(i + 1).some((other) => overlaps({ ...opened, ...t } as Frame, other))) throw new Error(`${label}: ${t.id} over a tile`);
+    });
+  }
+});
