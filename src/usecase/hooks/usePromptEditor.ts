@@ -7,7 +7,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getPref, removePref, setPref } from '~/usecase/util/prefs';
 import { errorText, showToast } from '~/usecase/util/toasts';
 import { readFileBytes } from '~/adapter/fs/fs.client';
-import { writeTempImage } from '~/adapter/clipboard/clipboard.client';
+import { readClipboardImages, writeTempImage } from '~/adapter/clipboard/clipboard.client';
 import { detectSuggestTrigger } from '~/components/commons/PromptBar/suggestMatch';
 import { DOUBLE_ESC_MS } from '~/components/commons/PromptBar/constants';
 import {
@@ -388,7 +388,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
   };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLDivElement>) => {
-    const blobs = clipboardImages(e);
+    const pasted = clipboardImages(e);
     const fallback = (e.clipboardData?.getData('text/plain') ?? '').trim();
     e.preventDefault();
 
@@ -401,6 +401,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
       return r.cloneRange();
     })();
 
+    const blobs = pasted.length > 0 || fallback ? pasted : await readClipboardImages();
     const paths: string[] = [];
     for (const blob of blobs) {
       try {
