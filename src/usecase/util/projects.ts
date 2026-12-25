@@ -104,6 +104,13 @@ const nearestFirst = (frames: Frame[], near: { x: number; y: number }): Frame[] 
   return [...frames].sort((a, b) => distance(a) - distance(b));
 };
 
+// the title bar hangs above the frame, so it takes part in collisions
+const withTitleBar = <T extends { y: number; height: number }>(rect: T): T => ({
+  ...rect,
+  y: rect.y - FRAME_BAR_SPACE,
+  height: rect.height + FRAME_BAR_SPACE
+});
+
 const newProjectSize = (projects: Frame[], frames: Frame[], tiles: Tile[], sizing: ProjectSizing): { width: number; height: number } => {
   // an empty project was never laid out, so its size is not a pattern to follow
   const model = sizing.match ? projects.find((f) => tiles.some((t) => frameOf(frames, t)?.id === f.id)) : undefined;
@@ -128,7 +135,7 @@ const besideProject = (
       { x: f.x, y: f.y - size.height - gapY }
     ];
     if (toward) spots.sort((a, b) => distance(a, toward) - distance(b, toward));
-    const free = spots.find((spot) => !obstacles.some((ob) => rectsOverlap({ ...spot, ...size }, ob)));
+    const free = spots.find((spot) => !obstacles.some((ob) => rectsOverlap(withTitleBar({ ...spot, ...size }), ob)));
     if (free) return free;
   }
   return null;
@@ -174,16 +181,28 @@ export const planProjectFrame = ({
 
   if (sizing) {
     const gap = Math.max(spacing.gap, PROJECT_GAP);
-    const obstacles = [...frames, ...tiles];
+    const obstacles = [...frames.map(withTitleBar), ...tiles];
     const projects = nearestFirst(frames.filter((f) => f.path), centroid);
     const size = newProjectSize(projects, frames, tiles, sizing);
     const beside = projectTiles.length > 0 ? null : besideProject(projects, obstacles, size, gap, nearestSide ? centroid : undefined);
-    return { ...(beside ?? findFreeRect({ ...size, gap, obstacles, near: centroid })), ...size };
+    if (beside) return { ...beside, ...size };
+    const free = findFreeRect({ ...withTitleBar({ ...size, y: 0 }), gap, obstacles, near: { x: centroid.x, y: centroid.y - FRAME_BAR_SPACE } });
+    return { x: free.x, y: free.y + FRAME_BAR_SPACE, ...size };
   }
 
   const { x, y } = findFreeRect({ width: FRAME_WIDTH, height: FRAME_HEIGHT, near: centroid, obstacles: frames });
   return { x, y, width: FRAME_WIDTH, height: FRAME_HEIGHT };
 };
+
+interface FitTermInFrameArgs {
+  cellW: number;
+  spacing: Spacing;
+  size: { width: number; height: number };
+  frame: { width: number; height: number };
+}
+
+export const fitTermInFrame = ({ size, frame, spacing, cellW }: FitTermInFrameArgs): { width: number; height: number } =>
+  fitTermSize(size, { width: frame.width - 2 * spacing.pad, height: frame.height - 2 * spacing.pad }, cellW);
 
 interface OpenProjectArgs {
   path: string;
@@ -217,19 +236,26 @@ export const openProjectWithTile = ({
     const rect = planProjectFrame({ frames, tiles, path, near, nearestSide, sizing, spacing });
     frame = { ...rect, id: createId(), title: projectName(path), color: FRAME_COLOR, path };
     nextFrames = [...frames, frame];
-    size = fitTermSize(size, { width: rect.width - 2 * spacing.pad, height: rect.height - 2 * spacing.pad }, cellW);
+    size = fitTermInFrame({ size, frame, spacing, cellW });
   }
   const frameId = frame.id;
-  const args = { frame, ...size, tiles, frames: nextFrames, spacing };
+  const target = frame;
+  const place = () => placeTileInFrame({ frame: target, ...size, tiles, frames: nextFrames, spacing });
   const zIndex = tiles.reduce((m, t) => Math.max(m, t.zIndex), 0) + 1;
 
-  const placed = placeTileInFrame(args);
+  let placed = place();
+  if (!placed.fitted && size.width > frame.width - 2 * spacing.pad) {
+    // boxed in: the fallback only pushes what is below, so the frame must not get wider
+    const { width } = fitTermInFrame({ size, frame, spacing, cellW });
+    size = { ...size, width };
+    placed = place();
+  }
   if (placed.fitted) {
     if (placed.frame) nextFrames = withFramePatched(nextFrames, frameId, placed.frame);
     return { frameId, frames: nextFrames, tiles: [...tiles, { ...tile, ...size, x: placed.x, y: placed.y, zIndex }] };
   }
 
-  const plan = growFrameDownPushingBelow(args);
+  const plan = growFrameDownPushingBelow({ frame, ...size, tiles, frames: nextFrames, spacing });
   const moves = new Map([...plan.frameMoves, ...plan.tileMoves].map(({ id, x, y }) => [id, { x, y }]));
   return {
     frameId,

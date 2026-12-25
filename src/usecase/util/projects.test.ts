@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { Frame, Tile } from '~/domain/interfaces/canvas.interface';
 
 import { layoutSpacing } from '~/usecase/util/reorderLayout';
+import { placeTileInFrame } from '~/usecase/util/frameLayout';
 import { tileInFrame } from '~/usecase/util/frame';
 import {
   projectPaths,
@@ -10,6 +11,7 @@ import {
   deriveProjects,
   planProjectFrame,
   sharedProjectPath,
+  fitTermInFrame,
   ensureProjectFrame,
   openProjectWithTile,
   migrateProjectFrames,
@@ -310,4 +312,30 @@ test('openProjectWithTile adds the terminal to an existing project frame, even b
   expect(result.frames).toHaveLength(3);
   expect(tileInFrame(frame, result.tiles.find((t) => t.id === 'new')!)).toBe(true);
   expect(overlaps(frame, result.frames.find((f) => f.id === 'below')!)).toBe(false);
+});
+
+test('openProjectWithTile narrows the terminal instead of growing over the project on the right', () => {
+  const frames = [makeFrame('f1', { path: '/work/b' }), makeFrame('right', { path: '/work/a', x: 420 })];
+  const result = openProjectWithTile({ ...openArgs, frames, tiles: [] });
+  const frame = result.frames.find((f) => f.id === 'f1')!;
+  expect(frame.width).toBe(400);
+  expect(contains(frame, result.tiles[0]!)).toBe(true);
+  expect(overlaps(frame, result.frames.find((f) => f.id === 'right')!)).toBe(false);
+});
+
+test('openProjectWithTile keeps the title bar clear of loose tiles', () => {
+  const used = makeFrame('f1', { path: '/work/a', width: 1400, height: 900 });
+  const inside = makeTile('in', { x: 20, y: 20 });
+  const above = makeTile('above', { x: 1500, y: -301, height: 300 });
+  const { frames } = openProjectWithTile({ ...openArgs, frames: [used], tiles: [inside, above] });
+  const frame = frames[1]!;
+  expect(overlaps({ ...frame, y: frame.y - 28, height: frame.height + 28 }, above)).toBe(false);
+});
+
+test('a first terminal fitted to a new fixed-size project does not grow it', () => {
+  const { frames } = ensureProjectFrame({ frames: [], tiles: [], path: '/work/b', spacing, sizing: { match: false, width: 400, height: 300 } });
+  const size = fitTermInFrame({ size: { width: 640, height: 400 }, frame: frames[0]!, spacing, cellW: 8 });
+  const placed = placeTileInFrame({ frame: frames[0]!, frames, tiles: [], spacing, ...size });
+  expect(placed.fitted).toBe(true);
+  expect(placed.frame).toBeNull();
 });
