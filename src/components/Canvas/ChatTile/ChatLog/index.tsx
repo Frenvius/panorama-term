@@ -1,4 +1,4 @@
-import type { VirtualItem } from '@tanstack/react-virtual';
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
 import type { DisplayItem } from './displayItems';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { ChatPermissionMode } from '~/domain/interfaces/chatSession.interface';
@@ -38,6 +38,12 @@ const ESTIMATED_ITEM_HEIGHT = 40;
 const LIST_TOP_OFFSET = 8;
 const ACTIVE_PROMPT_OFFSET = 48;
 const STICKY_PROMPT_SPACE = 32;
+
+// By default a row that grows again above the view while scrolling up is not compensated, which makes the log jump.
+const keepViewStill = (item: VirtualItem, _delta: number, { scrollOffset, itemSizeCache }: Virtualizer<HTMLDivElement, HTMLElement>) => {
+  const offset = scrollOffset ?? 0;
+  return itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
+};
 
 const fitsViewport = (el: HTMLElement) => el.scrollHeight - el.clientHeight <= TAIL_THRESHOLD;
 
@@ -121,6 +127,8 @@ const ChatLog = ({ chat, find, findActions, focusRowId, onToggleExpand, onSelect
     overscan: OVERSCAN,
     scrollPaddingStart: appearance === 'chat' ? LIST_TOP_OFFSET : STICKY_PROMPT_SPACE
   });
+
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = keepViewStill;
 
   const virtualItems = virtualizer.getVirtualItems();
 

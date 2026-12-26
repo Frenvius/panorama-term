@@ -31,7 +31,7 @@ const SentFileItem = ({ file }: SentFileItemProps) => {
         <span className={styles.name}>{file.name}</span>
         <ChevronRight size={12} />
       </button>
-      {src && <ChatImage src={src} alt={file.name} className={styles.thumbnail} />}
+      {file.image && <ChatImage src={src} alt={file.name} sizeKey={file.path} className={styles.thumbnail} />}
     </div>
   );
 };

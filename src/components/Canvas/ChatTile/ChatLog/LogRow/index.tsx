@@ -67,7 +67,7 @@ const createSlots = (cwd: string): MarkdownSlots => ({
   image: (src, alt, key) => {
     const local = resolveLocalTarget(src, cwd, true);
     if (local) return <LocalImage key={key} path={local.path} alt={alt} />;
-    return <ChatImage key={key} src={src} alt={alt} className={styles.mdImage} />;
+    return <ChatImage key={key} src={src} alt={alt} sizeKey={src} className={styles.mdImage} />;
   },
   link: (href, children, key) => {
     const local = resolveLocalTarget(href, cwd, false);

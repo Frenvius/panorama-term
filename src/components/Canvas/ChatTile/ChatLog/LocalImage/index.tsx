@@ -11,8 +11,16 @@ interface LocalImageProps {
 const LocalImage = ({ path, alt }: LocalImageProps) => {
   const src = useFileObjectUrl(path, !isRemote());
 
-  if (!src) return <span className={styles.missing}>{alt}</span>;
-  return <ChatImage src={src} alt={alt} title={path} className={styles.image} />;
+  return (
+    <ChatImage
+      src={src}
+      alt={alt}
+      title={path}
+      sizeKey={path}
+      className={styles.image}
+      fallback={<span className={styles.missing}>{alt}</span>}
+    />
+  );
 };
 
 export default LocalImage;
