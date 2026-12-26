@@ -605,6 +605,19 @@ impl ChatSessions {
         self.revert_locked(&mut inner, session_id, turn, target)
     }
 
+    pub fn rewind_to_message(
+        self: &Arc<Self>,
+        session_id: SessionId,
+        seq: u64,
+        target: RevertTarget,
+    ) -> Result<(String, Vec<String>), String> {
+        let rows = self.load_stored_rows_blocking(session_id)?;
+        let (turn, text, images) =
+            prompt_at(&rows, seq).ok_or_else(|| "this message is no longer in the conversation".to_string())?;
+        self.revert(session_id, turn, target)?;
+        Ok((text, images))
+    }
+
     pub fn take_back(self: &Arc<Self>, session_id: SessionId) -> Result<Option<(String, Vec<String>)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.cancel_idle_timer(&mut inner, session_id);
@@ -3154,6 +3167,17 @@ fn fork_turn_count(rows: &[StoredEvent], cut_seq: u64) -> usize {
     turn_count
 }
 
+fn prompt_at(rows: &[StoredEvent], seq: u64) -> Option<(usize, String, Vec<String>)> {
+    rows.iter()
+        .filter_map(|row| match &row.event {
+            SessionEvent::UserMessage { text, images } => Some((row.seq, text, images)),
+            _ => None,
+        })
+        .enumerate()
+        .find(|(_, (row_seq, ..))| *row_seq == seq)
+        .map(|(turn, (_, text, images))| (turn, text.clone(), images.clone()))
+}
+
 fn turn_has_output<'a>(mut events: impl Iterator<Item = &'a SessionEvent>) -> bool {
     events.any(|event| match event {
         SessionEvent::AssistantMessage { text, .. } => !text.trim().is_empty(),
@@ -4200,6 +4224,20 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert!(matches!(&rows[0].event, SessionEvent::UserMessage { text, .. } if text == "first"));
         assert!(matches!(&rows[2].event, SessionEvent::TurnCompleted { .. }));
+    }
+
+    #[test]
+    fn prompt_at_counts_only_user_messages() {
+        let user = |text: &str| SessionEvent::UserMessage { text: text.into(), images: vec![] };
+        let rows = [
+            stored(2, user("first")),
+            stored(3, SessionEvent::TurnStarted),
+            stored(7, user("second")),
+        ];
+        assert_eq!(prompt_at(&rows, 2), Some((0, "first".to_string(), vec![])));
+        assert_eq!(prompt_at(&rows, 7), Some((1, "second".to_string(), vec![])));
+        assert_eq!(prompt_at(&rows, 3), None);
+        assert_eq!(prompt_at(&rows, 9), None);
     }
 
     #[test]

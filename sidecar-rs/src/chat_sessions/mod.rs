@@ -232,6 +232,15 @@ fn parse_permission_mode(value: &str) -> Option<PermissionMode> {
     }
 }
 
+pub(crate) fn parse_revert_target(value: &str) -> Option<RevertTarget> {
+    match value {
+        "files" => Some(RevertTarget::Files),
+        "conversation" => Some(RevertTarget::Conversation),
+        "both" => Some(RevertTarget::Both),
+        _ => None,
+    }
+}
+
 fn parse_decision(value: &str) -> Option<PermissionDecision> {
     match value {
         "allow" => Some(PermissionDecision::Allow),
@@ -514,14 +523,9 @@ pub async fn serve(ws: WebSocketStream<tokio::net::TcpStream>) {
                             send_error(&mut tx, "chat sessions unavailable".to_string()).await;
                             continue;
                         };
-                        let target = match restore.as_str() {
-                            "files" => RevertTarget::Files,
-                            "conversation" => RevertTarget::Conversation,
-                            "both" => RevertTarget::Both,
-                            _ => {
-                                send_error(&mut tx, format!("invalid restore: {restore}")).await;
-                                continue;
-                            }
+                        let Some(target) = parse_revert_target(&restore) else {
+                            send_error(&mut tx, format!("invalid restore: {restore}")).await;
+                            continue;
                         };
                         let result =
                             tokio::task::spawn_blocking(move || mgr.revert(session_id, turn, target))

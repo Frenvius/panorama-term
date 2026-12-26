@@ -1939,7 +1939,7 @@ const METHODS: &[&str] = &[
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "fs.dirs", "term.subscribe",
     "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
-    "agent.attach", "agent.send", "agent.stop", "push.register", "push.prefs", "push.setPrefs", "push.mute",
+    "agent.attach", "agent.send", "agent.stop", "agent.rewind", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "agent.models", "agent.select", "accounts.list", "accounts.switch", "accounts.rename",
     "accounts.project", "accounts.setProject",
 ];
@@ -2279,6 +2279,23 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                 }
             }
             Ok(json!({}))
+        }
+        "agent.rewind" => {
+            let tile_id = str_param(p, "tileId")?;
+            let seq = str_param(p, "itemId")?.parse::<u64>().map_err(|_| "invalid message id".to_string())?;
+            let restore = str_param(p, "restore")?;
+            let target = crate::chat_sessions::parse_revert_target(restore)
+                .ok_or_else(|| format!("invalid restore: {restore}"))?;
+            let session_id = native_chat_target(tile_id, subs)
+                .await?
+                .ok_or_else(|| "rewind is only available in chats".to_string())?;
+            let mgr = crate::chat_sessions::manager()
+                .ok_or_else(|| "chat sessions unavailable".to_string())?;
+            blocking(move || {
+                let (text, images) = mgr.rewind_to_message(session_id, seq, target)?;
+                Ok(json!({ "text": text, "images": images.len() }))
+            })
+            .await
         }
         "push.register" => {
             let token = str_param(p, "token")?;
