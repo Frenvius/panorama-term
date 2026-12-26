@@ -2247,17 +2247,15 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                 if run_slash_command(&mgr, session_id, &text)? {
                     return Ok(json!({}));
                 }
-                let session_list = mgr.list();
-                let session = session_list
-                    .iter()
-                    .find(|s| s.id == session_id)
+                let selection = mgr
+                    .next_selection(session_id)
                     .ok_or_else(|| "open this chat on the desktop first".to_string())?;
                 if images.iter().chain(&files).any(|path| !attach::is_attachment(path)) {
                     return Err("unknown attachment".into());
                 }
                 let text = attach::build_send_text(&text, &files);
-                let request = native_chat::build_turn_request(session, &text, &images);
-                mgr.send(session_id, request)?;
+                let images = images.iter().map(PathBuf::from).collect();
+                mgr.send(session_id, selection.into_turn(text, images))?;
             } else {
                 attach::send(tile_id, &text, &images, &files).await?;
             }

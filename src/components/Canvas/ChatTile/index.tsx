@@ -165,8 +165,8 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
     () =>
       watchTileChanges((request) => {
         if (request.t !== 'tile.selection' || request.tileId !== tile.id) return;
-        const { model, effort, fast } = request.chatSelection;
-        changeSelection({ model, effort, fast });
+        const { provider, model, effort, fast } = request.chatSelection;
+        changeSelection({ provider, model, effort, fast });
       }),
     [tile.id, changeSelection]
   );

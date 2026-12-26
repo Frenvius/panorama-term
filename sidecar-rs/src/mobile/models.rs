@@ -1,8 +1,10 @@
-use chat_session::{Effort, Provider, SessionId};
+use std::path::Path;
+
+use chat_session::{AgentSelection, Effort, PermissionMode, Provider, SessionId};
 use serde_json::{json, Value};
 
-use super::{agent_effort, agent_status, blocking, lookup, patch_canvas_tile, ui};
-use crate::chat_sessions::{manager, provider_models, SelectionPatch};
+use super::{agent_effort, agent_status, lookup, patch_canvas_tile, ui};
+use crate::chat_sessions::{default_account, manager, providers};
 
 const LONG_CONTEXT: &str = "[1m]";
 const OPTIONAL_LONG_CONTEXT: &[&str] = &["claude-opus-4-6", "claude-sonnet-4-6"];
@@ -50,19 +52,25 @@ fn terminal_models(models: Vec<Value>) -> Vec<Value> {
     out
 }
 
+fn models_of(entry: &Value) -> &[Value] {
+    entry["models"].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn entry_for(entries: &[Value], provider: Provider) -> Option<&Value> {
+    entries.iter().find(|entry| entry["provider"] == json!(provider))
+}
+
 struct Options {
-    models: Vec<Value>,
+    providers: Vec<Value>,
+    provider: Provider,
     model: Option<String>,
     effort: Value,
 }
 
-async fn load_models(provider: Provider) -> Result<(Vec<Value>, Option<String>), String> {
-    let mut entry = blocking(move || Ok(provider_models(provider))).await?;
-    let models = match entry["models"].take() {
-        Value::Array(models) => models,
-        _ => Vec::new(),
-    };
-    Ok((models, entry["defaultModel"].as_str().map(str::to_string)))
+impl Options {
+    fn models(&self, provider: Provider) -> &[Value] {
+        entry_for(&self.providers, provider).map_or(&[], models_of)
+    }
 }
 
 async fn terminal_options(tile_id: &str) -> Result<Options, String> {
@@ -70,7 +78,8 @@ async fn terminal_options(tile_id: &str) -> Result<Options, String> {
     if agent["agent"] != "claude" {
         return Err("the model can only be changed on Claude terminals".into());
     }
-    let models = terminal_models(load_models(Provider::Claude).await?.0);
+    let mut entry = entry_for(&providers().await, Provider::Claude).cloned().ok_or("no models found")?;
+    let models = terminal_models(models_of(&entry).to_vec());
     let session = lookup(tile_id).ok_or("tile has exited")?;
     let state = session.agent_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let model = state["model"].as_str().filter(|raw| !raw.is_empty()).map(|raw| {
@@ -78,28 +87,39 @@ async fn terminal_options(tile_id: &str) -> Result<Options, String> {
         let long = state["contextWindow"].as_u64().is_some_and(|window| window >= 1_000_000);
         if long && OPTIONAL_LONG_CONTEXT.contains(&id.as_str()) { format!("{id}{LONG_CONTEXT}") } else { id }
     });
-    Ok(Options { models, model, effort: agent_effort(tile_id) })
+    entry["models"] = Value::Array(models);
+    Ok(Options { providers: vec![entry], provider: Provider::Claude, model, effort: agent_effort(tile_id) })
 }
 
 async fn chat_options(session_id: SessionId) -> Result<Options, String> {
-    let session = manager()
-        .and_then(|mgr| mgr.session(session_id))
+    let next = manager()
+        .and_then(|mgr| mgr.next_selection(session_id))
         .ok_or("open this chat on the desktop first")?;
-    let (models, default_model) = load_models(session.provider).await?;
-    let model = session.model.as_deref().map(|raw| known_id(&models, raw)).or(default_model);
-    Ok(Options { models, model, effort: session.effort.map_or(Value::Null, |effort| json!(effort.as_str())) })
-}
-
-async fn load(tile_id: &str, chat: Option<SessionId>) -> Result<Options, String> {
-    match chat {
-        Some(session_id) => chat_options(session_id).await,
-        None => terminal_options(tile_id).await,
-    }
+    let providers = providers().await;
+    let entry = entry_for(&providers, next.provider).cloned().unwrap_or_default();
+    let default_model = entry["defaultModel"].as_str().map(str::to_string);
+    let model = next.model.as_deref().map(|raw| known_id(models_of(&entry), raw)).or(default_model);
+    Ok(Options { providers, provider: next.provider, model, effort: json!(next.effort) })
 }
 
 pub(super) async fn options(tile_id: &str, chat: Option<SessionId>) -> Result<Value, String> {
-    let options = load(tile_id, chat).await?;
-    Ok(json!({ "models": options.models, "model": options.model, "effort": options.effort }))
+    let options = match chat {
+        Some(session_id) => chat_options(session_id).await?,
+        None => terminal_options(tile_id).await?,
+    };
+    let providers: Vec<Value> = options
+        .providers
+        .iter()
+        .filter(|entry| !models_of(entry).is_empty())
+        .map(|entry| json!({ "provider": entry["provider"], "label": entry["label"], "models": entry["models"] }))
+        .collect();
+    Ok(json!({
+        "models": options.models(options.provider),
+        "providers": providers,
+        "provider": options.provider,
+        "model": options.model,
+        "effort": options.effort,
+    }))
 }
 
 pub(super) async fn select(tile_id: &str, chat: Option<SessionId>, p: &Value) -> Result<(), String> {
@@ -108,8 +128,18 @@ pub(super) async fn select(tile_id: &str, chat: Option<SessionId>, p: &Value) ->
     if model.is_none() && effort.is_none() {
         return Err("missing model or effort".into());
     }
-    let options = load(tile_id, chat).await?;
-    let target = model.or(options.model.as_deref()).and_then(|id| find(&options.models, id));
+    let options = match chat {
+        Some(session_id) => chat_options(session_id).await?,
+        None => terminal_options(tile_id).await?,
+    };
+    let provider = match &p["provider"] {
+        Value::Null => options.provider,
+        raw => serde_json::from_value(raw.clone()).map_err(|_| "unknown provider")?,
+    };
+    if provider != options.provider && model.is_none() {
+        return Err("pick a model of the new provider".into());
+    }
+    let target = model.or(options.model.as_deref()).and_then(|id| find(options.models(provider), id));
     if model.is_some() && target.is_none() {
         return Err("unknown model".into());
     }
@@ -119,31 +149,50 @@ pub(super) async fn select(tile_id: &str, chat: Option<SessionId>, p: &Value) ->
         }
     }
     let Some(session_id) = chat else { return select_in_terminal(tile_id, model, effort) };
-    let kept = effort
+    let mut selection = base_selection(session_id, provider, &options)?;
+    if let Some(model) = model {
+        selection.model = Some(model.to_string());
+        selection.fast = selection.fast && target.is_some_and(|entry| entry["fast"] == true);
+    }
+    selection.effort = effort
         .or(options.effort.as_str())
-        .filter(|level| target.is_none_or(|entry| supports_effort(entry, level)));
-    let patch = SelectionPatch {
-        model: model.map(str::to_string),
-        effort: kept.and_then(Effort::from_str_opt),
-        keep_fast: model.is_none() || target.is_some_and(|entry| entry["fast"] == true),
-    };
-    let session = manager().ok_or("chat sessions unavailable")?.select(session_id, patch)?;
+        .filter(|level| target.is_none_or(|entry| supports_effort(entry, level)))
+        .and_then(Effort::from_str_opt);
+    manager().ok_or("chat sessions unavailable")?.select(session_id, selection.clone())?;
+    save_on_desktop(tile_id, &selection).await;
+    Ok(())
+}
+
+fn base_selection(session_id: SessionId, provider: Provider, options: &Options) -> Result<AgentSelection, String> {
+    let mgr = manager().ok_or("chat sessions unavailable")?;
+    let next = mgr.next_selection(session_id).ok_or("open this chat on the desktop first")?;
+    if next.provider == provider {
+        return Ok(next);
+    }
+    let session = mgr.session(session_id).ok_or("open this chat on the desktop first")?;
+    let account = if session.provider == provider { session.account } else { default_account(provider, Path::new(&session.cwd)) };
+    let modes = entry_for(&options.providers, provider).map(|entry| entry["permissionModes"].clone()).unwrap_or_default();
+    let allowed = modes.as_array().is_some_and(|modes| modes.contains(&json!(next.permission_mode)));
+    let permission_mode = if allowed { next.permission_mode } else { PermissionMode::Ask };
+    Ok(AgentSelection { provider, account, permission_mode, ..next })
+}
+
+async fn save_on_desktop(tile_id: &str, selection: &AgentSelection) {
     let selection = json!({
-        "provider": session.provider,
-        "account": session.account,
-        "model": session.model,
-        "effort": session.effort,
-        "permissionMode": session.permission_mode.unwrap_or(chat_session::PermissionMode::Ask),
-        "fast": session.fast,
+        "provider": selection.provider,
+        "account": selection.account_for_provider(),
+        "model": selection.model,
+        "effort": selection.effort,
+        "permissionMode": selection.permission_mode,
+        "fast": selection.fast,
     });
     if ui::set_tile_selection(tile_id, &selection) {
-        return Ok(());
+        return;
     }
     // The session already has the choice; without a desktop there is no tile to keep in step.
     if let Err(e) = patch_canvas_tile(tile_id, |tile| tile["chatSelection"] = selection.clone()).await {
         eprintln!("[mobile] chat tile {tile_id}: selection not saved on the canvas: {e}");
     }
-    Ok(())
 }
 
 fn select_in_terminal(tile_id: &str, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {

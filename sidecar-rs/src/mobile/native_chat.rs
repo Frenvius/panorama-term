@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use chat_session::{
-    PermissionDecision, PermissionMode, Provider, Question, Session, SessionEvent,
-    SessionId, SessionStatus, StoredEvent, ToolKind, TurnRequest, TurnSelection,
+    PermissionDecision, Provider, Question, Session, SessionEvent,
+    SessionId, SessionStatus, StoredEvent, ToolKind,
 };
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
@@ -190,8 +190,13 @@ fn queue_value(queue: &[QueuedPrompt]) -> Value {
     Value::Array(queue.iter().map(|q| json!({ "id": q.id, "text": q.text })).collect())
 }
 
-fn effort_value(session: &Session) -> Value {
-    session.effort.map(|e| json!(e.as_str())).unwrap_or(Value::Null)
+// A provider picked for the next message shows before the session itself changes.
+fn shown_selection(session: &Session) -> (Value, Value) {
+    let next = manager().and_then(|mgr| mgr.next_selection(session.id)).filter(|next| next.provider != session.provider);
+    match next {
+        Some(next) => (json!(next.model), json!(next.effort)),
+        None => (json!(session.model), json!(session.effort)),
+    }
 }
 
 fn context_value(session: &Session) -> Value {
@@ -361,8 +366,7 @@ pub(super) fn subscribe(
     let status = status_value(&session.status);
     let compacting = derive_compacting(events.iter().map(|se| &se.event));
     let hook = derive_hook(events.iter().map(|se| &se.event));
-    let model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
-    let effort = effort_value(session);
+    let (model, effort) = shown_selection(session);
     let context = context_value(session);
     let queue = queue_value(&outcome.queue);
     let (prompt, pending_permission_id, pending_question_id) =
@@ -446,8 +450,7 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     sub.queue = queue_value(&outcome.queue);
     sub.status = status_value(&outcome.session.status);
     sub.compacting = derive_compacting(outcome.events.iter().map(|se| &se.event));
-    sub.model = outcome.session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
-    sub.effort = effort_value(&outcome.session);
+    (sub.model, sub.effort) = shown_selection(&outcome.session);
     sub.context = context_value(&outcome.session);
     let (prompt, perm_id, quest_id) =
         find_pending_prompt(outcome.events.iter().map(|se| &se.event));
@@ -489,8 +492,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
             sub.queue = queue_value(&queue);
             sub.status = status_value(&session.status);
             sub.compacting = derive_compacting(events.iter().map(|we| &we.event));
-            sub.model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
-            sub.effort = effort_value(&session);
+            (sub.model, sub.effort) = shown_selection(&session);
             sub.context = context_value(&session);
             let (prompt, perm_id, quest_id) =
                 find_pending_prompt(events.iter().map(|we| &we.event));
@@ -594,8 +596,7 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
                 sub.dirty = true;
             }
             let new_status = status_value(&session.status);
-            let new_model = session.model.as_deref().map(|m| json!(m)).unwrap_or(Value::Null);
-            let new_effort = effort_value(&session);
+            let (new_model, new_effort) = shown_selection(&session);
             let new_context = context_value(&session);
             if new_status != sub.status
                 || new_model != sub.model
@@ -661,22 +662,6 @@ pub(super) fn live_body(sub: &NativeChatSub) -> Value {
         "turnId": sub.live_message_id,
         "phase": "text",
     })
-}
-
-pub(super) fn build_turn_request(session: &Session, text: &str, images: &[String]) -> TurnRequest {
-    let image_paths: Vec<std::path::PathBuf> = images.iter().map(PathBuf::from).collect();
-    TurnRequest {
-        text: text.to_string(),
-        images: image_paths,
-        provider: session.provider,
-        account: session.account.clone(),
-        selection: TurnSelection {
-            model: session.model.clone(),
-            effort: session.effort,
-            permission_mode: session.permission_mode.unwrap_or(PermissionMode::Ask),
-            fast: session.fast,
-        },
-    }
 }
 
 pub(super) fn permission_decision(action: &str) -> Result<PermissionDecision, String> {

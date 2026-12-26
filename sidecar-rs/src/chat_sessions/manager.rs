@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chat_session::{
-    AgentSelection, CommitCursor, ContextUsageInfo, ConversationState, DriverError, DriverSession, Effort,
+    AgentSelection, CommitCursor, ContextUsageInfo, ConversationState, DriverError, DriverSession,
     EventStore, ForkSpec, HANDOFF_TOKEN_BUDGET, McpAction, ParkedThread, PermissionDecision, PermissionMode,
     Provider, RequestedTurn, SearchHit, Session, SessionEvent, SessionId, SessionStatus,
     StartRequest, StoredEvent, StoreError, Transition, TurnRequest, TurnSelection, UserInput,
@@ -222,12 +222,6 @@ struct RunningDriver {
     awaiting_turn: bool,
 }
 
-pub struct SelectionPatch {
-    pub model: Option<String>,
-    pub effort: Option<Effort>,
-    pub keep_fast: bool,
-}
-
 struct PumpArgs {
     session_id: SessionId,
     events_rx: Receiver<SessionEvent>,
@@ -267,6 +261,8 @@ struct State {
     last_notes_contexts: HashMap<SessionId, String>,
     // Drivers started before a change they can only pick up by restarting.
     stale_drivers: HashSet<SessionId>,
+    // A provider picked for the next message; the session keeps its own until the handoff runs.
+    next_selections: HashMap<SessionId, AgentSelection>,
 }
 
 pub struct ChatSessions {
@@ -313,6 +309,7 @@ impl ChatSessions {
             tile_ids: HashMap::new(),
             last_notes_contexts: HashMap::new(),
             stale_drivers: HashSet::new(),
+            next_selections: HashMap::new(),
         };
         Ok(Arc::new(Self {
             inner: Mutex::new(state),
@@ -957,44 +954,55 @@ impl ChatSessions {
         Ok(())
     }
 
+    // What the next message runs on: the pending provider pick, or the session's own settings.
+    pub fn next_selection(&self, session_id: SessionId) -> Option<AgentSelection> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Self::next_selection_locked(&inner, session_id)
+    }
+
+    fn next_selection_locked(inner: &State, session_id: SessionId) -> Option<AgentSelection> {
+        let session = inner.sessions.get(&session_id)?;
+        let own = || session_selection(session);
+        Some(inner.next_selections.get(&session_id).cloned().unwrap_or_else(own))
+    }
+
     // Applies from the next message on, queued ones included; a running turn is left alone.
-    pub fn select(self: &Arc<Self>, session_id: SessionId, patch: SelectionPatch) -> Result<Session, String> {
+    pub fn select(self: &Arc<Self>, session_id: SessionId, selection: AgentSelection) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let inner = &mut *inner;
         let session = inner
             .sessions
             .get_mut(&session_id)
             .ok_or_else(|| format!("session not found: {session_id}"))?;
-        let before = session.clone();
-        if let Some(model) = patch.model {
-            if session.provider == Provider::Custom {
-                session.account = Some(model.clone());
-            }
-            session.model = Some(model);
-        }
-        session.effort = patch.effort;
-        session.fast = session.fast && patch.keep_fast;
-        let snapshot = session.clone();
-        if snapshot == before {
-            return Ok(snapshot);
-        }
-        let effort_needs_restart = matches!(snapshot.provider, Provider::Claude | Provider::Custom);
-        if snapshot.account != before.account || (effort_needs_restart && snapshot.effort != before.effort) {
-            inner.stale_drivers.insert(session_id);
-        }
+        let account = selection.account_for_provider();
         for queued in inner.turn_queue.get_mut(&session_id).into_iter().flatten() {
             let QueuedItem::Turn(request) = &mut queued.item else { continue };
-            if request.provider != snapshot.provider {
-                continue;
+            if request.provider != selection.provider {
+                request.provider = selection.provider;
+                request.selection.permission_mode = selection.permission_mode;
             }
-            request.account.clone_from(&snapshot.account);
-            request.selection.model.clone_from(&snapshot.model);
-            request.selection.effort = snapshot.effort;
-            request.selection.fast = snapshot.fast;
+            request.account.clone_from(&account);
+            request.selection.model.clone_from(&selection.model);
+            request.selection.effort = selection.effort;
+            request.selection.fast = selection.fast;
         }
-        self.send_store(StoreCommand::UpdateSession(snapshot.clone()));
+        if session.provider != selection.provider {
+            inner.next_selections.insert(session_id, selection);
+            self.broadcast_session_locked(inner, session_id);
+            return Ok(());
+        }
+        inner.next_selections.remove(&session_id);
+        let effort_needs_restart = matches!(session.provider, Provider::Claude | Provider::Custom);
+        if session.account != account || (effort_needs_restart && session.effort != selection.effort) {
+            inner.stale_drivers.insert(session_id);
+        }
+        session.account = account;
+        session.model = selection.model;
+        session.effort = selection.effort;
+        session.fast = selection.fast;
+        self.send_store(StoreCommand::UpdateSession(session.clone()));
         self.broadcast_session_locked(inner, session_id);
-        Ok(snapshot)
+        Ok(())
     }
 
     pub fn start_fresh(self: &Arc<Self>, old: SessionId, tile_id: Option<String>) -> Result<SessionId, String> {
@@ -1005,19 +1013,20 @@ impl ChatSessions {
                 .get(&old)
                 .cloned()
                 .ok_or_else(|| format!("session not found: {old}"))?;
+            let selection = inner.next_selections.remove(&old).unwrap_or_else(|| session_selection(&old_session));
             let new_id = SessionId::new();
             let session = Session {
                 id: new_id,
-                provider: old_session.provider,
+                provider: selection.provider,
                 cwd: old_session.cwd.clone(),
                 title: String::new(),
                 provider_session_id: None,
-                model: old_session.model.clone(),
-                account: old_session.account.clone(),
-                effort: old_session.effort,
-                permission_mode: old_session.permission_mode,
+                model: selection.model.clone(),
+                account: selection.account_for_provider(),
+                effort: selection.effort,
+                permission_mode: old_session.permission_mode.map(|_| selection.permission_mode),
                 parked_threads: Vec::new(),
-                fast: old_session.fast,
+                fast: selection.fast,
                 commands: Vec::new(),
                 context: None,
                 subagents: Vec::new(),
@@ -1063,6 +1072,8 @@ impl ChatSessions {
         inner.fork_targets.remove(&session_id);
         inner.idle_generations.remove(&session_id);
         inner.open_checkpoints.remove(&session_id);
+        inner.next_selections.remove(&session_id);
+        inner.stale_drivers.remove(&session_id);
         inner.tile_ids.remove(&session_id);
         inner.last_notes_contexts.remove(&session_id);
         self.save_queue(&inner);
@@ -1219,6 +1230,9 @@ impl ChatSessions {
                 .any(|thread| thread.provider == request.provider),
         };
         let stale = state.live && inner.stale_drivers.contains(&session_id);
+        if state.provider == requested.provider {
+            inner.next_selections.remove(&session_id);
+        }
         match decide_transition(&state, &requested) {
             Transition::Send if stale => self.restart_and_resume(inner, session_id, request),
             Transition::Send => self.send_with_settings(inner, session_id, request),
@@ -1505,6 +1519,7 @@ impl ChatSessions {
         session.fast = request.selection.fast;
         let snapshot = session.clone();
         self.send_store(StoreCommand::UpdateSession(snapshot));
+        inner.next_selections.remove(&session_id);
 
         let mut input = request.into_input();
         if let Some(context) = handoff {
@@ -3038,6 +3053,17 @@ fn set_status(session: &mut Session, next: SessionStatus, transition: &mut Event
     transition.metadata_changed = true;
 }
 
+fn session_selection(session: &Session) -> AgentSelection {
+    AgentSelection {
+        provider: session.provider,
+        account: session.account.clone(),
+        model: session.model.clone(),
+        effort: session.effort,
+        permission_mode: session.permission_mode.unwrap_or(PermissionMode::Ask),
+        fast: session.fast,
+    }
+}
+
 fn truncate_title(text: &str) -> String {
     let text = chat_session::strip_image_markers(text);
     let first_line = text
@@ -3204,6 +3230,7 @@ fn queue_take_item(inner: &mut State, session_id: SessionId, id: &str) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chat_session::Effort;
 
     #[test]
     fn take_back_only_while_the_turn_has_no_answer() {
@@ -3451,6 +3478,7 @@ mod tests {
             tile_ids: HashMap::new(),
             last_notes_contexts: HashMap::new(),
             stale_drivers: HashSet::new(),
+            next_selections: HashMap::new(),
         }
     }
 
@@ -3592,18 +3620,84 @@ mod tests {
     fn selecting_an_effort_updates_the_queue_and_marks_the_driver_for_restart() {
         let (mgr, id, _command_rx) = running_manager("select", SessionStatus::Running);
         mgr.send(id, turn_request("queued")).unwrap();
-        let patch = |effort| SelectionPatch { model: Some("m2".into()), effort, keep_fast: false };
+        let picked = |effort| AgentSelection { model: Some("m2".into()), effort, ..mgr.next_selection(id).unwrap() };
 
-        mgr.select(id, patch(None)).unwrap();
+        mgr.select(id, picked(None)).unwrap();
         assert!(!mgr.inner.lock().unwrap().stale_drivers.contains(&id));
 
-        let session = mgr.select(id, patch(Some(Effort::Low))).unwrap();
-        assert_eq!((session.model.as_deref(), session.effort), (Some("m2"), Some(Effort::Low)));
+        mgr.select(id, picked(Some(Effort::Low))).unwrap();
         let inner = mgr.inner.lock().unwrap();
+        let session = &inner.sessions[&id];
+        assert_eq!((session.model.as_deref(), session.effort), (Some("m2"), Some(Effort::Low)));
         assert!(inner.stale_drivers.contains(&id));
         assert!(inner.drivers.contains_key(&id));
         let QueuedItem::Turn(request) = &inner.turn_queue[&id][0].item else { panic!("queued turn") };
         assert_eq!((request.selection.model.as_deref(), request.selection.effort), (Some("m2"), Some(Effort::Low)));
+    }
+
+    #[test]
+    fn selecting_a_provider_waits_for_the_next_message_and_can_be_undone() {
+        let (mgr, id, _command_rx) = running_manager("select-provider", SessionStatus::Running);
+        mgr.send(id, turn_request("queued")).unwrap();
+        let own = mgr.next_selection(id).unwrap();
+        let codex = AgentSelection { provider: Provider::Codex, model: Some("gpt".into()), ..own.clone() };
+
+        mgr.select(id, codex.clone()).unwrap();
+        assert_eq!(mgr.next_selection(id), Some(codex));
+        {
+            let inner = mgr.inner.lock().unwrap();
+            assert_eq!(inner.sessions[&id].provider, Provider::Claude);
+            let QueuedItem::Turn(request) = &inner.turn_queue[&id][0].item else { panic!("queued turn") };
+            assert_eq!(request.provider, Provider::Codex);
+        }
+
+        mgr.select(id, own.clone()).unwrap();
+        assert_eq!(mgr.next_selection(id), Some(own));
+        assert!(mgr.inner.lock().unwrap().next_selections.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_message_after_a_provider_pick_hands_the_conversation_over() {
+        let dir = temp_data_dir("select-handoff");
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (providers, echo) = (started.clone(), echo_starter(sent.clone()));
+        let starter: DriverStarter = Arc::new(move |provider, account, request| {
+            providers.lock().unwrap().push(provider);
+            echo(provider, account, request)
+        });
+        let mgr = ChatSessions::open_with_starter(dir.clone(), starter).unwrap();
+        let outcome = mgr
+            .open(OpenRequest {
+                session_id: None,
+                cwd: dir.join("cwd"),
+                tile_id: None,
+                selection: None,
+                resume: None,
+                after_seq: None,
+            })
+            .unwrap();
+        let id = outcome.session.id;
+        let first = mgr.next_selection(id).unwrap();
+        mgr.send(id, first.clone().into_turn("first question".into(), Vec::new())).unwrap();
+        wait_for(|| {
+            let done = !mgr.busy() && sent.lock().unwrap().len() == 1;
+            (done && mgr.load_stored_blocking(id).unwrap().len() >= 3).then_some(())
+        })
+        .await
+        .expect("first turn finished");
+
+        let codex = AgentSelection { provider: Provider::Codex, model: Some("gpt".into()), ..first };
+        mgr.select(id, codex.clone()).unwrap();
+        mgr.send(id, codex.into_turn("second question".into(), Vec::new())).unwrap();
+        wait_for(|| (sent.lock().unwrap().len() == 2).then_some(())).await.expect("second turn sent");
+
+        assert_eq!(started.lock().unwrap().last(), Some(&Provider::Codex));
+        let last = sent.lock().unwrap()[1].clone();
+        assert!(last.contains("first question") && last.contains("second question"), "{last}");
+        let inner = mgr.inner.lock().unwrap();
+        assert_eq!(inner.sessions[&id].provider, Provider::Codex);
+        assert!(inner.next_selections.is_empty());
     }
 
     #[test]
@@ -3949,12 +4043,9 @@ mod tests {
         let id = outcome.session.id;
         wait_for(|| mgr.inner.lock().unwrap().drivers.contains_key(&id).then_some(())).await.expect("driver started");
 
-        let patch = SelectionPatch { model: None, effort: Some(Effort::High), keep_fast: true };
-        let session = mgr.select(id, patch).unwrap();
-        let mut request = turn_request("hi");
-        request.account = session.account;
-        request.selection.effort = session.effort;
-        mgr.send(id, request).unwrap();
+        let selection = AgentSelection { effort: Some(Effort::High), ..mgr.next_selection(id).unwrap() };
+        mgr.select(id, selection.clone()).unwrap();
+        mgr.send(id, selection.into_turn("hi".into(), Vec::new())).unwrap();
 
         wait_for(|| (started.lock().unwrap().len() == 2).then_some(())).await.expect("driver restarted");
         assert_eq!(*started.lock().unwrap(), [None, Some(Effort::High)]);
