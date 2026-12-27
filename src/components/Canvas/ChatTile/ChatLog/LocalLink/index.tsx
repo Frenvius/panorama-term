@@ -17,7 +17,7 @@ const LocalLink = ({ path, children }: LocalLinkProps) => {
   };
 
   return (
-    <a href="#" title={path} aria-disabled={remote} onClick={reveal}>
+    <a href="#" title={path} data-local-path={path} aria-disabled={remote} onClick={reveal}>
       {children}
     </a>
   );

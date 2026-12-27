@@ -817,6 +817,34 @@ fn reveal_path(path: String) -> Result<(), String> {
     return spawn("xdg-open", &[&path]);
 }
 
+#[tauri::command]
+fn show_in_folder(path: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() {
+        return Err("File no longer exists".into());
+    }
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = hidden_command("explorer.exe");
+        cmd.raw_arg(format!("/select,\"{}\"", path.replace('/', "\\")));
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut cmd = hidden_command("open");
+        cmd.arg("-R").arg(&target);
+        cmd
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut cmd = hidden_command("xdg-open");
+        cmd.arg(target.parent().unwrap_or(&target));
+        cmd
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 const MAX_TEXT_FILE: u64 = 8 * 1024 * 1024;
 const MAX_BINARY_FILE: u64 = 64 * 1024 * 1024;
 
@@ -1197,6 +1225,7 @@ pub fn run() {
             focus_main,
             set_pending_count,
             reveal_path,
+            show_in_folder,
             read_dir,
             read_text_file,
             read_file_head,

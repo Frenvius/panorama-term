@@ -6,6 +6,11 @@ export const revealPath = (path: string): void => {
   void invoke('reveal_path', { path }).catch(() => {});
 };
 
+export const showInFolder = async (path: string): Promise<void> => {
+  if (isRemote()) return;
+  await invoke('show_in_folder', { path });
+};
+
 export const openUrl = (url: string): void => {
   void invoke('open_url', { url }).catch(() => {});
 };

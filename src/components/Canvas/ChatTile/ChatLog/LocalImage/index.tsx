@@ -15,6 +15,7 @@ const LocalImage = ({ path, alt }: LocalImageProps) => {
     <ChatImage
       src={src}
       alt={alt}
+      path={path}
       title={path}
       sizeKey={path}
       className={styles.image}

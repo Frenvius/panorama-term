@@ -3,6 +3,7 @@ import type { ChatPermissionWireDecision } from '../../types';
 import type { ChatAppearance } from '~/usecase/util/chatAppearance';
 import type { ChatLogRow } from '~/usecase/converter/chatSession.converter';
 import type { MarkdownSlots } from '~/usecase/util/markdownRender';
+import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
 
 import React from 'react';
 import { Copy, Undo2, ChevronRight } from 'lucide-react';
@@ -17,6 +18,7 @@ import { resolveLocalTarget } from '~/usecase/util/localFileRefs';
 import { SEND_FILE_TOOL } from '~/usecase/util/sentFiles';
 import InlineDiff from '../InlineDiff';
 import styles from './styles.module.scss';
+import { rowMenuItems } from '../rowMenuItems';
 import { highlightNodes, highlightText } from '../highlight';
 import { langOf } from '~/usecase/util/diff';
 import { openUrl } from '~/adapter/shell/shell.client';
@@ -24,6 +26,7 @@ import CodeBlock from '~/components/MarkdownView/CodeBlock';
 import QuestionBlock from '../QuestionBlock';
 import MessageActions from '../MessageActions';
 import Collapse from '~/components/commons/Collapse';
+import ContextMenu from '~/components/commons/ContextMenu';
 import { renderMarkdown } from '~/usecase/util/markdownRender';
 import { splitMarkdownBlocks } from '~/usecase/util/markdownBlocks';
 import { errorHint, toolMainArg, stoppedLabel, toolResultSummary } from '~/usecase/util/chatFormat';
@@ -55,6 +58,12 @@ interface LogRowProps {
   onRewind?: (id: string) => void;
   onResolve: (decision: ChatPermissionWireDecision, mode?: ChatPermissionMode, message?: string) => void;
   onAnswer: (requestId: string, answers: Record<string, string[]>) => void;
+}
+
+interface RowMenu {
+  x: number;
+  y: number;
+  items: ContextMenuEntry[];
 }
 
 const followLink = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -124,6 +133,7 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, actionsBelow
   const [diffHidden, setDiffHidden] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
   const [feedbackText, setFeedbackText] = React.useState('');
+  const [menu, setMenu] = React.useState<RowMenu | null>(null);
 
   const copyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -134,6 +144,21 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, actionsBelow
     e.stopPropagation();
     onRewind?.(row.id);
   };
+
+  const openMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    e.stopPropagation();
+    if (!e.currentTarget.contains(target)) return;
+    e.preventDefault();
+    const items = rowMenuItems({
+      target,
+      row: e.currentTarget,
+      onCopy: () => onCopy(row),
+      onRewind: row.kind === 'user' && onRewind ? () => onRewind(row.id) : undefined
+    });
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+  const closeMenu = React.useCallback(() => setMenu(null), []);
 
   const selectClick = () => onSelect(row.id);
 
@@ -535,14 +560,17 @@ const LogRow = ({ row, cwd, appearance, sentAt, selected, expanded, actionsBelow
   }
 
   return (
-    <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={selectClick}>
-      {content}
-      {!hasFooter && (
-        <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
-          <Copy size={12} strokeWidth={2} />
-        </button>
-      )}
-    </div>
+    <>
+      <div className={`${shellClass}${selected ? ` ${styles.selected}` : ''}`} data-row-id={row.id} onClick={selectClick} onContextMenu={openMenu}>
+        {content}
+        {!hasFooter && (
+          <button type="button" className={styles.copyBtn} onClick={copyClick} aria-label="Copy row">
+            <Copy size={12} strokeWidth={2} />
+          </button>
+        )}
+      </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
+    </>
   );
 };
 

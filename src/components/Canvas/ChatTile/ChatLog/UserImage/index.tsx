@@ -9,7 +9,7 @@ interface UserImageProps {
 const UserImage = ({ path }: UserImageProps) => {
   const src = useTempImageUrl(path);
 
-  return <ChatImage src={src} alt="" sizeKey={path} className={styles.thumbnail} />;
+  return <ChatImage src={src} alt="" path={path} sizeKey={path} className={styles.thumbnail} />;
 };
 
 export default UserImage;

@@ -6,6 +6,7 @@ import { useReservedImageSize } from '~/usecase/hooks/useReservedImageSize';
 
 interface ChatImageProps {
   alt: string;
+  path?: string;
   title?: string;
   sizeKey: string;
   className: string;
@@ -13,7 +14,7 @@ interface ChatImageProps {
   fallback?: React.ReactNode;
 }
 
-const ChatImage = ({ src, alt, title, sizeKey, className, fallback = null }: ChatImageProps) => {
+const ChatImage = ({ src, alt, path, title, sizeKey, className, fallback = null }: ChatImageProps) => {
   const [open, setOpen] = React.useState(false);
   const { imageRef, markLoaded, reserved } = useReservedImageSize(`${className}:${sizeKey}`, src);
 
@@ -40,6 +41,7 @@ const ChatImage = ({ src, alt, title, sizeKey, className, fallback = null }: Cha
         title={title}
         tabIndex={0}
         style={reserved}
+        data-local-path={path}
         className={`${styles.image} ${className}`}
         aria-label={alt ? `Open image: ${alt}` : 'Open image'}
         onLoad={markLoaded}

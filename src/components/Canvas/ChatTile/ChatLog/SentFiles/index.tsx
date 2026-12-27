@@ -26,12 +26,12 @@ const SentFileItem = ({ file }: SentFileItemProps) => {
 
   return (
     <div className={styles.file}>
-      <button type="button" className={styles.chip} title={file.path} disabled={remote} onClick={reveal}>
+      <button type="button" className={styles.chip} title={file.path} data-local-path={file.path} disabled={remote} onClick={reveal}>
         <FileText size={12} />
         <span className={styles.name}>{file.name}</span>
         <ChevronRight size={12} />
       </button>
-      {file.image && <ChatImage src={src} alt={file.name} sizeKey={file.path} className={styles.thumbnail} />}
+      {file.image && <ChatImage src={src} alt={file.name} path={file.path} sizeKey={file.path} className={styles.thumbnail} />}
     </div>
   );
 };

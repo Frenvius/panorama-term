@@ -22,7 +22,7 @@ const ImageRef = ({ path, label }: ImageRefProps) => {
 
   return (
     <>
-      <button type="button" title={path} className={styles.imageRef} aria-label={`Open ${label}`} onClick={openViewer}>
+      <button type="button" title={path} data-local-path={path} className={styles.imageRef} aria-label={`Open ${label}`} onClick={openViewer}>
         <Image size={11} strokeWidth={2} />
         {label}
       </button>

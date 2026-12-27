@@ -8,6 +8,7 @@ import { Search, Pencil, Columns2, FilePlus, FolderOpen, FolderPlus, ClipboardCo
 
 import ScrollArea from '~/components/commons/ScrollArea';
 import RecentLayers from '~/components/commons/RecentLayers';
+import { showFile } from '~/usecase/util/showFile';
 import { revealPath } from '~/adapter/shell/shell.client';
 import ContextMenu from '~/components/commons/ContextMenu';
 import FileTree from '~/components/Canvas/Navigator/FileTree';
@@ -107,7 +108,7 @@ const FilesPanel = ({ root, onOpenFile, onOpenSplit }: FilesPanelProps) => {
       label: 'Reveal in explorer',
       icon: <FolderOpen size={15} strokeWidth={1.75} />,
       disabled: isRemote(),
-      onSelect: () => revealPath(entry.path)
+      onSelect: () => (entry.dir ? revealPath(entry.path) : showFile(entry.path))
     },
     {
       label: 'Copy path',
