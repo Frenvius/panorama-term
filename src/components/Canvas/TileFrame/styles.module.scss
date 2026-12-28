@@ -417,6 +417,10 @@
   overflow: hidden;
 }
 
+.chatBody {
+  padding-inline: 0;
+}
+
 .sticky {
   border-color: rgba(0, 0, 0, 0.15);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);

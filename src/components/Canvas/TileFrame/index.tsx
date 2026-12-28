@@ -985,7 +985,7 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
             )}
           </div>
         </div>
-        <div className={styles.body} onContextMenu={note ? (e) => openMenu(e, true) : undefined}>
+        <div className={chat ? `${styles.body} ${styles.chatBody}` : styles.body} onContextMenu={note ? (e) => openMenu(e, true) : undefined}>
           <ErrorBoundary fallback={tileCrash}>
             {note && (
               <NoteTile tile={tile} tab={tab} active={active} onChange={onNoteChange} onActivate={onActivate} onEditor={onNoteEditor} />
