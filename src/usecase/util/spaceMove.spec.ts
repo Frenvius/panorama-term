@@ -1,8 +1,10 @@
+import type { Tile, Frame, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { ProjectViewState } from '~/domain/interfaces/projectView.interface';
 
 import { describe, expect, test } from 'bun:test';
 
-import { stripTileFromProjectView } from '~/usecase/util/spaceMove';
+import { frameOf } from '~/usecase/util/frame';
+import { planTileMove, planProjectMove, stripTileFromProjectView } from '~/usecase/util/spaceMove';
 
 const makeProjectView = (): ProjectViewState => ({
   projects: ['/work/app', '/work/other'],
@@ -75,5 +77,99 @@ describe('stripTileFromProjectView', () => {
     stripTileFromProjectView(source, 't-move');
     expect(source.byProject['/work/app'].groups.g1.tileIds).toEqual(['t1', 't-move']);
     expect(source.byProject['/work/other'].groups.g3.tileIds).toEqual(['t3', 't-move']);
+  });
+});
+
+const makeTile = (id: string, x: number, y: number, extra: Partial<Tile> = {}): Tile => ({
+  id, x, y, type: 'term', width: 100, height: 100, zIndex: 1, ...extra
+});
+const makeFrame = (id: string, x: number, path?: string): Frame => ({
+  id, x, y: 0, width: 400, height: 400, title: id, color: '#fff', path
+});
+const makeState = (tiles: Tile[], frames: Frame[], projectView?: ProjectViewState): CanvasState => ({
+  version: 1, tiles, frames, projectView, viewport: { zoom: 1, centerX: 0, centerY: 0 }
+});
+const spacing = { gap: 16, pad: 24, barSpace: 32 };
+const overlaps = (a: Frame, b: Frame) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+describe('planTileMove', () => {
+  test('moves the tile on top and opens its project in the target', () => {
+    const source = makeState([makeTile('t1', 50, 50, { workspacePath: '/work/app' }), makeTile('t2', 200, 50)], [makeFrame('app', 0, '/work/app')]);
+    const plan = planTileMove({ tileId: 't1', source, target: makeState([makeTile('x', 900, 50, { zIndex: 5 })], []), spacing });
+    expect(plan?.source.tiles.map((t) => t.id)).toEqual(['t2']);
+    expect(plan?.source.frames?.map((f) => f.id)).toEqual(['app']);
+    expect(plan?.target.tiles.map((t) => [t.id, t.zIndex])).toEqual([['x', 5], ['t1', 6]]);
+    expect(plan?.target.frames?.map((f) => f.path)).toEqual(['/work/app']);
+  });
+
+  test('returns null for an unknown tile', () => {
+    expect(planTileMove({ tileId: 'nope', source: makeState([], []), target: makeState([], []), spacing })).toBeNull();
+  });
+});
+
+describe('planProjectMove', () => {
+  const source = () =>
+    makeState(
+      [
+        makeTile('t1', 50, 50, { workspacePath: '/work/app', zIndex: 9 }),
+        makeTile('t-out', 50, 900, { workspacePath: '/work/app', zIndex: 3 }),
+        makeTile('t-other', 1050, 50, { workspacePath: '/work/other' })
+      ],
+      [makeFrame('app', 0, '/work/app'), makeFrame('other', 1000, '/work/other')],
+      {
+        projects: ['/work/app', '/work/other'],
+        activeProject: '/work/app',
+        byProject: {
+          '/work/app': { layout: { type: 'leaf', groupId: 'a' }, activeGroupId: 'a', groups: { a: { id: 'a', tileIds: ['t1', 't-out'], activeTileId: 't-out' } } },
+          '*': { layout: { type: 'leaf', groupId: 'g' }, activeGroupId: 'g', groups: { g: { id: 'g', tileIds: ['t1', 't-other'], activeTileId: 't1' } } }
+        }
+      }
+    );
+  const move = (from: CanvasState, target: CanvasState, frameId = 'app') => {
+    const plan = planProjectMove({ frameId, source: from, target, spacing });
+    if (!plan) throw new Error('expected a plan');
+    return plan;
+  };
+
+  test('takes the frame, its tiles and its panels out of the source', () => {
+    const plan = move(source(), makeState([], []));
+    expect(plan.source.tiles.map((t) => t.id)).toEqual(['t-other']);
+    expect(plan.source.frames?.map((f) => f.id)).toEqual(['other']);
+    expect(plan.source.projectView?.activeProject).toBe('/work/other');
+    expect(plan.source.projectView?.byProject['/work/app']).toBeUndefined();
+    expect(plan.source.projectView?.byProject['*']?.groups.g?.tileIds).toEqual(['t-other']);
+  });
+
+  test('lands on a free spot with panels, stacking order and active project', () => {
+    const plan = move(source(), makeState([makeTile('x', 50, 50, { zIndex: 5 })], [makeFrame('busy', 0, '/work/busy')]));
+    const frames = plan.target.frames ?? [];
+    const app = frames.find((f) => f.id === 'app')!;
+    const tile = (id: string) => plan.target.tiles.find((t) => t.id === id)!;
+    expect(overlaps(app, frames.find((f) => f.id === 'busy')!)).toBe(false);
+    expect(tile('t1').x - app.x).toBe(50);
+    expect(frameOf(frames, tile('t1'))?.id).toBe('app');
+    expect(tile('t-out').zIndex).toBe(6);
+    expect(tile('t1').zIndex).toBe(7);
+    expect(plan.target.projectView?.activeProject).toBe('/work/app');
+    expect(plan.target.projectView?.byProject['/work/app']?.groups.a?.activeTileId).toBe('t-out');
+    expect(plan.target.viewport.centerX).toBe(app.x + app.width / 2);
+  });
+
+  test('merges into the frame that already holds the same folder', () => {
+    const target = makeState([makeTile('x', 24, 24)], [makeFrame('mine', 0, '/work/APP'), makeFrame('beside', 420, '/work/z')]);
+    const frames = move(source(), target).target;
+    expect(frames.frames?.map((f) => f.id)).toEqual(['mine', 'beside']);
+    expect(frames.tiles.map((t) => frameOf(frames.frames ?? [], t)?.id)).toEqual(['mine', 'mine', 'mine']);
+    expect(overlaps(frames.frames![0]!, frames.frames![1]!)).toBe(false);
+  });
+
+  test('moves an empty project and one without a folder', () => {
+    const from = makeState([makeTile('t1', 50, 50)], [makeFrame('plain', 0), makeFrame('empty', 1000, '/work/empty')]);
+    expect(move(from, makeState([], []), 'plain').target.tiles.map((t) => t.id)).toEqual(['t1']);
+    expect(move(from, makeState([], []), 'empty').target.frames?.map((f) => f.id)).toEqual(['empty']);
+  });
+
+  test('returns null for an unknown frame', () => {
+    expect(planProjectMove({ frameId: 'nope', source: source(), target: makeState([], []), spacing })).toBeNull();
   });
 });

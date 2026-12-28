@@ -78,7 +78,7 @@ const NO_PROJECTS: string[] = [];
 const CHAT_FOLDER_LABELS: FolderPickerLabels = { title: 'Change chat folder', submit: 'Use folder', pickRow: 'Use' };
 
 const ProjectView = () => {
-  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState, latestActiveState } =
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, moveProjectToSpace, saveActiveState, latestActiveState } =
     useSpacesContext();
 
   const {
@@ -834,6 +834,8 @@ const ProjectView = () => {
     openFolderPicker,
     deleteProjectOp: (frameId: string, withTiles: boolean) => deleteProject(frameId, { withTiles }),
     setProjectFolderOp: setProjectFolder,
+    moveProjectToSpaceOp: (frameId: string, spaceId: string) =>
+      void moveProjectToSpace(frameId, { tiles, frames, view, projectView }, spaceId),
     reorderProjectOp: reorderProjects,
     reorderFrameOp: reorderFrameGroups,
     sleepTileOp: sleepTile,

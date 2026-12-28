@@ -2,7 +2,7 @@ import type { Tile, Frame } from '~/domain/interfaces/canvas.interface';
 
 import { test, expect, describe } from 'bun:test';
 
-import { placeBeside, findFreeRect, planGroupFrame, frameAroundTiles, placeTileInFrame } from '~/usecase/util/frameLayout';
+import { placeBeside, findFreeRect, planGroupFrame, boundsOf, placeTileInFrame } from '~/usecase/util/frameLayout';
 import type { Rect } from '~/usecase/util/frameLayout';
 
 const SPACED = { gap: 24, pad: 24, barSpace: 0 };
@@ -28,14 +28,14 @@ const makeFrame = (id: string, x: number, y: number, w: number, h: number): Fram
   color: '#000'
 });
 
-describe('frameAroundTiles', () => {
+describe('boundsOf', () => {
   test('returns zero rect for empty array', () => {
-    expect(frameAroundTiles([], 24)).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+    expect(boundsOf([], 24)).toEqual({ x: 0, y: 0, width: 0, height: 0 });
   });
 
   test('encloses single tile with FRAME_PADDING=24 on all sides', () => {
     const tile = makeTile('t1', 100, 200, 300, 150);
-    const rect = frameAroundTiles([tile], 24);
+    const rect = boundsOf([tile], 24);
     expect(rect.x).toBe(76);
     expect(rect.y).toBe(176);
     expect(rect.width).toBe(348);
@@ -45,7 +45,7 @@ describe('frameAroundTiles', () => {
   test('encloses multiple tiles', () => {
     const t1 = makeTile('t1', 0, 0, 100, 80);
     const t2 = makeTile('t2', 300, 200, 100, 80);
-    const rect = frameAroundTiles([t1, t2], 24);
+    const rect = boundsOf([t1, t2], 24);
     expect(rect.x).toBe(-24);
     expect(rect.y).toBe(-24);
     expect(rect.width).toBe(448);

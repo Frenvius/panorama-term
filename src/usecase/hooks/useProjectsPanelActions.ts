@@ -26,6 +26,7 @@ export interface UseProjectsPanelActionsOpts {
   openFolderPicker: () => Promise<string | null>;
   deleteProjectOp?: (frameId: string, withTiles: boolean) => void;
   setProjectFolderOp?: (frameId: string, path: string) => void;
+  moveProjectToSpaceOp: (frameId: string, spaceId: string) => void;
   reorderProjectOp: (from: string, to: string, place: DropPlace) => void;
   reorderFrameOp: (from: string, to: string, place: DropPlace) => void;
   sleepTileOp: (id: string) => void;
@@ -99,6 +100,10 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
     ref.current.deleteProjectOp?.(frameId, withTiles);
   }, []);
 
+  const onMoveProjectToSpace = React.useCallback((frameId: string, spaceId: string) => {
+    ref.current.moveProjectToSpaceOp(frameId, spaceId);
+  }, []);
+
   const hasDeleteProject = Boolean(opts.deleteProjectOp);
 
   const onReorderProject = React.useCallback((path: string, targetPath: string, place: DropPlace) => {
@@ -156,6 +161,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onDeleteFrame,
       onSetFolder,
       onDeleteProject: hasDeleteProject ? onDeleteProject : undefined,
+      onMoveProjectToSpace,
       onReorderProject,
       onReorderFrame
     }),
@@ -168,6 +174,7 @@ export const useProjectsPanelActions = (opts: UseProjectsPanelActionsOpts): Proj
       onCloseTile,
       onDeleteFrame,
       onDeleteProject,
+      onMoveProjectToSpace,
       onMoveTileIntoFrame,
       onMoveTileToGroup,
       onNewChat,

@@ -48,6 +48,7 @@ export interface ProjectsPanelActions {
   onDeleteFrame: (frameId: string) => void;
   onSetFolder: (frameId: string) => void;
   onDeleteProject?: (frameId: string, withTiles: boolean) => void;
+  onMoveProjectToSpace: (frameId: string, spaceId: string) => void;
   onReorderProject: (path: string, targetPath: string, place: DropPlace) => void;
   onReorderFrame: (frameId: string, targetFrameId: string, place: DropPlace) => void;
   onOpenBoard?: (runId: string, group: ProjectGroup) => void;

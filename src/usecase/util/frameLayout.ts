@@ -33,12 +33,12 @@ const centerInRect = (tile: Tile, rect: Rect): boolean => {
   return cx >= rect.x && cx < rect.x + rect.width && cy >= rect.y && cy < rect.y + rect.height;
 };
 
-export const frameAroundTiles = (tiles: Tile[], pad: number): Rect => {
-  if (tiles.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
-  const minX = Math.min(...tiles.map((t) => t.x)) - pad;
-  const minY = Math.min(...tiles.map((t) => t.y)) - pad;
-  const maxX = Math.max(...tiles.map((t) => t.x + t.width)) + pad;
-  const maxY = Math.max(...tiles.map((t) => t.y + t.height)) + pad;
+export const boundsOf = (rects: Rect[], pad: number): Rect => {
+  if (rects.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+  const minX = Math.min(...rects.map((r) => r.x)) - pad;
+  const minY = Math.min(...rects.map((r) => r.y)) - pad;
+  const maxX = Math.max(...rects.map((r) => r.x + r.width)) + pad;
+  const maxY = Math.max(...rects.map((r) => r.y + r.height)) + pad;
   return {
     x: Math.round(minX),
     y: Math.round(minY),
@@ -89,7 +89,7 @@ export const planGroupFrame = ({
   spacing
 }: PlanGroupFrameArgs): { kind: 'wrap'; rect: Rect } | { kind: 'gather'; rect: Rect; moves: { id: string; x: number; y: number }[] } => {
   const { gap, pad } = spacing;
-  const bbox = frameAroundTiles(groupTiles, pad);
+  const bbox = boundsOf(groupTiles, pad);
   const groupIds = new Set(groupTiles.map((t) => t.id));
   const outsideTiles = allTiles.filter((t) => !groupIds.has(t.id));
   const hasOutsideInBbox = outsideTiles.some((t) => centerInRect(t, bbox));

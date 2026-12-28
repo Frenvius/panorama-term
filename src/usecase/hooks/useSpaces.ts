@@ -8,12 +8,19 @@ import { isRemote } from '~/adapter/transport';
 import { remoteStatus } from '~/adapter/remote/remote.client';
 import { createDeferredReload, listenPointerInteraction, shouldReload, type StoreChange } from '~/usecase/util/storeSync';
 
+import { showToast } from '~/usecase/util/toasts';
 import { clearSpaceAlerts } from '~/usecase/util/alerts';
-import { stripTileFromProjectView } from '~/usecase/util/spaceMove';
+import { planProjectMove, planTileMove, type SpaceMoveArgs, type SpaceMovePlan } from '~/usecase/util/spaceMove';
 import { spacesService } from '~/usecase/service/spaces.service';
 import { toStored, type RuntimeCanvas } from '~/usecase/util/spaceCanvas';
-import { ensureProjectFrame } from '~/usecase/util/projects';
 import { currentLayoutSpacing } from '~/usecase/util/reorderSetting';
+
+interface MoveToSpaceArgs {
+  failed: string;
+  canvas: RuntimeCanvas;
+  targetSpaceId: string;
+  plan: (args: SpaceMoveArgs) => SpaceMovePlan | null;
+}
 
 export const useSpaces = () => {
   const [spaces, setSpaces] = React.useState<SpaceMeta[]>([]);
@@ -138,34 +145,61 @@ export const useSpaces = () => {
     [refreshMeta]
   );
 
-  const moveTileToSpace = React.useCallback(
-    async (tileId: string, currentCanvas: RuntimeCanvas, targetSpaceId: string) => {
-      if (!activeSpaceId || targetSpaceId === activeSpaceId) return;
-      const tile = currentCanvas.tiles.find((t) => t.id === tileId);
-      if (!tile) return;
-      const stored = await spacesService.loadSpaceState(activeSpaceId);
-      const projectView = stripTileFromProjectView(currentCanvas.projectView ?? stored?.projectView, tileId);
-      const source = toStored({ ...currentCanvas, tiles: currentCanvas.tiles.filter((t) => t.id !== tileId), projectView });
-      if (stored?.rev !== undefined) source.rev = stored.rev;
-      await spacesService.saveSpaceState(activeSpaceId, source);
-      const target = await spacesService.loadSpaceState(targetSpaceId);
-      if (!target) return;
-      const zIndex = Math.max(0, ...target.tiles.map((t) => t.zIndex)) + 1;
-      target.tiles = [...target.tiles, { ...tile, zIndex }];
-      if (tile.workspacePath) {
-        const { frames } = ensureProjectFrame({ frames: target.frames ?? [], tiles: target.tiles, path: tile.workspacePath, spacing: currentLayoutSpacing() });
-        target.frames = frames;
+  // The canvas being left still holds the moved tiles, so its late saves must not bring them back.
+  const sealedSpaceRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    sealedSpaceRef.current = null;
+  }, [activeSpaceId]);
+
+  const moveToSpace = React.useCallback(
+    async ({ canvas, plan, failed, targetSpaceId }: MoveToSpaceArgs) => {
+      if (!activeSpaceId || targetSpaceId === activeSpaceId || sealedSpaceRef.current) return;
+      sealedSpaceRef.current = activeSpaceId;
+      try {
+        await spacesService.idle();
+        const stored = await spacesService.loadSpaceState(activeSpaceId);
+        const target = await spacesService.loadSpaceState(targetSpaceId);
+        const source: CanvasState = {
+          ...toStored(canvas),
+          tiles: canvas.tiles,
+          projectView: canvas.projectView ?? stored?.projectView
+        };
+        if (stored?.rev !== undefined) source.rev = stored.rev;
+        const next = target && plan({ source, target, spacing: currentLayoutSpacing() });
+        if (!next) {
+          sealedSpaceRef.current = null;
+          return;
+        }
+        await spacesService.saveSpaceStates([
+          { spaceId: activeSpaceId, state: { ...next.source, tiles: next.source.tiles.filter((t) => !t.runCwd) } },
+          { spaceId: targetSpaceId, state: next.target }
+        ]);
+      } catch (error) {
+        sealedSpaceRef.current = null;
+        showToast({ kind: 'error', message: failed, detail: String(error) });
+        return;
       }
-      await spacesService.saveSpaceState(targetSpaceId, target);
       await spacesService.setActiveSpace(targetSpaceId);
       await loadSpaces(targetSpaceId);
     },
     [activeSpaceId, loadSpaces]
   );
 
+  const moveTileToSpace = React.useCallback(
+    (tileId: string, canvas: RuntimeCanvas, targetSpaceId: string) =>
+      moveToSpace({ canvas, targetSpaceId, failed: 'Could not move the tile', plan: (args) => planTileMove({ ...args, tileId }) }),
+    [moveToSpace]
+  );
+
+  const moveProjectToSpace = React.useCallback(
+    (frameId: string, canvas: RuntimeCanvas, targetSpaceId: string) =>
+      moveToSpace({ canvas, targetSpaceId, failed: 'Could not move the project', plan: (args) => planProjectMove({ ...args, frameId }) }),
+    [moveToSpace]
+  );
+
   const saveActiveState = React.useCallback(
     (state: CanvasState) => {
-      if (!activeSpaceId) return;
+      if (!activeSpaceId || sealedSpaceRef.current === activeSpaceId) return;
       latestRef.current = { spaceId: activeSpaceId, state };
       void spacesService.saveSpaceState(activeSpaceId, state);
     },
@@ -196,6 +230,7 @@ export const useSpaces = () => {
       renameSpace,
       setSpaceMode,
       moveTileToSpace,
+      moveProjectToSpace,
       saveActiveState,
       latestActiveState
     }),
@@ -211,6 +246,7 @@ export const useSpaces = () => {
       renameSpace,
       setSpaceMode,
       moveTileToSpace,
+      moveProjectToSpace,
       saveActiveState,
       latestActiveState
     ]

@@ -653,7 +653,10 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     };
   };
 
+  const otherSpaces = spaces.filter((space) => space.id !== activeSpaceId);
+
   const buildGroupMenuItems = (group: ProjectGroup): ContextMenuEntry[] => {
+    const { frameId } = group;
     const items: ContextMenuEntry[] = [
       {
         label: 'New terminal',
@@ -726,6 +729,18 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
       if (boardItem) items.push('separator', boardItem);
     }
 
+    if (group.kind === 'frame' && frameId && otherSpaces.length > 0) {
+      items.push('separator');
+      items.push({
+        label: 'Move to Space',
+        icon: <ArrowLeftRight size={15} strokeWidth={1.75} />,
+        submenu: otherSpaces.map((space) => ({
+          label: space.name,
+          onSelect: () => actions.onMoveProjectToSpace(frameId, space.id)
+        }))
+      });
+    }
+
     if (group.kind === 'frame' && group.frameId && group.path && group.path !== '~' && actions.onDeleteProject) {
       items.push('separator');
       items.push({
@@ -760,7 +775,6 @@ const ProjectsPanel = ({ groups, activeTileId, activeGroupKey, recentProjects, s
     const runHost = term || tile.type === 'chat';
     const group = tileGroupMap.get(tile.id);
     const boardItem = group ? groupBoardItem(group) : null;
-    const otherSpaces = spaces.filter((space) => space.id !== activeSpaceId);
     const optional = (entry: ContextMenuEntry | false | null | undefined): ContextMenuEntry[] => (entry ? [entry] : []);
     const lead: ContextMenuEntry[] = [
       { label: 'Rename', icon: <Pencil size={15} strokeWidth={1.75} />, onSelect: () => setRenamingTileId(tile.id) },

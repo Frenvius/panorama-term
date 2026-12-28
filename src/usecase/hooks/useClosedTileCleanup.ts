@@ -4,7 +4,7 @@ import { closedTileIds, storedTileIds } from '~/usecase/util/closedTiles';
 import { clearTileNotifications, getAlerts } from '~/usecase/util/alerts';
 import { getSpacesVersion, spacesService, subscribeSpaces } from '~/usecase/service/spaces.service';
 
-// Moving a tile between spaces saves the source first, so it is briefly in neither.
+// Spaces are read one at a time, so a read during a move can find the tile in neither.
 const SETTLE_MS = 1000;
 
 export const useClosedTileCleanup = (): void => {

@@ -442,6 +442,20 @@ class Service {
     }
   }
 
+  saveSpaceStates(states: { spaceId: string; state: CanvasState }[]): Promise<void> {
+    return this.serial(async () => {
+      const next: SpaceState[] = [];
+      for (const { spaceId, state } of states) {
+        const space = await this.readSpace(spaceId);
+        if (!space) throw new Error(`Space ${spaceId} no longer exists`);
+        next.push({ ...space, state: normalizeState(state) });
+      }
+      await storeWriteMany(next.map((space) => ({ name: spaceFile(space.id), value: space })));
+      for (const space of next) this.cachedSpaces.set(space.id, structuredClone(space));
+      changed();
+    });
+  }
+
   saveSpaceState(spaceId: string, state: CanvasState): Promise<void> {
     return this.serial(async () => {
       const space = await this.readSpace(spaceId);

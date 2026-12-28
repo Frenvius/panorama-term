@@ -115,7 +115,7 @@ interface Menu {
 }
 
 const Canvas = () => {
-  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, saveActiveState, latestActiveState } =
+  const { spaces, switchSpace, setSpaceMode, activeState, activeSpaceId, moveTileToSpace, moveProjectToSpace, saveActiveState, latestActiveState } =
     useSpacesContext();
   const {
     view,
@@ -1021,6 +1021,15 @@ const Canvas = () => {
     [moveTileToSpace, tiles, frames, view]
   );
 
+  const moveFrameToSpace = React.useCallback(
+    (frameId: string, targetSpaceId: string) => {
+      void moveProjectToSpace(frameId, { tiles, frames, view }, targetSpaceId);
+    },
+    [moveProjectToSpace, tiles, frames, view]
+  );
+
+  const otherSpaces = React.useMemo(() => spaces.filter((space) => space.id !== activeSpaceId), [spaces, activeSpaceId]);
+
   const folderPickerResolveRef = React.useRef<((p: string | null) => void) | null>(null);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
 
@@ -1210,6 +1219,7 @@ const Canvas = () => {
     selectGroupOp: canvasSelectGroupOp,
     onAddProject: canvasOnAddProject,
     openFolderPicker,
+    moveProjectToSpaceOp: moveFrameToSpace,
     reorderProjectOp: reorderProjects,
     reorderFrameOp: reorderFrameGroups,
     sleepTileOp: sleepTile,
@@ -1259,9 +1269,10 @@ const Canvas = () => {
     onRecolor: recolorFrame,
     onDragEnd: settleFrameDrag,
     onReorder: reorderFrame,
+    onMoveToSpace: moveFrameToSpace,
     onRemoveWithTiles: removeFrameWithTiles,
     onToggleOrderLock: toggleFrameOrderLock
-  }), [fitFrame, dragFrame, removeFrame, renameFrame, recolorFrame, settleFrameDrag, reorderFrame, removeFrameWithTiles, toggleFrameOrderLock]);
+  }), [fitFrame, dragFrame, removeFrame, renameFrame, recolorFrame, settleFrameDrag, reorderFrame, moveFrameToSpace, removeFrameWithTiles, toggleFrameOrderLock]);
 
   const boardPropsForFrame = React.useCallback((frame: { id: string; path?: string }): FrameBoardProp => {
     const members = tilesR.current.filter((tile) => frameOf(framesR.current, tile)?.id === frame.id).map((tile) => tile.id);
@@ -1568,6 +1579,7 @@ const Canvas = () => {
               view={view}
               tiles={tiles}
               recede={receded.has(f.id)}
+              otherSpaces={otherSpaces}
               board={boardPropsForFrame(f)}
               actions={frameBarActions}
             />

@@ -292,3 +292,20 @@ test('concurrent loads of a changed space read it from the store once', async ()
   expect(reads.filter((name) => name === key)).toHaveLength(1);
   expect(all.map((s) => s.id)).toEqual(loaded.spaces.map((s) => s.id));
 });
+
+test('saving two spaces together writes neither when one is gone', async () => {
+  db.clear();
+  resetService();
+  const first = (await spacesService.load()).spaces[0]!;
+  const second = (await spacesService.createSpace('Second'))!;
+  const stateAt = (centerX: number) => ({ version: 1 as const, tiles: [], viewport: { zoom: 1, centerX, centerY: 0 } });
+  const centerOf = async (id: string) => (await spacesService.loadSpaceState(id))?.viewport.centerX;
+
+  await spacesService.saveSpaceStates([{ spaceId: first.id, state: stateAt(1) }, { spaceId: second.id, state: stateAt(2) }]);
+  expect([await centerOf(first.id), await centerOf(second.id)]).toEqual([1, 2]);
+
+  const failed = spacesService.saveSpaceStates([{ spaceId: first.id, state: stateAt(9) }, { spaceId: 'gone', state: stateAt(9) }]);
+  expect(failed).rejects.toThrow();
+  await failed.catch(() => undefined);
+  expect(await centerOf(first.id)).toBe(1);
+});

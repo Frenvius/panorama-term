@@ -1,9 +1,10 @@
+import type { SpaceMeta } from '~/domain/interfaces/space.interface';
 import type { RunSummary } from '~/domain/interfaces/orch.interface';
 import type { FrameArrangement } from '~/usecase/util/reorderLayout';
 import type { Tile, View, Frame as FrameData, FrameMember } from '~/domain/interfaces/canvas.interface';
 
 import React from 'react';
-import { X, Lock, Rows2, Trash2, Shrink, Grid2x2, Grid3x3, Palette, PenLine, Columns2, LayoutGrid, LockOpen, SquareKanban, WandSparkles } from 'lucide-react';
+import { X, Lock, Rows2, Trash2, Shrink, Grid2x2, Grid3x3, Palette, PenLine, Columns2, LayoutGrid, LockOpen, SquareKanban, WandSparkles, ArrowLeftRight } from 'lucide-react';
 
 import ContextMenu from '~/components/commons/ContextMenu';
 import type { ContextMenuEntry } from '~/components/commons/ContextMenu';
@@ -28,6 +29,7 @@ export interface FrameBarActions {
   onReorder: (id: string, arrangement: FrameArrangement) => void;
   onRemoveWithTiles: (id: string) => void;
   onToggleOrderLock: (id: string) => void;
+  onMoveToSpace: (id: string, spaceId: string) => void;
 }
 
 interface FrameBarProps {
@@ -35,6 +37,7 @@ interface FrameBarProps {
   view: View;
   tiles: Tile[];
   recede: boolean;
+  otherSpaces: SpaceMeta[];
   board?: FrameBoardProp;
   actions: FrameBarActions;
 }
@@ -61,7 +64,7 @@ const ARRANGEMENTS: { arrangement: FrameArrangement; label: string; icon: React.
   { arrangement: 'grid3', label: 'Grid 3x3', icon: <Grid3x3 size={15} strokeWidth={1.75} /> }
 ];
 
-const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps) => {
+const FrameBar = ({ frame, view, tiles, recede, otherSpaces, board, actions }: FrameBarProps) => {
   const k = view.k;
   const [editing, setEditing] = React.useState(false);
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
@@ -106,6 +109,11 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
     label,
     icon,
     onSelect: () => actions.onReorder(frame.id, arrangement)
+  }));
+
+  const moveEntries: ContextMenuEntry[] = otherSpaces.map((space) => ({
+    label: space.name,
+    onSelect: () => actions.onMoveToSpace(frame.id, space.id)
   }));
 
   const startRename = () => setEditing(true);
@@ -202,6 +210,9 @@ const FrameBar = ({ frame, view, tiles, recede, board, actions }: FrameBarProps)
                       : [...board.runs.map((s) => ({ label: `${s.run.title} (${s.run.repo.replace(/[\\/]+$/, '').split(/[\\/]/).pop()})`, onSelect: () => board.onOpen(s.run.id, frame.id) })), { label: 'Set folder...', onSelect: board.onSetFolder }]
                   }
                 ] as ContextMenuEntry[])
+              : []),
+            ...(moveEntries.length > 0
+              ? (['separator', { label: 'Move to Space', icon: <ArrowLeftRight size={15} strokeWidth={1.75} />, submenu: moveEntries }] as ContextMenuEntry[])
               : []),
             'separator',
             { label: 'Delete project', icon: <X size={15} strokeWidth={1.75} />, onSelect: remove },
