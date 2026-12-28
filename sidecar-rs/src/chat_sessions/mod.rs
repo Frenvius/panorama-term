@@ -1,4 +1,5 @@
 mod checkpoint;
+pub mod drafts;
 mod idle_compact;
 mod manager;
 mod permission_judge;
@@ -623,6 +624,7 @@ pub async fn handle(method: &str, cmd: &str, query: &str, body: &[u8]) -> (u16, 
     match cmd {
         "catalog" => (200, catalog(query).await),
         "prefs" => (200, prefs(method, body)),
+        "draft" => draft(method, query, body),
         "history" => (200, history(query).await),
         "search" => (200, search(query).await),
         "busy" => {
@@ -910,6 +912,26 @@ fn save_prefs(path: &PathBuf, prefs: &Prefs) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     }
     crate::write_atomic(path, json.as_bytes()).map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+struct DraftWire {
+    text: String,
+    #[serde(default)]
+    origin: String,
+}
+
+fn draft(method: &str, query: &str, body: &[u8]) -> (u16, String) {
+    let Some(tile_id) = crate::parse_query(query).remove("tileId").filter(|id| !id.is_empty()) else {
+        return (400, json!({ "error": "missing tileId" }).to_string());
+    };
+    if method != "POST" {
+        return (200, json!(drafts::get(&tile_id)).to_string());
+    }
+    match serde_json::from_slice::<DraftWire>(body) {
+        Ok(wire) => (200, json!(drafts::set(&tile_id, &wire.text, &wire.origin)).to_string()),
+        Err(error) => (400, json!({ "error": error.to_string() }).to_string()),
+    }
 }
 
 async fn history(query: &str) -> String {

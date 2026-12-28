@@ -4,6 +4,8 @@ import type { AgentSuggestHandle, ContentPart, DraftState, PromptSuggestion, Sug
 import React from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
+import { useSharedDraft } from '~/usecase/hooks/useSharedDraft';
+import { removeImageMarkers } from '~/usecase/util/imageMarkers';
 import { getPref, removePref, setPref } from '~/usecase/util/prefs';
 import { errorText, showToast } from '~/usecase/util/toasts';
 import { readFileBytes } from '~/adapter/fs/fs.client';
@@ -205,6 +207,24 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     restoreSnap(snap);
   };
 
+  const applySharedText = (text: string) => {
+    const el = editorRef.current;
+    if (!el) return;
+    const { images } = draftRef.current;
+    const next = { text: `${text}${images.map((_, i) => `[Image #${i + 1}]`).join('')}`, images: [...images] };
+    const caret = document.activeElement === el ? getCaretOffset(el) : null;
+    const caretAtEnd = caret !== null && caret >= draftRef.current.text.length;
+    renderEditor(el, next);
+    if (caretAtEnd) placeCaretAtEnd(el);
+    else if (caret !== null) setCaretOffset(el, caret);
+    setDraft(next);
+    draftRef.current = next;
+    prevSnapRef.current = liveSnap();
+    lastInputTypeRef.current = '';
+    histIdxRef.current = null;
+    setSuggest(null);
+  };
+
   const undoFnRef = React.useRef({ undo: doUndo, redo: doRedo });
   undoFnRef.current = { undo: doUndo, redo: doRedo };
 
@@ -254,15 +274,18 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     }
     hydratedDraftRef.current = draftKey;
     let restored = cloneDraft(EMPTY_DRAFT);
+    let editedAt = 0;
     try {
       const raw = getPref(draftKey);
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed.text === 'string') {
         restored = { text: parsed.text, images: Array.isArray(parsed.images) ? parsed.images : [] };
+        editedAt = typeof parsed.at === 'number' ? parsed.at : 0;
       }
     } catch {
       restored = cloneDraft(EMPTY_DRAFT);
     }
+    sharedDraft.seed({ text: removeImageMarkers(restored.text), at: editedAt });
     setDraft(restored);
     setSuggest(null);
     histIdxRef.current = null;
@@ -273,6 +296,13 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     lastInputTypeRef.current = '';
     renderAndFocus(restored, activeRef.current && (restored.text.length > 0 || restored.images.length > 0));
   }, [draftKey]);
+
+  // Must stay below the hydration effect: the sync starts from the version that effect seeds.
+  const sharedDraft = useSharedDraft(state.draftShared && draftKey ? tileId : null, applySharedText);
+
+  React.useEffect(() => {
+    sharedDraft.edit(removeImageMarkers(draftRef.current.text));
+  }, [draft]);
 
   React.useEffect(() => {
     if (!draftKey) return;
@@ -286,7 +316,7 @@ export const usePromptEditor = ({ source, editorRef, controllerRef, active }: Us
     }
     const t = setTimeout(() => {
       try {
-        setPref(draftKey, JSON.stringify({ text: draft.text, images: draft.images }));
+        setPref(draftKey, JSON.stringify({ text: draft.text, images: draft.images, at: sharedDraft.editedAt() }));
       } catch {
         void 0;
       }

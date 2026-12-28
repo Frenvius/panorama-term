@@ -28,6 +28,7 @@ use sha2::{Digest, Sha512};
 #[cfg(test)]
 use wire::{nonce, DIR_CLIENT};
 use wire::{session_key, Channel};
+use crate::chat_sessions::drafts;
 use crate::local_origins::LOCAL_ORIGINS;
 
 mod desktop_routes;
@@ -131,7 +132,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -1608,6 +1609,7 @@ struct Subs {
     live_seen: HashMap<String, Value>,
     native_chats: HashMap<String, native_chat::NativeChatSub>,
     native_checked: Option<std::time::Instant>,
+    drafts_seen: HashMap<String, u64>,
 }
 
 fn live_states() -> MutexGuard<'static, HashMap<String, Value>> {
@@ -1938,7 +1940,7 @@ const METHODS: &[&str] = &[
     "caps", "ping", "host.call", "tiles.list", "tile.open", "chat.open", "chat.endpoints", "tile.rename", "tile.close",
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "fs.dirs", "term.subscribe",
-    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "term.input", "agent.answer",
+    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "chat.draft", "chat.setDraft", "term.input", "agent.answer",
     "agent.attach", "agent.send", "agent.stop", "agent.rewind", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "agent.models", "agent.select", "accounts.list", "accounts.switch", "accounts.rename",
     "accounts.project", "accounts.setProject",
@@ -2186,7 +2188,22 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             subs.chats.remove(tile_id);
             subs.live_seen.remove(tile_id);
             subs.native_chats.remove(tile_id);
+            subs.drafts_seen.remove(tile_id);
             Ok(json!({}))
+        }
+        "chat.draft" => {
+            let tile_id = str_param(p, "tileId")?;
+            let draft = drafts::get(tile_id);
+            subs.drafts_seen.insert(tile_id.to_string(), draft.at);
+            Ok(json!(draft))
+        }
+        "chat.setDraft" => {
+            let tile_id = str_param(p, "tileId")?;
+            let draft = drafts::set(tile_id, str_param(p, "text")?, &subs.device_id);
+            if let Some(seen) = subs.drafts_seen.get_mut(tile_id) {
+                *seen = draft.at;
+            }
+            Ok(json!({ "at": draft.at }))
         }
         "term.input" => {
             let session = live_session(str_param(p, "tileId")?)?;
@@ -2253,9 +2270,10 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
                 if images.iter().chain(&files).any(|path| !attach::is_attachment(path)) {
                     return Err("unknown attachment".into());
                 }
-                let text = attach::build_send_text(&text, &files);
+                let prompt = attach::build_send_text(&text, &files);
                 let images = images.iter().map(PathBuf::from).collect();
-                mgr.send(session_id, selection.into_turn(text, images))?;
+                mgr.send(session_id, selection.into_turn(prompt, images))?;
+                drafts::clear_sent(tile_id, &text);
             } else {
                 attach::send(tile_id, &text, &images, &files).await?;
             }
@@ -2463,6 +2481,18 @@ async fn push_native_chats(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pac
     Ok(())
 }
 
+async fn push_drafts(tx: &mut Tx, chan: &mut Channel, subs: &mut Subs, pacer: &mut Option<pacer::Pacer>) -> Result<(), ()> {
+    for (tile_id, seen) in subs.drafts_seen.iter_mut() {
+        let draft = drafts::get(tile_id);
+        if draft.at == *seen {
+            continue;
+        }
+        *seen = draft.at;
+        send_paced_json(tx, chan, &json!({ "t": "evt", "e": "draft", "tileId": tile_id, "r": draft }), pacer).await?;
+    }
+    Ok(())
+}
+
 fn text_view(session: &Session) -> Option<reflow::TextView> {
     let mut parser = session.parser.lock().unwrap_or_else(|e| e.into_inner());
     if parser.screen().alternate_screen() {
@@ -2551,6 +2581,7 @@ async fn serve(mut tx: Tx, mut rx: Rx, mut chan: Channel, device_id: String, rel
                     || bounded!(push_terms(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
                     || bounded!(push_chats(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
                     || bounded!(push_native_chats(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
+                    || bounded!(push_drafts(&mut tx, &mut chan, &mut subs, &mut pacer)).is_err()
                 {
                     break;
                 }

@@ -23,6 +23,18 @@ export interface AccountsSwitchEvent {
   tiles?: { tileId: string; status: string | null; conversationId: string | null }[];
 }
 
+export interface ChatDraftEvent {
+  at: number;
+  text: string;
+  tileId: string;
+  origin: string;
+}
+
+interface DraftSub {
+  onDraft: (event: ChatDraftEvent) => void;
+  onConnect: ConnectHandler;
+}
+
 interface OrchSub {
   onChanged: OrchChangedHandler;
   onConnect: ConnectHandler;
@@ -40,15 +52,17 @@ const orchSubs = new Set<OrchSub>();
 const orchNotifySubs = new Set<(event: OrchNotification) => void>();
 const appUpdateSubs = new Set<AppUpdateHandler>();
 const accountsSubs = new Set<AccountsSub>();
+const draftSubs = new Set<DraftSub>();
 
 let ws: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 const totalSubs = (): number =>
-  tileOpenSubs.size + tileChangeSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + accountsSubs.size;
+  tileOpenSubs.size + tileChangeSubs.size + tileWakeSubs.size + orchSubs.size + orchNotifySubs.size + appUpdateSubs.size + accountsSubs.size + draftSubs.size;
 
 const resyncSubs = (): void => {
   for (const sub of orchSubs) sub.onConnect();
+  for (const sub of draftSubs) sub.onConnect();
 };
 
 const dispatch = (data: string): void => {
@@ -70,6 +84,8 @@ const dispatch = (data: string): void => {
     for (const sub of orchSubs) sub.onChanged(msg.runId ?? '');
   } else if (msg.t === 'orch.notify') {
     for (const fn of orchNotifySubs) fn(msg as unknown as OrchNotification);
+  } else if (msg.t === 'chat.draft') {
+    for (const sub of draftSubs) sub.onDraft(msg as unknown as ChatDraftEvent);
   } else if (msg.t === 'app.update') {
     for (const fn of appUpdateSubs) fn();
   } else if (msg.t === 'accounts.switch') {
@@ -152,6 +168,16 @@ export const watchOrchEvents = (onChanged: OrchChangedHandler, onConnect: Connec
   ensureConnected();
   return () => {
     orchSubs.delete(sub);
+    maybeClose();
+  };
+};
+
+export const watchChatDrafts = (onDraft: DraftSub['onDraft'], onConnect: ConnectHandler): (() => void) => {
+  const sub: DraftSub = { onDraft, onConnect };
+  draftSubs.add(sub);
+  ensureConnected();
+  return () => {
+    draftSubs.delete(sub);
     maybeClose();
   };
 };

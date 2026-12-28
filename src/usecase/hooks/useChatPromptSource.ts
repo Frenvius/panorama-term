@@ -235,6 +235,7 @@ export const useChatPromptSource = ({
       hint,
       ghost: chatState.suggestion ?? undefined,
       draftKey: `chat:draft:${tileId}`,
+      draftShared: true,
       historyKey: CHAT_HISTORY_KEY,
       suggest: commandList.all.length ? { slash: fetchSlash, file: fetchFiles } : undefined,
       mentionCwd: session?.cwd ?? cwd,

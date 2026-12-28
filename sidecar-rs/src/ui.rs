@@ -10,6 +10,7 @@ use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
+use crate::chat_sessions::drafts::Draft;
 use super::{seed_agent_binding, sessions, write_input};
 use crate::chat_sessions::{OpenRequest, forget_tile_session, manager, note_tile_session};
 
@@ -67,6 +68,10 @@ pub(crate) fn broadcast_orch_notify(event: Value) {
 
 pub(crate) fn broadcast_tile_wake(tile_id: &str) {
     send_event(json!({ "t": "tile.wake", "tileId": tile_id }));
+}
+
+pub(crate) fn broadcast_chat_draft(tile_id: &str, draft: &Draft, origin: &str) {
+    send_event(json!({ "t": "chat.draft", "tileId": tile_id, "text": draft.text, "at": draft.at, "origin": origin }));
 }
 
 pub(crate) fn broadcast_app_update() -> bool {

@@ -1,6 +1,7 @@
 import type {
   ChatTurnFiles,
   ChatCatalog,
+  SharedDraft,
   ChatClientFrame,
   ChatHistoryEntry,
   ChatPrefs,
@@ -52,6 +53,19 @@ export const postChatPrefs = async (prefs: ChatPrefs): Promise<void> => {
     body: JSON.stringify(prefs)
   });
   if (!res.ok) throw new Error(`chat-sessions prefs: ${res.status}`);
+};
+
+const draftPath = (tileId: string): string => `/chat-sessions/draft?tileId=${encodeURIComponent(tileId)}`;
+
+export const getChatDraft = (tileId: string): Promise<SharedDraft> => getJson(draftPath(tileId));
+
+export const postChatDraft = async (tileId: string, text: string, origin: string): Promise<SharedDraft> => {
+  const res = await fetch(`${SIDECAR_HTTP}${draftPath(tileId)}`, {
+    method: 'POST',
+    body: JSON.stringify({ text, origin })
+  });
+  if (!res.ok) throw new Error(`chat-sessions draft: ${res.status}`);
+  return (await res.json()) as SharedDraft;
 };
 
 export const getChatHistory = (cwd: string): Promise<ChatHistoryEntry[]> =>

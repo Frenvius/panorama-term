@@ -95,6 +95,7 @@ export interface PromptBarState {
   suggestInline?: boolean;
   overlay?: PromptBarOverlay;
   draftKey?: string | null;
+  draftShared?: boolean;
   historyKey?: string;
   argCommands?: Record<string, string[]>;
   suggest?: PromptBarSuggestFetchers;

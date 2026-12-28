@@ -2,7 +2,9 @@ export type ImageMarkerSegment = { kind: 'text'; text: string } | { kind: 'image
 
 const IMAGE_MARKER_RE = /\[(Image #(\d+))\]/g;
 
-export const stripImageMarkers = (text: string): string => text.replace(IMAGE_MARKER_RE, '').trim();
+export const removeImageMarkers = (text: string): string => text.replace(IMAGE_MARKER_RE, '');
+
+export const stripImageMarkers = (text: string): string => removeImageMarkers(text).trim();
 
 export const splitImageMarkers = (text: string, images: string[]): ImageMarkerSegment[] => {
   const segments: ImageMarkerSegment[] = [];

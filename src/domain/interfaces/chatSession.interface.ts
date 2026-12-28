@@ -403,3 +403,8 @@ export interface ChatHistoryEntry {
   title: string;
   updatedAt: number;
 }
+
+export interface SharedDraft {
+  at: number;
+  text: string;
+}
