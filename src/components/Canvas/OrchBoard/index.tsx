@@ -11,6 +11,7 @@ import ArchivedBoards from './ArchivedBoards';
 import styles from './styles.module.scss';
 import ScrollArea from '~/components/commons/ScrollArea';
 import { createResponseOrder } from '~/usecase/util/responseOrder';
+import { holdWheelOverScroller } from '~/usecase/util/wheelScroll';
 import { archivedProjectBoards, projectBoards } from '~/usecase/util/boardProject';
 import { projectRootPath } from '~/usecase/util/projectLayout';
 import { watchOrchEvents } from '~/adapter/ui/ui.client';
@@ -133,7 +134,7 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
 
   if (!runId) {
     return (
-      <div className={styles.root}>
+      <div className={styles.root} onWheel={holdWheelOverScroller}>
         <div className={styles.empty}>
           <SquareKanban size={32} strokeWidth={1.5} className={styles.emptyIcon} />
           <button type="button" className={styles.newBoardBtn} onClick={handleNewBoard}>
@@ -181,7 +182,7 @@ const OrchBoard = ({ runId, tileId, cwd, onPatchOrchTile }: OrchBoardProps) => {
   const cancelled = tasks.filter((t) => t.status === 'cancelled');
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} onWheel={holdWheelOverScroller}>
       <BoardHeader
         run={run}
         cwd={repo}
