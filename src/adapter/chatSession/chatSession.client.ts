@@ -49,7 +49,6 @@ export const getChatPrefs = (): Promise<ChatPrefs> => getJson('/chat-sessions/pr
 export const postChatPrefs = async (prefs: ChatPrefs): Promise<void> => {
   const res = await fetch(`${SIDECAR_HTTP}/chat-sessions/prefs`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
     body: JSON.stringify(prefs)
   });
   if (!res.ok) throw new Error(`chat-sessions prefs: ${res.status}`);
