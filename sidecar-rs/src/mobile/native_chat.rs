@@ -22,6 +22,7 @@ pub(super) struct NativeChatSub {
     pub rx: broadcast::Receiver<Frame>,
     pub last_seq: u64,
     items: Vec<Value>,
+    older: Option<u64>,
     images: ImagePaths,
     pending: Vec<Value>,
     reset_pending: bool,
@@ -161,25 +162,49 @@ fn event_to_item(id: &str, event: &SessionEvent) -> Option<Value> {
     }
 }
 
-fn items_from_stored(events: &[StoredEvent], cwd: &Path, images: &mut ImagePaths) -> Vec<Value> {
-    let start = events.len().saturating_sub(INITIAL_ITEMS);
-    events[start..]
-        .iter()
-        .flat_map(|se| event_items(&se.seq.to_string(), &se.event, cwd, images))
-        .collect()
+struct ItemPage {
+    items: Vec<Value>,
+    older: Option<u64>,
+}
+
+// Counts visible items: most stored events (reasoning, usage, hooks) draw nothing on the phone.
+fn last_page<'a>(
+    events: impl DoubleEndedIterator<Item = (u64, &'a SessionEvent)>,
+    cwd: &Path,
+    images: &mut ImagePaths,
+) -> ItemPage {
+    let mut events = events.rev();
+    let mut groups: Vec<Vec<Value>> = Vec::new();
+    let mut count = 0;
+    let mut first_seq = 0;
+    while count < INITIAL_ITEMS {
+        let Some((seq, event)) = events.next() else { break };
+        let items = event_items(&seq.to_string(), event, cwd, images);
+        if items.is_empty() {
+            continue;
+        }
+        count += items.len();
+        first_seq = seq;
+        groups.push(items);
+    }
+    let has_older = events.any(|(_, event)| event_to_item("", event).is_some());
+    ItemPage {
+        items: groups.into_iter().rev().flatten().collect(),
+        older: has_older.then_some(first_seq),
+    }
+}
+
+fn stored_page(events: &[StoredEvent], cwd: &Path, images: &mut ImagePaths) -> ItemPage {
+    last_page(events.iter().map(|se| (se.seq, &se.event)), cwd, images)
 }
 
 fn last_stored_seq(events: &[StoredEvent]) -> u64 {
     events.iter().map(|se| se.seq).last().unwrap_or(0)
 }
 
-fn items_from_wire(events: &[WireEvent], cwd: &Path, images: &mut ImagePaths) -> Vec<Value> {
-    let start = events.len().saturating_sub(INITIAL_ITEMS);
-    events[start..]
-        .iter()
-        .filter_map(|we| we.seq.map(|seq| (seq, &we.event)))
-        .flat_map(|(seq, event)| event_items(&seq.to_string(), event, cwd, images))
-        .collect()
+fn wire_page(events: &[WireEvent], cwd: &Path, images: &mut ImagePaths) -> ItemPage {
+    let stored: Vec<(u64, &SessionEvent)> = events.iter().filter_map(|we| we.seq.map(|seq| (seq, &we.event))).collect();
+    last_page(stored.into_iter(), cwd, images)
 }
 
 fn last_wire_seq(events: &[WireEvent]) -> u64 {
@@ -362,7 +387,7 @@ pub(super) fn subscribe(
 
     let last_seq = last_stored_seq(events);
     let mut images = ImagePaths::new();
-    let items = items_from_stored(events, &cwd_path, &mut images);
+    let ItemPage { items, older } = stored_page(events, &cwd_path, &mut images);
     let status = status_value(&session.status);
     let compacting = derive_compacting(events.iter().map(|se| &se.event));
     let hook = derive_hook(events.iter().map(|se| &se.event));
@@ -374,7 +399,8 @@ pub(super) fn subscribe(
 
     let body = json!({
         "sessionId": session_id_str,
-        "reset": full || after_seq.is_none(),
+        "reset": full || after_seq.is_none() || older.is_some(),
+        "older": older,
         "offset": last_seq,
         "items": items,
         "status": shown_status(&status, &prompt),
@@ -394,6 +420,7 @@ pub(super) fn subscribe(
         rx: outcome.rx,
         last_seq,
         items,
+        older,
         images,
         pending: Vec::new(),
         reset_pending: false,
@@ -446,7 +473,8 @@ fn reopen_sub(sub: &mut NativeChatSub) {
     sub.rx = outcome.rx;
     sub.last_seq = last_stored_seq(&outcome.events);
     let cwd = sub.cwd.clone();
-    sub.items = items_from_stored(&outcome.events, &cwd, &mut sub.images);
+    let page = stored_page(&outcome.events, &cwd, &mut sub.images);
+    (sub.items, sub.older) = (page.items, page.older);
     sub.queue = queue_value(&outcome.queue);
     sub.status = status_value(&outcome.session.status);
     sub.compacting = derive_compacting(outcome.events.iter().map(|se| &se.event));
@@ -488,7 +516,8 @@ fn apply_frame(sub: &mut NativeChatSub, frame: Frame) {
         Frame::Snapshot { session, events, queue, .. } => {
             sub.last_seq = last_wire_seq(&events);
             let cwd = sub.cwd.clone();
-            sub.items = items_from_wire(&events, &cwd, &mut sub.images);
+            let page = wire_page(&events, &cwd, &mut sub.images);
+            (sub.items, sub.older) = (page.items, page.older);
             sub.queue = queue_value(&queue);
             sub.status = status_value(&session.status);
             sub.compacting = derive_compacting(events.iter().map(|we| &we.event));
@@ -624,6 +653,14 @@ impl NativeChatSub {
         self.images.get(image_ref).cloned()
     }
 
+    pub(super) fn older_items(&mut self, before: u64) -> Result<Value, String> {
+        let mgr = manager().ok_or_else(|| "chat sessions unavailable".to_string())?;
+        let events = mgr.stored_events(self.session_id)?;
+        let end = events.partition_point(|se| se.seq < before);
+        let page = stored_page(&events[..end], &self.cwd, &mut self.images);
+        Ok(json!({ "items": page.items, "older": page.older }))
+    }
+
     pub(super) fn force_reset(&mut self) {
         self.pending.clear();
         self.reset_pending = true;
@@ -634,11 +671,11 @@ impl NativeChatSub {
 pub(super) fn take_push_body(sub: &mut NativeChatSub) -> Value {
     let reset = std::mem::take(&mut sub.reset_pending);
     let pending = std::mem::take(&mut sub.pending);
-    let tail_start = sub.items.len().saturating_sub(INITIAL_ITEMS);
-    let items = if reset { Value::Array(sub.items[tail_start..].to_vec()) } else { Value::Array(pending) };
+    let items = if reset { Value::Array(sub.items.clone()) } else { Value::Array(pending) };
     json!({
         "sessionId": sub.session_id.to_string(),
         "reset": reset,
+        "older": sub.older,
         "offset": sub.last_seq,
         "items": items,
         "queue": sub.queue,
@@ -756,6 +793,28 @@ mod tests {
         assert!(event_items("10", &plain[0], Path::new("/work"), &mut images)[0].get("files").is_none());
     }
 
+    #[test]
+    fn pages_count_visible_items_and_link_to_the_older_page() {
+        let total = INITIAL_ITEMS as u64 + 5;
+        let stored: Vec<StoredEvent> = (0..total)
+            .flat_map(|n| {
+                let hidden = json!({ "type": "hook_phase", "hook": null });
+                events(json!([{ "type": "user_message", "text": format!("m{n}"), "images": [] }, hidden, hidden]))
+            })
+            .zip(1u64..)
+            .map(|(event, seq)| StoredEvent { seq, at: 0, event })
+            .collect();
+        let mut images = ImagePaths::new();
+        let newest = stored_page(&stored, Path::new("/work"), &mut images);
+        assert_eq!(newest.items.len(), INITIAL_ITEMS);
+        assert_eq!(newest.items[0]["text"], "m5");
+        let end = stored.partition_point(|se| se.seq < newest.older.unwrap());
+        let oldest = stored_page(&stored[..end], Path::new("/work"), &mut images);
+        assert_eq!(oldest.items.len(), 5);
+        assert_eq!(oldest.items[0]["text"], "m0");
+        assert_eq!(oldest.older, None);
+    }
+
     fn empty_sub() -> NativeChatSub {
         NativeChatSub {
             session_id: SessionId::from_str("00000000-0000-4000-8000-000000000001").unwrap(),
@@ -763,6 +822,7 @@ mod tests {
             rx: broadcast::channel(1).1,
             last_seq: 0,
             items: Vec::new(),
+            older: None,
             images: ImagePaths::new(),
             pending: Vec::new(),
             reset_pending: false,

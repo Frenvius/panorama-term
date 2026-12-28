@@ -2426,6 +2426,10 @@ impl ChatSessions {
         Ok(events)
     }
 
+    pub fn stored_events(&self, session_id: SessionId) -> Result<Vec<StoredEvent>, String> {
+        self.load_stored_rows_blocking(session_id)
+    }
+
     fn load_stored_rows_blocking(&self, session_id: SessionId) -> Result<Vec<StoredEvent>, String> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.send_store(StoreCommand::LoadStored {

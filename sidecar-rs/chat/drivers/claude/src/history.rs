@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -8,7 +8,6 @@ use chat_session::{HistoryEntry, Provider, SessionEvent, one_line_title};
 
 use crate::translate::Translator;
 
-const TAIL_BYTES: u64 = 512 * 1024;
 const MAX_ENTRIES: usize = 50;
 const HEAD_BYTES: u64 = 64 * 1024;
 const HISTORY_TAIL_BYTES: u64 = 128 * 1024;
@@ -28,20 +27,18 @@ const HARNESS_TAGS: [&str; 12] = [
     "user-prompt-submit-hook",
 ];
 
-fn read_tail(path: &Path) -> Option<(String, bool)> {
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    if len <= TAIL_BYTES {
-        let mut buf = Vec::with_capacity(len as usize);
-        file.read_to_end(&mut buf).ok()?;
-        return Some((String::from_utf8_lossy(&buf).into_owned(), false));
-    }
-    file.seek(SeekFrom::Start(len - TAIL_BYTES)).ok()?;
-    let mut buf = Vec::with_capacity(TAIL_BYTES as usize);
-    file.read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf).into_owned();
-    let start = text.find('\n').map(|at| at + 1).unwrap_or(text.len());
-    Some((text[start..].to_string(), true))
+fn transcript_rows(path: &Path) -> Option<impl Iterator<Item = Value>> {
+    let mut reader = BufReader::new(File::open(path).ok()?);
+    let mut line = Vec::new();
+    Some(std::iter::from_fn(move || loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line).ok()? == 0 {
+            return None;
+        }
+        if let Ok(row) = serde_json::from_str(String::from_utf8_lossy(&line).trim()) {
+            return Some(row);
+        }
+    }))
 }
 
 fn claude_home() -> Option<PathBuf> {
@@ -318,9 +315,13 @@ pub fn history_title(session_id: &str, cwd: &Path) -> Option<String> {
 }
 
 pub fn parse_transcript(raw: &str) -> Vec<SessionEvent> {
+    parse_rows(json_rows(raw))
+}
+
+fn parse_rows(rows: impl Iterator<Item = Value>) -> Vec<SessionEvent> {
     let mut translator = Translator::default();
     let mut events = Vec::new();
-    for row in json_rows(raw) {
+    for row in rows {
         if row.get("type").and_then(|t| t.as_str()) == Some("user") {
             if let Some(text) = user_text(&row) {
                 events.push(SessionEvent::UserMessage {
@@ -353,10 +354,7 @@ pub fn load_history_events(session_id: &str, cwd: Option<&Path>) -> Vec<SessionE
     let Some(path) = find_transcript(session_id, cwd_owned.as_deref()) else {
         return Vec::new();
     };
-    let Some((raw, _)) = read_tail(&path) else {
-        return Vec::new();
-    };
-    parse_transcript(&raw)
+    transcript_rows(&path).map(parse_rows).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -407,6 +405,25 @@ mod tests {
                 if message_id == "msg-2" && text == "Found main.rs and lib.rs."
         ));
         assert!(matches!(&events[5], SessionEvent::TurnInterrupted));
+    }
+
+    #[test]
+    fn reads_messages_from_before_a_compaction_in_a_large_transcript() {
+        let path = std::env::temp_dir().join(format!("panorama-claude-large-{}.jsonl", std::process::id()));
+        let rows = [
+            r#"{"type":"user","message":{"content":"first"}}"#.to_string(),
+            format!(r#"{{"type":"attachment","data":"{}"}}"#, "x".repeat(1024 * 1024)),
+            r#"{"type":"system","subtype":"compact_boundary"}"#.to_string(),
+            r#"{"type":"user","message":{"content":"last"}}"#.to_string(),
+        ];
+        std::fs::write(&path, rows.join("\n")).unwrap();
+        let events = transcript_rows(&path).map(parse_rows).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [SessionEvent::UserMessage { text: first, .. }, SessionEvent::Compacted { .. }, SessionEvent::UserMessage { text: last, .. }]
+                if first == "first" && last == "last"
+        ));
     }
 
     #[test]

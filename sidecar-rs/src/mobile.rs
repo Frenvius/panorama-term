@@ -1677,6 +1677,7 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
         None => chat::ChatChunk {
             items: Vec::new(),
             offset: offset.unwrap_or(0),
+            older: None,
         },
     };
     let model = agent_model_label(tile_id);
@@ -1697,6 +1698,7 @@ fn chat_update(tile_id: &str, cursor: Option<&ChatCursor>) -> Result<(ChatCursor
         "sessionId": session_id,
         "reset": offset.is_none(),
         "offset": chunk.offset,
+        "older": chunk.older,
         "items": chunk.items,
         "status": next.status,
         "compacting": compacting,
@@ -1940,8 +1942,8 @@ const METHODS: &[&str] = &[
     "caps", "ping", "host.call", "tiles.list", "tile.open", "chat.open", "chat.endpoints", "tile.rename", "tile.close",
     "run.list", "run.start", "run.stop", "git.status", "git.diff", "git.stage", "git.unstage",
     "git.commit", "git.push", "fs.list", "fs.read", "fs.search", "fs.image", "fs.dirs", "term.subscribe",
-    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.image", "chat.draft", "chat.setDraft", "term.input", "agent.answer",
-    "agent.attach", "agent.send", "agent.stop", "agent.rewind", "push.register", "push.prefs", "push.setPrefs", "push.mute",
+    "term.unsubscribe", "chat.subscribe", "chat.unsubscribe", "chat.older", "chat.image", "chat.draft", "chat.setDraft", "term.input",
+    "agent.answer", "agent.attach", "agent.send", "agent.stop", "agent.rewind", "push.register", "push.prefs", "push.setPrefs", "push.mute",
     "agent.usage", "agent.history", "agent.models", "agent.select", "accounts.list", "accounts.switch", "accounts.rename",
     "accounts.project", "accounts.setProject",
 ];
@@ -2182,6 +2184,27 @@ async fn dispatch(method: &str, p: &Value, subs: &mut Subs) -> Result<Value, Str
             let path = path.ok_or("tile has no transcript")?;
             let image_ref = str_param(p, "ref")?.to_string();
             blocking(move || chat::image_chunk(&path, &image_ref, offset)).await
+        }
+        "chat.older" => {
+            let tile_id = str_param(p, "tileId")?;
+            let session_id = str_param(p, "sessionId")?;
+            let before = p["before"].as_u64().ok_or("before required")?;
+            if let Some(sub) = subs.native_chats.get_mut(tile_id) {
+                if sub.session_id.to_string() != session_id {
+                    return Err("conversation changed".into());
+                }
+                return sub.older_items(before);
+            }
+            let (current, path) = transcript_for(tile_id)?;
+            if current != session_id {
+                return Err("conversation changed".into());
+            }
+            let path = path.ok_or("tile has no transcript")?;
+            blocking(move || {
+                let page = chat::read_older(&path, before).map_err(|e| e.to_string())?;
+                Ok(json!({ "items": page.items, "older": page.older }))
+            })
+            .await
         }
         "chat.unsubscribe" => {
             let tile_id = str_param(p, "tileId")?;

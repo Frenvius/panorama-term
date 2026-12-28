@@ -19,6 +19,12 @@ const SUMMARY_KEYS: &[&str] = &["command", "file_path", "path", "pattern", "url"
 pub struct ChatChunk {
     pub items: Vec<Value>,
     pub offset: u64,
+    pub older: Option<u64>,
+}
+
+pub struct ChatPage {
+    pub items: Vec<Value>,
+    pub older: Option<u64>,
 }
 
 pub fn clip(text: &str, cap: usize) -> String {
@@ -369,23 +375,64 @@ pub fn read_chunk(path: &Path, offset: Option<u64>) -> std::io::Result<ChatChunk
         return Ok(ChatChunk {
             items: parse_lines(&String::from_utf8_lossy(&buf[..complete])),
             offset: start + complete as u64,
+            older: None,
         });
     }
 
+    let end = complete_end(&mut file, len)?;
+    let page = page_before(&mut file, end)?;
+    Ok(ChatChunk { items: page.items, offset: end, older: page.older })
+}
+
+pub fn read_older(path: &Path, before: u64) -> std::io::Result<ChatPage> {
+    let mut file = std::fs::File::open(path)?;
+    let end = before.min(file.metadata()?.len());
+    page_before(&mut file, end)
+}
+
+fn read_range(file: &mut std::fs::File, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::new();
+    file.take(end - start).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+fn complete_end(file: &mut std::fs::File, len: u64) -> std::io::Result<u64> {
     let mut window = TAIL_WINDOW;
     loop {
         let from = len.saturating_sub(window);
-        let buf = read_from(&mut file, from)?;
+        let complete = line_end(&read_range(file, from, len)?);
+        if complete > 0 || from == 0 {
+            return Ok(from + complete as u64);
+        }
+        window = window.saturating_mul(4);
+    }
+}
+
+// `end` and the returned `older` are always line starts, so pages never split or repeat a line.
+fn page_before(file: &mut std::fs::File, end: u64) -> std::io::Result<ChatPage> {
+    let mut window = TAIL_WINDOW;
+    loop {
+        let from = end.saturating_sub(window);
+        let buf = read_range(file, from, end)?;
         let skip = if from == 0 { 0 } else { buf.iter().position(|b| *b == b'\n').map_or(buf.len(), |i| i + 1) };
-        let complete = line_end(&buf).max(skip);
-        let mut items = parse_lines(&String::from_utf8_lossy(&buf[skip..complete]));
-        if items.len() >= INITIAL_ITEMS || from == 0 {
-            if items.len() > INITIAL_ITEMS {
-                items.drain(..items.len() - INITIAL_ITEMS);
+        let mut start = buf.len();
+        let mut count = 0;
+        let mut lines = Vec::new();
+        for line in buf[skip..].split_inclusive(|b| *b == b'\n').rev() {
+            let items = parse_lines(&String::from_utf8_lossy(line));
+            start -= line.len();
+            count += items.len();
+            lines.push(items);
+            if count >= INITIAL_ITEMS {
+                break;
             }
-            return Ok(ChatChunk {
-                items,
-                offset: from + complete as u64,
+        }
+        if count >= INITIAL_ITEMS || from == 0 {
+            let at = from + start as u64;
+            return Ok(ChatPage {
+                items: lines.into_iter().rev().flatten().collect(),
+                older: (at > 0).then_some(at),
             });
         }
         window = window.saturating_mul(4);
@@ -747,6 +794,10 @@ mod tests {
         assert_eq!(chunk.items.len(), INITIAL_ITEMS);
         assert_eq!(chunk.items[0]["text"], "m5");
         assert_eq!(chunk.offset, raw.len() as u64);
+        let older = read_older(&dir, chunk.older.unwrap()).unwrap();
+        let texts: Vec<&str> = older.items.iter().filter_map(|item| item["text"].as_str()).collect();
+        assert_eq!(texts, ["m0", "m1", "m2", "m3", "m4"]);
+        assert_eq!(older.older, None);
         let _ = std::fs::remove_file(dir);
     }
 
