@@ -14,6 +14,7 @@ import { BUILTIN_THEME, setThemeChoice, setThemePref } from '~/usecase/util/them
 import { orchSettingsActions } from '~/usecase/hooks/useOrchSettings';
 import { setMemoryVisible } from '~/usecase/hooks/useMemoryVisible';
 import { setUsageProviders } from '~/usecase/hooks/useUsageProviders';
+import { NEW_PROJECT_SIZING_KEY, NEW_PROJECT_WIDTH_KEY, NEW_PROJECT_HEIGHT_KEY, NEW_PROJECT_WIDTH_DEFAULT, NEW_PROJECT_HEIGHT_DEFAULT } from '~/usecase/util/constants';
 import { MAX_ZOOM_KEY, FRAME_PAD_KEY, FRAME_PAD_DEFAULT, REORDER_MODE_KEY, USAGE_PROVIDERS, IDLE_COMPACTION_KEY } from '~/usecase/util/constants';
 
 export const resetCanvas = (): void => {
@@ -21,6 +22,9 @@ export const resetCanvas = (): void => {
   void setSetting(MAX_ZOOM_KEY, 1);
   void setSetting(REORDER_MODE_KEY, 'default');
   void setSetting(FRAME_PAD_KEY, FRAME_PAD_DEFAULT);
+  void setSetting(NEW_PROJECT_SIZING_KEY, 'match');
+  void setSetting(NEW_PROJECT_WIDTH_KEY, NEW_PROJECT_WIDTH_DEFAULT);
+  void setSetting(NEW_PROJECT_HEIGHT_KEY, NEW_PROJECT_HEIGHT_DEFAULT);
   setMinimapPinned(false);
   setMinimapCorner('bottom-right');
   setCanvasSidebarMode('overlay');
@@ -72,7 +76,7 @@ export const resetShortcuts = (): void => {
 };
 
 export const RESET_DESCRIPTIONS: Partial<Record<string, string>> = {
-  canvas: 'Tab scope, maximum zoom, layout mode, gap, minimap visibility and corner, sidebar placement.',
+  canvas: 'Tab scope, maximum zoom, layout mode, gap, new project size, minimap visibility and corner, sidebar placement.',
   appearance: 'Theme mode, dark and light theme, interface and code fonts, tile header parts.',
   terminal: 'Default shell and terminal font.',
   notifications: 'Toasts on, hidden over fullscreen apps, toast corner and display monitor.',
