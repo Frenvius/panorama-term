@@ -18,7 +18,7 @@ use driver_codex::CodexDriver;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::chat_sessions::checkpoint::{self, CheckpointPhase};
+use crate::chat_sessions::checkpoint::{self, CheckpointPhase, TurnStats};
 use crate::chat_sessions::queue_file::QueueFile;
 use crate::chat_sessions::{idle_compact, relays};
 use crate::linked_notes_context;
@@ -26,6 +26,8 @@ use crate::linked_notes_context;
 const CHANNEL_CAPACITY: usize = 256;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const UNWATCHED_GRACE: Duration = Duration::from_secs(30);
+const FILE_JOB_POLL: Duration = Duration::from_millis(20);
+const FILES_BUSY: &str = "Still saving this chat's file checkpoint. Try again in a moment.";
 const MAX_TITLE_CHARS: usize = 48;
 const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 const MAX_REPLAY_GAP: usize = 2000;
@@ -242,6 +244,16 @@ struct EventTransition {
     error_message: Option<String>,
 }
 
+// Git work on a session's folder. It runs without the manager lock, which every chat shares; the
+// session counts as busy until it ends, so its next prompt cannot change the files being recorded.
+struct FileJob {
+    id: u64,
+    held_input: Option<UserInput>,
+    interrupted: bool,
+    // A queue flush was asked for meanwhile and is owed once the job ends.
+    flush_owed: bool,
+}
+
 struct State {
     sessions: HashMap<SessionId, Session>,
     drivers: HashMap<SessionId, RunningDriver>,
@@ -257,6 +269,10 @@ struct State {
     next_queue_id: u64,
     next_idle_generation: u64,
     open_checkpoints: HashMap<SessionId, usize>,
+    file_jobs: HashMap<SessionId, FileJob>,
+    // Keeps the git work of one session in order, including captures that do not hold the session.
+    file_gates: HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>,
+    next_file_job: u64,
     tile_ids: HashMap<SessionId, String>,
     last_notes_contexts: HashMap<SessionId, String>,
     // Drivers started before a change they can only pick up by restarting.
@@ -306,6 +322,9 @@ impl ChatSessions {
             next_queue_id: last_queue_id + 1,
             next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
+            file_jobs: HashMap::new(),
+            file_gates: HashMap::new(),
+            next_file_job: 1,
             tile_ids: HashMap::new(),
             last_notes_contexts: HashMap::new(),
             stale_drivers: HashSet::new(),
@@ -444,6 +463,10 @@ impl ChatSessions {
     }
 
     fn interrupt_locked(&self, inner: &mut State, session_id: SessionId) {
+        if let Some(job) = inner.file_jobs.get_mut(&session_id).filter(|job| job.held_input.is_some()) {
+            job.interrupted = true;
+            return;
+        }
         let Some(running) = inner.drivers.get_mut(&session_id) else {
             return;
         };
@@ -566,6 +589,9 @@ impl ChatSessions {
         inner.in_flight.remove(&session_id);
         inner.turn_queue.remove(&session_id);
         inner.pending_inputs.remove(&session_id);
+        if prompt_held(&inner, session_id) {
+            inner.file_jobs.remove(&session_id);
+        }
         self.save_queue(&inner);
         if let Some(running) = inner.drivers.remove(&session_id) {
             let _ = running.driver.shutdown();
@@ -590,19 +616,39 @@ impl ChatSessions {
         turn: usize,
         target: RevertTarget,
     ) -> Result<(), String> {
+        let restores_files = matches!(target, RevertTarget::Files | RevertTarget::Both);
+        self.wait_for_file_job(session_id);
+        let (cwd, job) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            self.cancel_idle_timer(&mut inner, session_id);
+            let session = inner
+                .sessions
+                .get(&session_id)
+                .ok_or_else(|| format!("session not found: {session_id}"))?;
+            let cwd = session.cwd.clone();
+            if turn_running(&inner, session_id) || prompt_held(&inner, session_id) {
+                return Err("Cannot revert while a turn is running.".to_string());
+            }
+            if inner.file_jobs.contains_key(&session_id) {
+                return Err(FILES_BUSY.to_string());
+            }
+            (cwd, Self::begin_file_job(&mut inner, session_id, None))
+        };
+        let restored = match restores_files {
+            true => self
+                .ensure_turn_exists(session_id, turn)
+                .and_then(|_| checkpoint::restore_files(&cwd, &session_id, turn)),
+            false => Ok(()),
+        };
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        self.cancel_idle_timer(&mut inner, session_id);
-        if inner.in_flight.contains_key(&session_id) {
-            return Err("Cannot revert while a turn is running.".to_string());
+        let Some(job) = Self::end_file_job(&mut inner, session_id, job) else {
+            return Err(format!("session not found: {session_id}"));
+        };
+        let reverted = restored.and_then(|()| self.revert_locked(&mut inner, session_id, turn, target));
+        if job.flush_owed {
+            self.flush_queued_turns(&mut inner, session_id);
         }
-        let session = inner
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("session not found: {session_id}"))?;
-        if matches!(session.status, SessionStatus::Running | SessionStatus::AwaitingPermission) {
-            return Err("Cannot revert while a turn is running.".to_string());
-        }
-        self.revert_locked(&mut inner, session_id, turn, target)
+        reverted
     }
 
     pub fn rewind_to_message(
@@ -621,6 +667,10 @@ impl ChatSessions {
     pub fn take_back(self: &Arc<Self>, session_id: SessionId) -> Result<Option<(String, Vec<String>)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.cancel_idle_timer(&mut inner, session_id);
+        if prompt_held(&inner, session_id) {
+            self.interrupt_locked(&mut inner, session_id);
+            return Ok(None);
+        }
         let rows = self.load_stored_rows_blocking(session_id)?;
         let Some(last_prompt) = rows
             .iter()
@@ -644,6 +694,7 @@ impl ChatSessions {
             .count();
         Self::stop_driver(&mut inner, session_id);
         inner.in_flight.remove(&session_id);
+        inner.file_jobs.remove(&session_id);
         inner.pending_inputs.remove(&session_id);
         if let Some(session) = inner.sessions.get_mut(&session_id) {
             if matches!(
@@ -683,10 +734,6 @@ impl ChatSessions {
         };
         let cut_seq = user_event.seq;
 
-        if matches!(target, RevertTarget::Files | RevertTarget::Both) {
-            checkpoint::restore_files(&session.cwd, &session_id, turn)?;
-        }
-
         let mut session = session;
         if matches!(target, RevertTarget::Conversation | RevertTarget::Both) {
             self.truncate_events(session_id, cut_seq)?;
@@ -724,7 +771,7 @@ impl ChatSessions {
                 _ => None,
             });
             session.title = truncate_title(&first_prompt.unwrap_or_default());
-            checkpoint::prune_refs_from(&session.cwd, &session_id, turn);
+            self.prune_checkpoints(inner, session_id, session.cwd.clone(), turn);
         }
 
         let snapshot = session.clone();
@@ -845,7 +892,7 @@ impl ChatSessions {
     pub fn fork(self: &Arc<Self>, session_id: SessionId, turn: usize) -> Result<SessionId, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.cancel_idle_timer(&mut inner, session_id);
-        if inner.in_flight.contains_key(&session_id) {
+        if inner.in_flight.contains_key(&session_id) || prompt_held(&inner, session_id) {
             return Err("Cannot fork while a turn is running.".to_string());
         }
         let session = inner
@@ -949,7 +996,7 @@ impl ChatSessions {
 
     pub fn set_account(self: &Arc<Self>, session_id: SessionId, account: Option<String>) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let busy = inner.in_flight.contains_key(&session_id);
+        let busy = inner.in_flight.contains_key(&session_id) || prompt_held(&inner, session_id);
         let Some(session) = inner.sessions.get_mut(&session_id) else {
             return Err(format!("session not found: {session_id}"));
         };
@@ -1085,6 +1132,8 @@ impl ChatSessions {
         inner.fork_targets.remove(&session_id);
         inner.idle_generations.remove(&session_id);
         inner.open_checkpoints.remove(&session_id);
+        inner.file_jobs.remove(&session_id);
+        inner.file_gates.remove(&session_id);
         inner.next_selections.remove(&session_id);
         inner.stale_drivers.remove(&session_id);
         inner.tile_ids.remove(&session_id);
@@ -1319,6 +1368,10 @@ impl ChatSessions {
 
     // Releases one prompt per turn: the rest must stay here, where they are shown, editable and saved.
     fn flush_queued_turns(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
+        if let Some(job) = inner.file_jobs.get_mut(&session_id) {
+            job.flush_owed = true;
+            return;
+        }
         let mut released = false;
         while !turn_in_progress(inner, session_id) {
             let Some(item) = queue_take_first(inner, session_id) else {
@@ -1577,8 +1630,42 @@ impl ChatSessions {
         Some(wrapped)
     }
 
+    // The files are recorded before the prompt leaves, or the turn's own edits would be in the snapshot.
     fn send_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, input: UserInput) {
-        self.capture_turn_start(inner, session_id);
+        let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
+            return;
+        };
+        let job = Self::begin_file_job(inner, session_id, Some(input));
+        self.spawn_file_work(
+            inner,
+            session_id,
+            move |mgr| {
+                let turn = mgr.count_user_messages_blocking(session_id).ok()?;
+                checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start).ok()?;
+                Some(turn)
+            },
+            move |mgr, captured| mgr.finish_turn_start(session_id, job, captured.flatten()),
+        );
+    }
+
+    fn finish_turn_start(self: &Arc<Self>, session_id: SessionId, job: u64, captured: Option<usize>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(job) = Self::end_file_job(&mut inner, session_id, job) else {
+            return;
+        };
+        if let Some(turn) = captured {
+            inner.open_checkpoints.insert(session_id, turn);
+        }
+        if let Some(input) = job.held_input {
+            self.deliver_input(&mut inner, session_id, input);
+        }
+        self.flush_queued_turns(&mut inner, session_id);
+        if job.interrupted {
+            self.interrupt_locked(&mut inner, session_id);
+        }
+    }
+
+    fn deliver_input(self: &Arc<Self>, inner: &mut State, session_id: SessionId, input: UserInput) {
         let notes = Self::fresh_notes_context(inner, session_id);
         let prefix = match (inner.seed_contexts.remove(&session_id), notes) {
             (Some(seed), Some(notes)) => Some(format!("{seed}\n\n{notes}")),
@@ -1931,7 +2018,7 @@ impl ChatSessions {
             .filter(|event| matches!(event, SessionEvent::UserMessage { .. }))
             .count();
         if new_messages > 0 {
-            self.capture_steered_starts(&inner, session_id, new_messages);
+            self.capture_steered_starts(&mut inner, session_id, new_messages);
         }
 
         if batch.iter().any(|event| {
@@ -1954,7 +2041,8 @@ impl ChatSessions {
             .sessions
             .get(&session_id)
             .is_some_and(|session| matches!(session.status, SessionStatus::Idle))
-            && !turn_in_progress(&inner, session_id);
+            && !turn_running(&inner, session_id)
+            && !has_queued(&inner, session_id);
         if let Some(session) = inner.sessions.get(&session_id) {
             for event in self.phone_alerts(session_id, &batch, still_idle) {
                 crate::mobile::chat_event(session.clone(), event);
@@ -2140,30 +2228,84 @@ impl ChatSessions {
         }
     }
 
-    fn capture_turn_start(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
-        let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
-            return;
+    fn wait_for_file_job(&self, session_id: SessionId) {
+        let deadline = Instant::now() + checkpoint::CAPTURE_TIMEOUT;
+        let working = || {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.file_jobs.contains_key(&session_id) && !prompt_held(&inner, session_id)
         };
-        let Ok(turn) = self.count_user_messages_blocking(session_id) else {
-            return;
-        };
-        if checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start).is_ok() {
-            inner.open_checkpoints.insert(session_id, turn);
+        while working() && Instant::now() < deadline {
+            thread::sleep(FILE_JOB_POLL);
         }
     }
 
-    fn capture_steered_starts(self: &Arc<Self>, inner: &State, session_id: SessionId, new_messages: usize) {
+    fn begin_file_job(inner: &mut State, session_id: SessionId, held_input: Option<UserInput>) -> u64 {
+        let id = inner.next_file_job;
+        inner.next_file_job += 1;
+        inner.file_jobs.insert(session_id, FileJob { id, held_input, interrupted: false, flush_owed: false });
+        id
+    }
+
+    // None when the job was dropped meanwhile, so its result no longer applies.
+    fn end_file_job(inner: &mut State, session_id: SessionId, id: u64) -> Option<FileJob> {
+        inner.file_jobs.get(&session_id).filter(|job| job.id == id)?;
+        inner.file_jobs.remove(&session_id)
+    }
+
+    fn spawn_file_work<T: Send + 'static>(
+        self: &Arc<Self>,
+        inner: &mut State,
+        session_id: SessionId,
+        work: impl FnOnce(&Self) -> T + Send + 'static,
+        done: impl FnOnce(&Arc<Self>, Option<T>) + Send + 'static,
+    ) {
+        let gate = inner.file_gates.entry(session_id).or_default().clone();
+        let this = self.clone();
+        tokio::spawn(async move {
+            let _turn = gate.lock_owned().await;
+            let worker = this.clone();
+            let result = tokio::task::spawn_blocking(move || work(&worker)).await;
+            if let Err(error) = &result {
+                eprintln!("panorama: checkpoint work failed for {session_id}: {error}");
+            }
+            done(&this, result.ok());
+        });
+    }
+
+    fn capture_steered_starts(self: &Arc<Self>, inner: &mut State, session_id: SessionId, new_messages: usize) {
         let Some(cwd) = inner.sessions.get(&session_id).map(|session| session.cwd.clone()) else {
             return;
         };
-        let Ok(total) = self.count_user_messages_blocking(session_id) else {
-            return;
-        };
-        for turn in total.saturating_sub(new_messages)..total {
-            if !checkpoint::has_ref(&cwd, &session_id, turn, CheckpointPhase::Start) {
-                let _ = checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start);
-            }
-        }
+        self.spawn_file_work(
+            inner,
+            session_id,
+            move |mgr| {
+                let Ok(total) = mgr.count_user_messages_blocking(session_id) else {
+                    return;
+                };
+                for turn in total.saturating_sub(new_messages)..total {
+                    if !checkpoint::has_ref(&cwd, &session_id, turn, CheckpointPhase::Start) {
+                        let _ = checkpoint::capture(&cwd, &session_id, turn, CheckpointPhase::Start);
+                    }
+                }
+            },
+            |_, _| {},
+        );
+    }
+
+    fn prune_checkpoints(self: &Arc<Self>, inner: &mut State, session_id: SessionId, cwd: PathBuf, turn: usize) {
+        let job = Self::begin_file_job(inner, session_id, None);
+        self.spawn_file_work(
+            inner,
+            session_id,
+            move |_| checkpoint::prune_refs_from(&cwd, &session_id, turn),
+            move |mgr, _| {
+                let mut inner = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if Self::end_file_job(&mut inner, session_id, job).is_some_and(|job| job.flush_owed) {
+                    mgr.flush_queued_turns(&mut inner, session_id);
+                }
+            },
+        );
     }
 
     fn capture_turn_checkpoint(self: &Arc<Self>, inner: &mut State, session_id: SessionId) {
@@ -2171,21 +2313,43 @@ impl ChatSessions {
             return;
         };
         let opened = inner.open_checkpoints.remove(&session_id);
-        let Some(last) = self
-            .count_user_messages_blocking(session_id)
-            .ok()
-            .and_then(|count| count.checked_sub(1))
-        else {
-            return;
-        };
-        if opened.is_none() && self.has_checkpoint_blocking(session_id, last) {
+        // A prompt already waiting on its own capture keeps that job.
+        if inner.file_jobs.contains_key(&session_id) {
             return;
         }
+        let job = Self::begin_file_job(inner, session_id, None);
+        self.spawn_file_work(
+            inner,
+            session_id,
+            move |mgr| mgr.record_turn_end(session_id, &cwd, opened),
+            move |mgr, recorded| mgr.finish_turn_checkpoint(session_id, job, recorded.flatten()),
+        );
+    }
+
+    fn record_turn_end(&self, session_id: SessionId, cwd: &Path, opened: Option<usize>) -> Option<(usize, TurnStats)> {
+        let last = self.count_user_messages_blocking(session_id).ok()?.checked_sub(1)?;
+        if opened.is_none() && self.has_checkpoint_blocking(session_id, last) {
+            return None;
+        }
         let turn = opened.map_or(last, |first| first.min(last));
-        let stats = match checkpoint::capture_end_range(&cwd, &session_id, turn, last) {
-            Ok(stats) => stats,
-            Err(_) => return,
+        let stats = checkpoint::capture_end_range(cwd, &session_id, turn, last).ok()?;
+        Some((turn, stats))
+    }
+
+    fn finish_turn_checkpoint(self: &Arc<Self>, session_id: SessionId, job: u64, recorded: Option<(usize, TurnStats)>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(job) = Self::end_file_job(&mut inner, session_id, job) else {
+            return;
         };
+        if let Some((turn, stats)) = recorded {
+            self.record_checkpoint(&inner, session_id, turn, stats);
+        }
+        if job.flush_owed {
+            self.flush_queued_turns(&mut inner, session_id);
+        }
+    }
+
+    fn record_checkpoint(&self, inner: &State, session_id: SessionId, turn: usize, stats: TurnStats) {
         let event = SessionEvent::Checkpoint {
             turn,
             files: stats.files,
@@ -2289,6 +2453,13 @@ impl ChatSessions {
         matches!(reply_rx.recv(), Ok(Ok(true)))
     }
 
+    fn ensure_turn_exists(&self, session_id: SessionId, turn: usize) -> Result<(), String> {
+        match turn < self.count_user_messages_blocking(session_id)? {
+            true => Ok(()),
+            false => Err(format!("Turn {turn} has no user message to revert.")),
+        }
+    }
+
     fn load_stored_blocking(&self, session_id: SessionId) -> Result<Vec<SessionEvent>, String> {
         Ok(self
             .load_stored_rows_blocking(session_id)?
@@ -2356,6 +2527,7 @@ impl ChatSessions {
     pub fn busy(&self) -> bool {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         !inner.in_flight.is_empty()
+            || !inner.file_jobs.is_empty()
             || inner.drivers.keys().any(|id| turn_in_progress(&inner, *id))
     }
 }
@@ -3190,6 +3362,14 @@ fn turn_has_output<'a>(mut events: impl Iterator<Item = &'a SessionEvent>) -> bo
 }
 
 fn turn_in_progress(inner: &State, session_id: SessionId) -> bool {
+    inner.file_jobs.contains_key(&session_id) || turn_running(inner, session_id)
+}
+
+fn prompt_held(inner: &State, session_id: SessionId) -> bool {
+    inner.file_jobs.get(&session_id).is_some_and(|job| job.held_input.is_some())
+}
+
+fn turn_running(inner: &State, session_id: SessionId) -> bool {
     inner.in_flight.contains_key(&session_id)
         || inner.drivers.get(&session_id).is_some_and(|running| running.awaiting_turn)
         || inner.sessions.get(&session_id).is_some_and(|session| {
@@ -3499,6 +3679,9 @@ mod tests {
             next_queue_id: 1,
             next_idle_generation: 1,
             open_checkpoints: HashMap::new(),
+            file_jobs: HashMap::new(),
+            file_gates: HashMap::new(),
+            next_file_job: 1,
             tile_ids: HashMap::new(),
             last_notes_contexts: HashMap::new(),
             stale_drivers: HashSet::new(),
@@ -3880,6 +4063,14 @@ mod tests {
             .collect()
     }
 
+    async fn next_sent(command_rx: &Receiver<DriverCommand>) -> Vec<String> {
+        wait_for(|| Some(sent_texts(command_rx)).filter(|sent| !sent.is_empty())).await.unwrap_or_default()
+    }
+
+    async fn files_settled(mgr: &Arc<ChatSessions>, id: SessionId) {
+        wait_for(|| (!mgr.inner.lock().unwrap().file_jobs.contains_key(&id)).then_some(())).await.expect("file job ended");
+    }
+
     fn turn_completed() -> SessionEvent {
         SessionEvent::TurnCompleted { usage: None, cost_usd: None }
     }
@@ -3907,7 +4098,7 @@ mod tests {
         mgr.send(id, turn_request("three")).unwrap();
 
         assert!(mgr.handle_event_batch(id, 1, vec![turn_completed()], None));
-        assert_eq!(sent_texts(&command_rx), ["one"]);
+        assert_eq!(next_sent(&command_rx).await, ["one"]);
         assert_eq!(queued_texts(&mgr, id), ["two", "/compact", "three"]);
         assert!(mgr.busy(), "a dispatched prompt must hold back a brain swap");
 
@@ -3917,14 +4108,14 @@ mod tests {
         assert!(mgr.handle_event_batch(id, 1, vec![SessionEvent::TurnStarted], None));
         assert!(sent_texts(&command_rx).is_empty());
         assert!(mgr.handle_event_batch(id, 1, vec![turn_completed()], None));
-        assert_eq!(sent_texts(&command_rx), ["two"]);
+        assert_eq!(next_sent(&command_rx).await, ["two"]);
         assert!(mgr.handle_event_batch(id, 1, vec![SessionEvent::TurnStarted, turn_completed()], None));
-        assert_eq!(sent_texts(&command_rx), ["/compact"]);
+        assert_eq!(next_sent(&command_rx).await, ["/compact"]);
         assert_eq!(queued_texts(&mgr, id), ["three", "four"]);
 
         let compacted = SessionEvent::Compacted { trigger: None, pre_tokens: None };
         assert!(mgr.handle_event_batch(id, 1, vec![compacted], None));
-        assert_eq!(sent_texts(&command_rx), ["three"], "a compaction without a turn still releases the queue");
+        assert_eq!(next_sent(&command_rx).await, ["three"], "a compaction without a turn still releases the queue");
         assert_eq!(queued_texts(&mgr, id), ["four"]);
     }
 
@@ -3934,10 +4125,10 @@ mod tests {
         mgr.send(id, turn_request("bad image")).unwrap();
         mgr.send(id, turn_request("next")).unwrap();
         assert!(mgr.handle_event_batch(id, 1, vec![turn_completed()], None));
-        assert_eq!(sent_texts(&command_rx), ["bad image"]);
+        assert_eq!(next_sent(&command_rx).await, ["bad image"]);
         let error = SessionEvent::Error { message: "Cannot read image".into(), class: None, resets_at: None };
         assert!(mgr.handle_event_batch(id, 1, vec![error], None));
-        assert_eq!(sent_texts(&command_rx), ["next"]);
+        assert_eq!(next_sent(&command_rx).await, ["next"]);
         assert!(queued_texts(&mgr, id).is_empty());
     }
 
@@ -3946,7 +4137,7 @@ mod tests {
         let (mgr, id, command_rx) = running_manager("queue-leftovers", SessionStatus::Idle);
         mgr.push_queued(&mut mgr.inner.lock().unwrap(), id, turn_request("old"));
         mgr.send(id, turn_request("new")).unwrap();
-        assert_eq!(sent_texts(&command_rx), ["old"]);
+        assert_eq!(next_sent(&command_rx).await, ["old"]);
         assert_eq!(queued_texts(&mgr, id), ["new"]);
     }
 
@@ -3962,7 +4153,7 @@ mod tests {
             (queue[1].id.clone(), queue[2].id.clone())
         };
         mgr.steer_queued(id, last.1).unwrap();
-        assert_eq!(sent_texts(&command_rx), ["three"]);
+        assert_eq!(next_sent(&command_rx).await, ["three"]);
         mgr.steer_queued(id, last.0).unwrap();
         assert_eq!(queued_texts(&mgr, id), ["two", "one"]);
     }
@@ -3977,6 +4168,93 @@ mod tests {
             }
         }
         assert!(mgr.compact(id).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_slow_file_job_holds_only_its_own_chat() {
+        let (mgr, id, command_rx) = running_manager("file-job", SessionStatus::Idle);
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let slow_git = gate.clone().lock_owned().await;
+        mgr.inner.lock().unwrap().file_gates.insert(id, gate);
+
+        mgr.send(id, turn_request("held")).unwrap();
+        mgr.send(id, turn_request("next")).unwrap();
+        assert!(mgr.inner.try_lock().is_ok(), "the shared lock must be free while git runs");
+        assert!(mgr.busy(), "a held prompt must hold back a brain swap");
+        assert!(sent_texts(&command_rx).is_empty(), "the prompt waits for its snapshot");
+        assert_eq!(queued_texts(&mgr, id), ["next"]);
+
+        drop(slow_git);
+        assert_eq!(next_sent(&command_rx).await, ["held"]);
+        assert_eq!(queued_texts(&mgr, id), ["next"]);
+    }
+
+    #[tokio::test]
+    async fn interrupting_a_held_prompt_reaches_the_driver_after_it() {
+        let (mgr, id, command_rx) = running_manager("file-job-interrupt", SessionStatus::Idle);
+        mgr.send(id, turn_request("held")).unwrap();
+        mgr.interrupt(id).unwrap();
+        files_settled(&mgr, id).await;
+        assert_eq!(sent_texts(&command_rx), ["held", "other"]);
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_checkpointed_and_reverted_in_a_repo() {
+        let dir = temp_data_dir("file-job-repo");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        assert!(chat_process::hidden_command("git").arg("-C").arg(&repo).arg("init").output().unwrap().status.success());
+        let file = repo.join("a.txt");
+        std::fs::write(&file, "before\n").unwrap();
+        let edited = file.clone();
+        let starter: DriverStarter = Arc::new(move |_, _, _| {
+            let (events_tx, events_rx) = mpsc::channel();
+            let (command_tx, command_rx) = mpsc::channel();
+            let edited = edited.clone();
+            thread::spawn(move || {
+                while let Ok(command) = command_rx.recv() {
+                    let DriverCommand::Send(input) = command else { continue };
+                    std::fs::write(&edited, "after\n").unwrap();
+                    let _ = events_tx.send(SessionEvent::UserMessage { text: input.text, images: Vec::new() });
+                    let _ = events_tx.send(SessionEvent::TurnStarted);
+                    let _ = events_tx.send(turn_completed());
+                }
+            });
+            Ok(DriverSession::new(events_rx, command_tx))
+        });
+        let mgr = ChatSessions::open_with_starter(dir.join("data"), starter).unwrap();
+        let request = OpenRequest { session_id: None, cwd: repo, tile_id: None, selection: None, resume: None, after_seq: None };
+        let id = mgr.open(request).unwrap().session.id;
+        mgr.send(id, turn_request("edit")).unwrap();
+
+        let stats = wait_for(|| {
+            mgr.load_stored_blocking(id).unwrap().into_iter().find_map(|event| match event {
+                SessionEvent::Checkpoint { turn, files, .. } => Some((turn, files)),
+                _ => None,
+            })
+        });
+        assert_eq!(stats.await, Some((0, 1)));
+
+        let reverter = mgr.clone();
+        tokio::task::spawn_blocking(move || reverter.revert(id, 0, RevertTarget::Both)).await.unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "before");
+        assert!(mgr.load_stored_blocking(id).unwrap().is_empty());
+        files_settled(&mgr, id).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stopping_drops_a_held_prompt() {
+        let (mgr, id, command_rx) = running_manager("file-job-stop", SessionStatus::Idle);
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let slow_git = gate.clone().lock_owned().await;
+        mgr.inner.lock().unwrap().file_gates.insert(id, gate.clone());
+        mgr.send(id, turn_request("held")).unwrap();
+        mgr.stop(id).unwrap();
+        assert!(!mgr.busy());
+        drop(slow_git);
+        let _finished = gate.lock().await;
+        assert!(!sent_texts(&command_rx).contains(&"held".to_string()));
     }
 
     fn echo_starter(recorded: Arc<Mutex<Vec<String>>>) -> DriverStarter {

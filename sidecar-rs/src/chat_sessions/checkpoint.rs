@@ -4,12 +4,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use chat_process::hidden_command;
+use chat_process::{hidden_command, output_within};
 use chat_session::SessionId;
 use serde::Serialize;
 
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(60);
+const GIT_TIMEOUT: Duration = RESTORE_TIMEOUT;
 pub const DIFF_CAP_BYTES: usize = 1024 * 1024;
 const CHECKPOINT_MESSAGE: &str = "panorama chat checkpoint";
 const CHECKPOINT_AUTHOR: &str = "Panorama";
@@ -68,13 +69,17 @@ fn ref_name(session_id: &SessionId, turn: usize, phase: CheckpointPhase) -> Stri
 }
 
 fn git_run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+    git_run_within(GIT_TIMEOUT, dir, args, env)
+}
+
+fn git_run_within(timeout: Duration, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     let mut command = hidden_command("git");
     command.arg("-C").arg(dir).args(["-c", "core.quotepath=off"]);
     for (key, value) in env {
         command.env(key, value);
     }
     command.args(args);
-    let output = command.output().map_err(|error| format!("git: {error}"))?;
+    let output = output_within(&mut command, timeout).map_err(|error| format!("git: {error}"))?;
     if output.status.success() {
         return Ok(output.stdout);
     }
@@ -174,7 +179,7 @@ fn capture_with_index(
 ) -> Result<(), String> {
     let index_path = index.to_string_lossy().into_owned();
     let index_env = [("GIT_INDEX_FILE", index_path.as_str())];
-    git_run(top, &["add", "-A"], &index_env)?;
+    git_run_within(CAPTURE_TIMEOUT, top, &["add", "-A"], &index_env)?;
     let tree = String::from_utf8_lossy(&git_run(top, &["write-tree"], &index_env)?).trim().to_string();
     let mut args = vec!["commit-tree".to_string(), tree];
     if let Ok(parent) = git_run(top, &["rev-parse", "--verify", "HEAD"], &[]) {
