@@ -3,11 +3,13 @@ import type { Spacing } from '~/usecase/util/reorderLayout';
 import type { Tile, Frame, CanvasState } from '~/domain/interfaces/canvas.interface';
 import type { ProjectPanelState, ProjectViewState } from '~/domain/interfaces/projectView.interface';
 
+import { createId } from '~/usecase/util/id';
 import { frameOf } from '~/usecase/util/frame';
+import { FRAME_COLOR } from '~/usecase/util/constants';
 import { buildProjectGroups } from '~/usecase/util/projectGroups';
-import { projectRootPath, removeTileFromPanelState } from '~/usecase/util/projectLayout';
-import { applyDeleteProject, deriveProjects, ensureProjectFrame, findProjectFrame } from '~/usecase/util/projects';
-import { boundsOf, findFreeRect, growFrameDownPushingBelow } from '~/usecase/util/frameLayout';
+import { DEFAULT_PROJECT, projectName, projectRootPath, removeTileFromPanelState } from '~/usecase/util/projectLayout';
+import { applyDeleteProject, deriveProjects, findProjectFrame } from '~/usecase/util/projects';
+import { boundsOf, findFreeRect, growFrameDownPushingBelow, placeTileInFrame } from '~/usecase/util/frameLayout';
 
 export const stripTileFromProjectView = (
   projectView: ProjectViewState | undefined,
@@ -31,28 +33,6 @@ export interface SpaceMovePlan {
   source: CanvasState;
   target: CanvasState;
 }
-
-interface PlanTileMoveArgs extends SpaceMoveArgs {
-  tileId: string;
-}
-
-export const planTileMove = ({ tileId, source, target, spacing }: PlanTileMoveArgs): SpaceMovePlan | null => {
-  const tile = source.tiles.find((t) => t.id === tileId);
-  if (!tile) return null;
-  const zIndex = Math.max(0, ...target.tiles.map((t) => t.zIndex)) + 1;
-  const tiles = [...target.tiles, { ...tile, zIndex }];
-  const frames = tile.workspacePath
-    ? ensureProjectFrame({ tiles, spacing, path: tile.workspacePath, frames: target.frames ?? [] }).frames
-    : target.frames;
-  return {
-    source: {
-      ...source,
-      tiles: source.tiles.filter((t) => t.id !== tileId),
-      projectView: stripTileFromProjectView(source.projectView, tileId)
-    },
-    target: { ...target, tiles, frames }
-  };
-};
 
 interface ProjectLayout {
   tiles: Tile[];
@@ -109,6 +89,77 @@ const mergeIntoFrame = ({ target, frame, members, outside, spacing }: JoinProjec
   });
   const landed = placed.frames.find((f) => f.id === frame.id) ?? merged.grown;
   return { tiles: placed.tiles, frames: target.frames.map((f) => (f.id === frame.id ? landed : f)) };
+};
+
+interface PlaceTileArgs {
+  tile: Tile;
+  spacing: Spacing;
+  target: ProjectLayout;
+}
+
+const placeLoose = ({ tile, target, spacing }: PlaceTileArgs): ProjectLayout => {
+  const obstacles = [...target.frames, ...target.tiles];
+  const spot = findFreeRect({ width: tile.width, height: tile.height, near: tile, gap: spacing.gap, obstacles });
+  return { tiles: [...target.tiles, { ...tile, ...spot }], frames: target.frames };
+};
+
+const placeInFrame = ({ tile, frame, target, spacing }: PlaceTileArgs & { frame: Frame }): ProjectLayout => {
+  const { width, height } = tile;
+  const { x, y, fitted, frame: grown } = placeTileInFrame({ frame, width, height, spacing, ...target });
+  if (!fitted) return mergeIntoFrame({ frame, target, spacing, members: [tile], outside: [] });
+  return {
+    tiles: [...target.tiles, { ...tile, x, y }],
+    frames: grown ? target.frames.map((f) => (f.id === frame.id ? { ...f, ...grown } : f)) : target.frames
+  };
+};
+
+interface PlanTileMoveArgs extends SpaceMoveArgs {
+  tileId: string;
+}
+
+export const planTileMove = ({ tileId, source, target, spacing }: PlanTileMoveArgs): SpaceMovePlan | null => {
+  const found = source.tiles.find((t) => t.id === tileId);
+  if (!found) return null;
+  const tile: Tile = { ...found, zIndex: Math.max(0, ...target.tiles.map((t) => t.zIndex)) + 1 };
+  const frames = source.frames ?? [];
+  const layout: ProjectLayout = { tiles: target.tiles, frames: target.frames ?? [] };
+
+  const group = buildProjectGroups({ frames, tiles: source.tiles, projects: deriveProjects(frames, source.tiles) }).find((g) =>
+    [...g.tiles, ...g.outside].some((t) => t.id === tileId)
+  );
+  const rawPath = group?.path ?? tile.workspacePath;
+  const path = rawPath ? projectRootPath(rawPath) : null;
+  const existing = path ? findProjectFrame(layout.frames, path) : undefined;
+
+  const place = (): ProjectLayout => {
+    if (existing) return placeInFrame({ tile, spacing, frame: existing, target: layout });
+    if (!path || path === DEFAULT_PROJECT) return placeLoose({ tile, spacing, target: layout });
+    const origin = frames.find((f) => f.id === group?.frameId);
+    const frame: Frame = {
+      path,
+      id: createId(),
+      color: origin?.color ?? FRAME_COLOR,
+      title: origin?.title ?? projectName(path),
+      ...boundsOf([tile], spacing.pad)
+    };
+    return placeOnFreeSpot({ frame, spacing, outside: [], members: [tile], target: layout });
+  };
+  const placed = place();
+  const projects = deriveProjects(placed.frames, placed.tiles);
+  const activeProject = projects.find((p) => p.toLowerCase() === path?.toLowerCase());
+
+  return {
+    source: {
+      ...source,
+      tiles: source.tiles.filter((t) => t.id !== tileId),
+      projectView: stripTileFromProjectView(source.projectView, tileId)
+    },
+    target: {
+      ...target,
+      ...placed,
+      projectView: activeProject ? { ...(target.projectView ?? EMPTY_PROJECT_VIEW), projects, activeProject } : target.projectView
+    }
+  };
 };
 
 interface PlanProjectMoveArgs extends SpaceMoveArgs {

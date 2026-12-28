@@ -102,6 +102,51 @@ describe('planTileMove', () => {
     expect(plan?.target.frames?.map((f) => f.path)).toEqual(['/work/app']);
   });
 
+  const only = (tile: Tile, frames: Frame[] = []) => makeState([tile], frames);
+  const moveOne = (source: CanvasState, target: CanvasState) => {
+    const plan = planTileMove({ tileId: 't1', source, target, spacing });
+    if (!plan) throw new Error('expected a plan');
+    const tile = plan.target.tiles.find((t) => t.id === 't1')!;
+    return { tile, target: plan.target, frames: plan.target.frames ?? [], owner: frameOf(plan.target.frames ?? [], tile) };
+  };
+
+  test('lands inside the project with the same folder, wherever it is', () => {
+    const app = makeFrame('mine', 3000, '/work/APP');
+    const source = only(makeTile('t1', 50, 50, { workspacePath: '/work/app' }), [makeFrame('app', 0, '/work/app')]);
+    const roomy = moveOne(source, makeState([makeTile('x', 3024, 24)], [makeFrame('busy', 0, '/work/busy'), app]));
+    expect(roomy.owner?.id).toBe('mine');
+    expect(roomy.frames).toHaveLength(2);
+    expect(roomy.target.projectView?.activeProject).toBe('/work/APP');
+
+    const full = makeTile('x', 3024, 24, { width: 352, height: 352 });
+    const walls = [makeFrame('right', 3410, '/work/r'), { ...makeFrame('below', 3000, '/work/b'), y: 410 }];
+    const tight = moveOne(source, makeState([full], [app, ...walls]));
+    expect(tight.owner?.id).toBe('mine');
+    expect(frameOf(tight.frames, tight.target.tiles.find((t) => t.id === 'x')!)?.id).toBe('mine');
+  });
+
+  test('brings its project along instead of landing in another one', () => {
+    const source = only(makeTile('t1', 50, 50, { cwd: '/work/app' }), [{ ...makeFrame('app', 0, '/work/app'), title: 'My app' }]);
+    const { owner, frames } = moveOne(source, makeState([], [makeFrame('busy', 0, '/work/busy')]));
+    expect(owner?.path).toBe('/work/app');
+    expect(owner?.title).toBe('My app');
+    expect(overlaps(frames[0]!, frames[1]!)).toBe(false);
+  });
+
+  test('a tile without a project stays out of existing projects and tiles', () => {
+    const { tile, owner, frames } = moveOne(only(makeTile('t1', 50, 50)), makeState([makeTile('x', 420, 50)], [makeFrame('busy', 0, '/work/busy')]));
+    expect(owner).toBeNull();
+    expect(frames).toHaveLength(1);
+    const box = { ...makeFrame('t', tile.x), y: tile.y, width: tile.width, height: tile.height };
+    expect(overlaps(box, frames[0]!)).toBe(false);
+    expect(overlaps(box, { ...box, x: 420, y: 50 })).toBe(false);
+  });
+
+  test('a tile without a project keeps its position when it is free', () => {
+    const { tile } = moveOne(only(makeTile('t1', 50, 50)), makeState([], [makeFrame('busy', 2000, '/work/busy')]));
+    expect([tile.x, tile.y]).toEqual([50, 50]);
+  });
+
   test('returns null for an unknown tile', () => {
     expect(planTileMove({ tileId: 'nope', source: makeState([], []), target: makeState([], []), spacing })).toBeNull();
   });
