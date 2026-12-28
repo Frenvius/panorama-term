@@ -2,7 +2,7 @@ import React from 'react';
 import type { EditorView } from '@codemirror/view';
 import type { ChatHistoryEntry, ChatSearchHit } from '~/domain/interfaces/chatSession.interface';
 import type { TileOpenRequest } from '~/domain/interfaces/mobile.interface';
-import { Group, Power, LayoutGrid, StickyNote, SquareDashed, SquareTerminal, LayoutDashboard } from 'lucide-react';
+import { Group, Power, LayoutGrid, StickyNote, SquareDashed, MessageSquare, SquareTerminal, LayoutDashboard } from 'lucide-react';
 
 import { getPref, setPref } from '~/usecase/util/prefs';
 import { revealPath } from '~/adapter/shell/shell.client';
@@ -704,6 +704,12 @@ const Canvas = () => {
     const wx = (e.clientX - rect.left - view.x) / view.k;
     const wy = (e.clientY - rect.top - view.y) / view.k;
     setMenu({ sx: e.clientX, sy: e.clientY, wx, wy });
+  };
+
+  const newChat = () => {
+    if (!menu) return;
+    const frame = frameOf(framesR.current, { x: menu.wx, y: menu.wy, width: 0, height: 0 });
+    addChatTile({ x: menu.wx, y: menu.wy }, frame?.path);
   };
 
   const newTerminal = () => {
@@ -1666,6 +1672,7 @@ const Canvas = () => {
           y={menu.sy}
           onClose={closeMenu}
           items={[
+            { label: 'New chat', icon: <MessageSquare size={15} strokeWidth={1.75} />, onSelect: newChat },
             { label: 'New terminal', icon: <SquareTerminal size={15} strokeWidth={1.75} />, onSelect: newTerminal },
             { label: 'New note', icon: <StickyNote size={15} strokeWidth={1.75} />, onSelect: newNote },
             { label: 'New project', icon: <SquareDashed size={15} strokeWidth={1.75} />, onSelect: newProject },
