@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.1]
+
+### Added
+- Projects: move a whole project to another space.
+- Projects: new projects open at the same size, with a terminal already inside and beside the others.
+- Chat tiles: right-click menu on images, files and messages.
+- Canvas: New chat in the right-click menu.
+- Phone: change a chat's model, effort and provider, and rewind a chat to an earlier message.
+- Phone: chat drafts sync between the desktop and the phone.
+
+### Fixed
+- Panorama and the phone connection no longer freeze while a chat saves its file checkpoint.
+- Chat tiles: model favorites and the last selected model are saved.
+- Chat tiles: the chat no longer jumps when images load above the view.
+- Chat tiles: even spacing in the prompt bar on the canvas.
+- Projects: a moved tile lands in its own project, and a reopened or widened project no longer covers its neighbors.
+- Phone: chat tiles send notifications, and files in live messages show up.
+- Codex no longer relaunches itself in a loop when another Codex wrapper is installed.
+- Linux: pasting images into the chat prompt works in the AppImage.
+
 ## [0.7.0]
 
 ### Added
