@@ -56,6 +56,10 @@ pub fn idle_compact_enabled(session_id: &SessionId) -> bool {
         .unwrap_or(false)
 }
 
+pub fn remote_control_enabled() -> bool {
+    prefs_path().is_some_and(|path| load_prefs(&path).remote_control())
+}
+
 static TILE_SESSIONS: OnceLock<Mutex<HashMap<String, SessionId>>> = OnceLock::new();
 
 fn tile_session_map() -> std::sync::MutexGuard<'static, HashMap<String, SessionId>> {
@@ -834,6 +838,14 @@ struct Prefs {
     last_selection: Option<SelectionWire>,
     #[serde(default, rename = "idleCompact")]
     idle_compact: HashMap<String, bool>,
+    #[serde(default, rename = "remoteControl")]
+    remote_control: Option<bool>,
+}
+
+impl Prefs {
+    fn remote_control(&self) -> bool {
+        self.remote_control.unwrap_or(true)
+    }
 }
 
 fn prefs(method: &str, body: &[u8]) -> String {
@@ -841,6 +853,7 @@ fn prefs(method: &str, body: &[u8]) -> String {
         return json!({ "error": "panorama data directory unavailable" }).to_string();
     };
     let mut current = load_prefs(&path);
+    let remote_control_before = current.remote_control();
     if method == "POST" && !body.is_empty() {
         let value: Value = match serde_json::from_slice(body) {
             Ok(value) => value,
@@ -883,14 +896,26 @@ fn prefs(method: &str, body: &[u8]) -> String {
                 }
             }
         }
+        if let Some(enabled) = value.get("remoteControl") {
+            let Some(enabled) = enabled.as_bool() else {
+                return json!({ "error": "remoteControl must be a boolean" }).to_string();
+            };
+            current.remote_control = Some(enabled);
+        }
         if let Err(error) = save_prefs(&path, &current) {
             return json!({ "error": error }).to_string();
+        }
+        if current.remote_control() != remote_control_before {
+            if let Some(mgr) = manager() {
+                mgr.set_remote_control(current.remote_control());
+            }
         }
     }
     json!({
         "favorites": current.favorites,
         "lastSelection": current.last_selection,
         "idleCompact": current.idle_compact,
+        "remoteControl": current.remote_control(),
     })
     .to_string()
 }

@@ -4,7 +4,7 @@ mod translate;
 
 pub use history::{cwd_slug, history_title, list_history, load_history_events, parse_transcript};
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdout, ExitStatus, Stdio};
@@ -134,6 +134,51 @@ fn request_prompt_suggestions(stdin: &mut impl Write) {
     }
 }
 
+fn remote_control_request(enabled: bool) -> Value {
+    json!({"type":"control_request","request_id":REMOTE_CONTROL_REQUEST_ID,"request":{"subtype":"remote_control","enabled":enabled}})
+}
+
+fn request_remote_control(stdin: &mut impl Write) {
+    if let Err(error) = write_json(stdin, &remote_control_request(true)) {
+        log::warn!("Cannot ask Claude for remote control: {error}");
+    }
+}
+
+// The CLI replays every user message it accepts, so one this driver did not send was typed on another device.
+fn replayed_text(value: &Value) -> Option<String> {
+    if value["isSynthetic"] == true || !value["parent_tool_use_id"].is_null() {
+        return None;
+    }
+    let content = &value["message"]["content"];
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let text = match content.as_str() {
+        Some(text) => text.to_owned(),
+        None => blocks.iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return blocks.iter().any(|block| block["type"] == "image").then(|| "[Image]".to_owned());
+    }
+    if text.starts_with("<command-name>") {
+        let command = tag_text(text, "command-name")?;
+        let args = tag_text(text, "command-args").unwrap_or_default();
+        return Some(format!("{command} {args}").trim().to_owned());
+    }
+    let internal = ["<local-command-", "<task-notification", "<system-reminder", "[Request interrupted"];
+    (!internal.iter().any(|prefix| text.starts_with(prefix))).then(|| text.to_owned())
+}
+
+fn tag_text<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+    rest.split_once(&format!("</{tag}>")).map(|(inner, _)| inner.trim())
+}
+
+fn permission_mode_from(name: &str) -> Option<PermissionMode> {
+    [PermissionMode::Ask, PermissionMode::AcceptEdits, PermissionMode::Auto, PermissionMode::Bypass, PermissionMode::Plan]
+        .into_iter()
+        .find(|mode| permission_mode_name(*mode) == name)
+}
+
 fn tail_slice(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
@@ -233,6 +278,7 @@ fn claude_args(request: &StartRequest) -> Vec<String> {
         "--include-hook-events".to_string(),
         "--permission-prompt-tool".to_string(),
         "stdio".to_string(),
+        "--replay-user-messages".to_string(),
         "--permission-mode".to_string(),
         permission_mode_name(request.permission_mode).to_string(),
     ];
@@ -279,6 +325,9 @@ impl ClaudeDriver {
         })
         .map_err(|e| DriverError::Unavailable(format!("Cannot start Claude CLI: {e}")))?;
         request_prompt_suggestions(&mut client.handle.input());
+        if request.remote_control {
+            request_remote_control(&mut client.handle.input());
+        }
         let state = DriverState {
             permission_mode: request.permission_mode,
             title_requested: request.resume.is_some(),
@@ -388,6 +437,9 @@ impl Driver for ClaudeDriver {
         };
 
         request_prompt_suggestions(&mut stdin);
+        if request.remote_control {
+            request_remote_control(&mut stdin);
+        }
         let mut coordinator = ClaudeCoordinator::new(
             ChildProcess::Real(child),
             stdin,
@@ -453,6 +505,7 @@ struct PendingControl {
 }
 
 const REATTACH_REQUEST_GAP: u64 = 1000;
+const REMOTE_CONTROL_REQUEST_ID: &str = "remote_control";
 
 // What a new process needs to continue a running conversation from the relay's cursor.
 #[derive(Serialize, Deserialize)]
@@ -473,6 +526,9 @@ struct DriverState {
     last_context_tokens: Option<u64>,
     compacted_since_usage: bool,
     interrupted_turn: bool,
+    sent_messages: HashSet<String>,
+    // tool_use_id -> request_id of permissions answered on another device
+    answered_elsewhere: HashMap<String, String>,
 }
 
 impl Default for DriverState {
@@ -493,6 +549,8 @@ impl Default for DriverState {
             last_context_tokens: None,
             compacted_since_usage: false,
             interrupted_turn: false,
+            sent_messages: HashSet::new(),
+            answered_elsewhere: HashMap::new(),
         }
     }
 }
@@ -667,6 +725,76 @@ impl<W: Write> ClaudeCoordinator<W> {
         write_json(stdin, value)
     }
 
+    fn write_user_message(&mut self, mut value: Value) -> std::io::Result<()> {
+        let id = chat_session::SessionId::new().to_string();
+        value["uuid"] = json!(id);
+        self.state.sent_messages.insert(id);
+        self.write_stdin(&value)
+    }
+
+    fn keep_title_prompt(&mut self, text: &str) {
+        if self.state.title_requested || self.state.title_prompt.is_some() {
+            return;
+        }
+        let prompt = chat_session::strip_image_markers(text);
+        if !prompt.trim().is_empty() {
+            self.state.title_prompt = Some(prompt);
+        }
+    }
+
+    fn apply_remote_message(&mut self, text: String) -> bool {
+        self.keep_title_prompt(&text);
+        if !self.emit(SessionEvent::UserMessage { text, images: Vec::new() }) {
+            return false;
+        }
+        if self.state.busy {
+            return true;
+        }
+        self.state.busy = true;
+        self.state.interrupted_turn = false;
+        self.state.interrupt_request_id = None;
+        self.emit(SessionEvent::TurnStarted)
+    }
+
+    // The cancellation does not say how the request was answered; a denial only shows up in the turn's result.
+    fn apply_cancelled_request(&mut self, request_id: &str) -> bool {
+        let request_id = request_id.to_owned();
+        if self.state.questions.remove(&request_id).is_some() {
+            return self.emit(SessionEvent::QuestionResolved { request_id });
+        }
+        let Some(request) = self.state.permissions.remove(&request_id) else {
+            return true;
+        };
+        if let Some(call_id) = request["tool_use_id"].as_str() {
+            self.state.answered_elsewhere.insert(call_id.to_owned(), request_id.clone());
+        }
+        self.emit(SessionEvent::PermissionResolved { request_id, decision: PermissionDecision::Allow })
+    }
+
+    fn settle_denied_elsewhere(&mut self, result: &Value) -> bool {
+        let mut answered = std::mem::take(&mut self.state.answered_elsewhere);
+        let denials = result["permission_denials"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for denial in denials {
+            let Some(request_id) = denial["tool_use_id"].as_str().and_then(|id| answered.remove(id)) else {
+                continue;
+            };
+            if !self.emit(SessionEvent::PermissionResolved { request_id, decision: PermissionDecision::Deny }) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Lets the next turn from the tile put its own mode back. Plan is left alone: the agent enters and leaves it by itself.
+    fn track_permission_mode(&mut self, name: &str) {
+        let Some(mode) = permission_mode_from(name) else {
+            return;
+        };
+        if mode != PermissionMode::Plan && self.state.permission_mode != PermissionMode::Plan {
+            self.state.permission_mode = mode;
+        }
+    }
+
     fn maybe_send_next_turn(&mut self) -> bool {
         if self.state.busy {
             return true;
@@ -702,7 +830,7 @@ impl<W: Write> ClaudeCoordinator<W> {
     fn send_compact(&mut self) -> bool {
         let value =
             json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"/compact"}]}});
-        if let Err(error) = self.write_stdin(&value) {
+        if let Err(error) = self.write_user_message(value) {
             self.emit_error(format!("Cannot send compaction to Claude: {error}"));
             return false;
         }
@@ -758,19 +886,14 @@ impl<W: Write> ClaudeCoordinator<W> {
                 });
             }
         };
-        if let Err(error) = self.write_stdin(&value) {
+        if let Err(error) = self.write_user_message(value) {
             self.emit_error(format!("Cannot send to Claude: {error}"));
             return false;
         }
         self.state.busy = true;
         self.state.interrupted_turn = false;
         self.state.interrupt_request_id = None;
-        if !self.state.title_requested && self.state.title_prompt.is_none() {
-            let prompt = chat_session::strip_image_markers(&input.text);
-            if !prompt.trim().is_empty() {
-                self.state.title_prompt = Some(prompt);
-            }
-        }
+        self.keep_title_prompt(&input.text);
         let images = input
             .images
             .iter()
@@ -977,6 +1100,13 @@ impl<W: Write> ClaudeCoordinator<W> {
                 self.request_mcp_action(action);
                 true
             }
+            DriverCommand::RemoteControl(enabled) => {
+                if let Err(error) = self.write_stdin(&remote_control_request(enabled)) {
+                    self.emit_error(format!("Cannot change Claude remote control: {error}"));
+                    return false;
+                }
+                true
+            }
             DriverCommand::Steer(input) => {
                 if !self.state.busy {
                     self.queue.push_back(QueuedSend::Turn(input));
@@ -992,7 +1122,7 @@ impl<W: Write> ClaudeCoordinator<W> {
                         });
                     }
                 };
-                if let Err(error) = self.write_stdin(&value) {
+                if let Err(error) = self.write_user_message(value) {
                     self.emit_error(format!("Cannot steer Claude: {error}"));
                     return false;
                 }
@@ -1158,6 +1288,26 @@ impl<W: Write> ClaudeCoordinator<W> {
                 });
             }
         };
+        if value["type"] == "user" && value["isReplay"] == true {
+            let sent_here = value["uuid"].as_str().is_some_and(|id| self.state.sent_messages.remove(id));
+            if !sent_here && let Some(text) = replayed_text(&value) {
+                return self.apply_remote_message(text);
+            }
+        }
+        if value["type"] == "control_cancel_request"
+            && let Some(request_id) = value["request_id"].as_str()
+        {
+            return self.apply_cancelled_request(request_id);
+        }
+        if value["type"] == "system"
+            && value["subtype"] == "status"
+            && let Some(mode) = value["permissionMode"].as_str()
+        {
+            self.track_permission_mode(mode);
+        }
+        if value["type"] == "result" && !self.settle_denied_elsewhere(&value) {
+            return false;
+        }
         if value["type"] == "control_request"
             && value["request"]["subtype"] == "can_use_tool"
             && let Some(id) = value["request_id"].as_str()
@@ -1171,6 +1321,12 @@ impl<W: Write> ClaudeCoordinator<W> {
         if value["type"] == "control_response"
             && let Some(resp_id) = value["response"]["request_id"].as_str()
         {
+            if resp_id == REMOTE_CONTROL_REQUEST_ID {
+                if let Some(reason) = control_error(&value["response"]) {
+                    log::warn!("Claude remote control unavailable: {reason}");
+                }
+                return true;
+            }
             if self.context_request_id.as_deref() == Some(resp_id) {
                 self.context_request_id = None;
                 return self.apply_context_usage(&value["response"]);
@@ -1573,6 +1729,94 @@ mod tests {
         );
         let lists = events.iter().filter(|event| matches!(event, SessionEvent::McpServersChanged { .. })).count();
         assert_eq!(lists, 2, "the list after a reconnect must reach the chip even when nothing changed");
+    }
+
+    fn replay(uuid: &str, content: &str) -> String {
+        json!({"type":"user","uuid":uuid,"isReplay":true,"parent_tool_use_id":null,"message":{"role":"user","content":content}}).to_string()
+    }
+
+    #[test]
+    fn a_message_typed_on_another_device_opens_a_turn() {
+        let events = run_relayed_lines(DriverState::default(), 1, &[
+            &replay("remote-1", "from the phone"),
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m1"}}}"#,
+        ]);
+        let shown: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::UserMessage { .. } | SessionEvent::TurnStarted))
+            .collect();
+        assert!(matches!(shown[..], [SessionEvent::UserMessage { text, .. }, SessionEvent::TurnStarted] if text == "from the phone"));
+    }
+
+    #[test]
+    fn replays_of_own_and_internal_messages_are_not_shown() {
+        let state = DriverState { sent_messages: HashSet::from(["mine".to_string()]), ..DriverState::default() };
+        let synthetic = r#"{"type":"user","uuid":"s","isReplay":true,"isSynthetic":true,"message":{"content":"summary"}}"#;
+        let events = run_relayed_lines(state, 1, &[
+            &replay("mine", "typed in the tile"),
+            &replay("out", "<local-command-stdout>Compacted</local-command-stdout>"),
+            synthetic,
+        ]);
+        assert!(!events.iter().any(|event| matches!(event, SessionEvent::UserMessage { .. } | SessionEvent::TurnStarted)));
+    }
+
+    #[test]
+    fn sent_messages_carry_the_uuid_their_replay_is_matched_by() {
+        let writer = SharedWriter::default();
+        let (events_tx, events_rx) = mpsc::channel();
+        let process = ChildProcess::Fake(FakeProcess::new(0));
+        let mut coordinator = ClaudeCoordinator::new(process, writer.clone(), None, events_tx);
+        assert!(coordinator.send_compact());
+        let uuid = writer.lines()[0]["uuid"].as_str().expect("uuid").to_owned();
+        let command = "<command-name>/compact</command-name><command-args></command-args>";
+        assert!(coordinator.handle_line(&replay(&uuid, command)));
+        assert!(!events_rx.try_iter().any(|event| matches!(event, SessionEvent::UserMessage { .. })));
+        assert!(coordinator.state.sent_messages.is_empty());
+        assert!(coordinator.handle_line(&replay("remote", command)));
+        assert!(events_rx.try_iter().any(|event| matches!(event, SessionEvent::UserMessage { text, .. } if text == "/compact")));
+    }
+
+    #[test]
+    fn a_permission_answered_elsewhere_closes_the_prompt_and_reports_a_denial() {
+        let ask = r#"{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{}}}"#;
+        let cancel = r#"{"type":"control_cancel_request","request_id":"p1"}"#;
+        let decisions = |result: &str| -> Vec<PermissionDecision> {
+            run_relayed_lines(DriverState::default(), 1, &[ask, cancel, cancel, result])
+                .into_iter()
+                .filter_map(|event| match event {
+                    SessionEvent::PermissionResolved { decision, .. } => Some(decision),
+                    _ => None,
+                })
+                .collect()
+        };
+        let allowed = r#"{"type":"result","subtype":"success","permission_denials":[]}"#;
+        let denied = r#"{"type":"result","subtype":"success","permission_denials":[{"tool_name":"Bash","tool_use_id":"t1"}]}"#;
+        assert_eq!(decisions(allowed), [PermissionDecision::Allow]);
+        assert_eq!(decisions(denied), [PermissionDecision::Allow, PermissionDecision::Deny]);
+    }
+
+    #[test]
+    fn a_mode_picked_elsewhere_is_tracked_but_plan_is_not() {
+        let (events_tx, _events_rx) = mpsc::channel();
+        let process = ChildProcess::Fake(FakeProcess::new(0));
+        let mut coordinator = ClaudeCoordinator::new(process, SharedWriter::default(), None, events_tx);
+        let status = |mode: &str| json!({"type":"system","subtype":"status","status":null,"permissionMode":mode}).to_string();
+        assert!(coordinator.handle_line(&status("bypassPermissions")));
+        assert_eq!(coordinator.state.permission_mode, PermissionMode::Bypass);
+        assert!(coordinator.handle_line(&status("plan")));
+        assert_eq!(coordinator.state.permission_mode, PermissionMode::Bypass);
+    }
+
+    #[test]
+    fn remote_control_is_switched_on_a_running_session() {
+        let (events, written) = run_coordinator(0, Vec::new(), vec![
+            Message::Command(DriverCommand::RemoteControl(true)),
+            Message::Line(r#"{"type":"control_response","response":{"subtype":"error","request_id":"remote_control","error":"not signed in"}}"#.into()),
+            Message::Command(DriverCommand::RemoteControl(false)),
+        ]);
+        let sent: Vec<_> = written.iter().map(|line| line["request"]["enabled"].clone()).collect();
+        assert_eq!(sent, [json!(true), json!(false)]);
+        assert!(!events.iter().any(|event| matches!(event, SessionEvent::Error { .. })));
     }
 
     #[test]
@@ -2122,6 +2366,7 @@ mod tests {
             env: Vec::new(),
             append_system_prompt: None,
             fork: None,
+            remote_control: false,
         };
         let args = claude_args(&request);
         assert!(!args.iter().any(|arg| arg == "--fast-mode"));
@@ -2301,6 +2546,7 @@ mod tests {
             env: Vec::new(),
             append_system_prompt: None,
             fork: None,
+            remote_control: false,
         };
         let args = claude_args(&request);
         let index = args

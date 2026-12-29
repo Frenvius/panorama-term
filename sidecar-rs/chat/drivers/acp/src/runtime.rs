@@ -1157,7 +1157,7 @@ impl<W: Write> AcpCoordinator<W> {
                 class: None,
                 resets_at: None,
             }),
-            DriverCommand::Mcp(_) => true,
+            DriverCommand::Mcp(_) | DriverCommand::RemoteControl(_) => true,
         }
     }
 
@@ -1442,6 +1442,7 @@ mod tests {
             env: Vec::new(),
             append_system_prompt: None,
             fork: None,
+            remote_control: false,
         }
     }
 

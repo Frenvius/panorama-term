@@ -381,6 +381,7 @@ export interface ChatPrefs {
   favorites: string[];
   lastSelection?: ChatAgentSelection;
   idleCompact?: Record<string, boolean>;
+  remoteControl?: boolean;
 }
 
 export type ChatSearchRole = 'user' | 'assistant';

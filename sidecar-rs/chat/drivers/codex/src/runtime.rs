@@ -1092,7 +1092,7 @@ impl<W: Write> CodexCoordinator<W> {
                 }
                 true
             }
-            DriverCommand::Mcp(_) => true,
+            DriverCommand::Mcp(_) | DriverCommand::RemoteControl(_) => true,
             DriverCommand::Compact => {
                 let Some(thread_id) = self.state.translator.thread_id().map(str::to_string) else {
                     let _ = self.emit(SessionEvent::Error {
@@ -1306,6 +1306,7 @@ mod tests {
             env: Vec::new(),
             append_system_prompt: None,
             fork: None,
+            remote_control: false,
         }
     }
 
@@ -1883,6 +1884,7 @@ mod tests {
     #[test]
     fn fork_spec_lists_turns_then_forks_through_the_last_kept_turn() {
         let request = StartRequest {
+            remote_control: false,
             fork: Some(chat_session::ForkSpec {
                 thread_id: "thr-old".to_string(),
                 turn_count: 1,
@@ -1924,6 +1926,7 @@ mod tests {
     #[test]
     fn fork_with_zero_turn_count_omits_last_turn_id() {
         let request = StartRequest {
+            remote_control: false,
             fork: Some(chat_session::ForkSpec {
                 thread_id: "thr-old".to_string(),
                 turn_count: 0,

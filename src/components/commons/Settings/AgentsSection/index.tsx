@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { getSetting, setSetting } from '~/adapter/settings/settings.client';
+import { loadRemoteControl, saveRemoteControl } from '~/usecase/util/remoteControl';
 import { USAGE_PROVIDERS, IDLE_COMPACTION_KEY, CHAT_COPY_ON_SELECT_KEY } from '~/usecase/util/constants';
 import { PROVIDER_NAMES } from '~/components/commons/StatusBar/constants';
 import { useMemoryVisible, toggleMemoryVisible } from '~/usecase/hooks/useMemoryVisible';
@@ -63,6 +64,7 @@ const TASKS_DETAIL_OPTIONS: { value: TasksDetail; label: string }[] = [
 const AgentsSection = () => {
   const [copyOnSelect, setCopyOnSelect] = React.useState(() => getSetting(CHAT_COPY_ON_SELECT_KEY, true));
   const [idleCompact, setIdleCompact] = React.useState(() => getSetting(IDLE_COMPACTION_KEY, true));
+  const [remoteControl, setRemoteControl] = React.useState<boolean | null>(null);
   const [providers] = React.useState(getSeenProviders);
   const [hiddenProviders, setHiddenProviders] = React.useState(getHiddenProviders);
   const usageProviders = useUsageProviders();
@@ -72,6 +74,27 @@ const AgentsSection = () => {
   const [tasksAuto, setAuto] = React.useState(getTasksAuto);
   const [tasksDetail, setDetail] = React.useState(getTasksDetail);
   const chatAppearance = useChatAppearance();
+
+  React.useEffect(() => {
+    let active = true;
+    loadRemoteControl()
+      .then((enabled) => {
+        if (active) setRemoteControl(enabled);
+      })
+      .catch((error) => console.error('Could not load Remote Control', error));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleRemoteControl = () => {
+    const next = !remoteControl;
+    setRemoteControl(next);
+    saveRemoteControl(next).catch((error) => {
+      console.error('Could not save Remote Control', error);
+      setRemoteControl(!next);
+    });
+  };
 
   const toggleTasksAuto = () => {
     setAuto(!tasksAuto);
@@ -168,6 +191,19 @@ const AgentsSection = () => {
           description="Compact conversations over 200K tokens after about an hour idle, before the prompt cache expires."
         >
           <Switch checked={idleCompact} onChange={toggleIdleCompact} label="Idle compaction" />
+        </Row>
+        <Row
+          settingId="agents.remoteControl"
+          label="Remote Control"
+          description="Make every open Claude chat available on claude.ai/code and in the Claude app. Needs a claude.ai login. Turning it off disconnects open chats."
+          disabled={remoteControl === null}
+        >
+          <Switch
+            checked={remoteControl ?? false}
+            onChange={toggleRemoteControl}
+            label="Remote Control"
+            disabled={remoteControl === null}
+          />
         </Row>
       </Group>
       <Group label="Background tasks">

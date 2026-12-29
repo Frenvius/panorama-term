@@ -838,6 +838,16 @@ impl ChatSessions {
         Ok(())
     }
 
+    pub fn set_remote_control(&self, enabled: bool) {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for (session_id, running) in &inner.drivers {
+            let is_claude = inner.sessions.get(session_id).is_some_and(|session| session.provider == Provider::Claude);
+            if is_claude && running.driver.set_remote_control(enabled).is_err() {
+                eprintln!("[chat] remote control not changed for stopped session {session_id}");
+            }
+        }
+    }
+
     pub fn compact(self: &Arc<Self>, session_id: SessionId) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.compact_locked(&mut inner, session_id)
@@ -1755,6 +1765,7 @@ impl ChatSessions {
             env,
             append_system_prompt: Some(PANORAMA_SYSTEM_PROMPT.to_string()),
             fork,
+            remote_control: provider == Provider::Claude && crate::chat_sessions::remote_control_enabled(),
         };
         let account = session.account.clone();
         if has_input {

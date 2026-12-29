@@ -561,6 +561,9 @@ pub struct StartRequest {
     pub env: Vec<(OsString, OsString)>,
     pub append_system_prompt: Option<String>,
     pub fork: Option<ForkSpec>,
+    // Codex keeps this request in its relay state, which an older version may have written.
+    #[serde(default)]
+    pub remote_control: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -663,6 +666,7 @@ pub enum DriverCommand {
     },
     Compact,
     Mcp(McpAction),
+    RemoteControl(bool),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -773,6 +777,12 @@ impl DriverSession {
     pub fn mcp(&self, action: McpAction) -> Result<(), DriverError> {
         self.commands
             .send(DriverCommand::Mcp(action))
+            .map_err(|_| DriverError::Disconnected)
+    }
+
+    pub fn set_remote_control(&self, enabled: bool) -> Result<(), DriverError> {
+        self.commands
+            .send(DriverCommand::RemoteControl(enabled))
             .map_err(|_| DriverError::Disconnected)
     }
 }

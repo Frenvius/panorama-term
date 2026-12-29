@@ -70,6 +70,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'agents.chatAppearance', section: 'agents', label: 'Transcript style', keywords: ['chat', 'bubble', 'simple', 'detailed', 'transcript', 'view'] },
   { id: 'agents.copyOnSelect', section: 'agents', label: 'Copy on select', keywords: ['chat', 'transcript', 'clipboard', 'selection'] },
   { id: 'agents.idleCompaction', section: 'agents', label: 'Idle compaction', keywords: ['compact', 'idle', 'claude'] },
+  { id: 'agents.remoteControl', section: 'agents', label: 'Remote Control', keywords: ['remote', 'phone', 'mobile', 'claude', 'chat'] },
   { id: 'agents.tasksOpen', section: 'agents', label: 'Background tasks', keywords: ['shell', 'task', 'background', 'tile', 'codex'] },
   { id: 'agents.tasksAuto', section: 'agents', label: 'Open tasks automatically', keywords: ['task', 'subagent', 'codex', 'auto', 'open', 'tile'] },
   { id: 'agents.tasksDetail', section: 'agents', label: 'Tasks detail', keywords: ['task', 'detail', 'output', 'compact', 'full', 'codex'] },

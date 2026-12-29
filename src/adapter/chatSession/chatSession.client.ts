@@ -47,7 +47,7 @@ export const refreshChatCatalog = (): Promise<ChatCatalog> => getJson('/chat-ses
 
 export const getChatPrefs = (): Promise<ChatPrefs> => getJson('/chat-sessions/prefs');
 
-export const postChatPrefs = async (prefs: ChatPrefs): Promise<void> => {
+export const postChatPrefs = async (prefs: Partial<ChatPrefs>): Promise<void> => {
   const res = await fetch(`${SIDECAR_HTTP}/chat-sessions/prefs`, {
     method: 'POST',
     body: JSON.stringify(prefs)
