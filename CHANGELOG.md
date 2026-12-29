@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.2]
+
+### Added
+- Chat tiles: choose whether chats are centered or full width by default in Settings > Agents > Default width. The button in a chat's header still changes just that chat.
+- Chat tiles: open Claude chats are available on claude.ai/code and in the Claude app through Remote Control. It is on by default and needs a claude.ai login. Turn it off in Settings > Agents > Remote Control.
+
+### Fixed
+- Chat tiles: restoring a long Claude chat loads its full history.
+- Phone: older messages of a long chat can be loaded.
+- Boards: scrolling a board no longer zooms the canvas.
+
 ## [0.7.1]
 
 ### Added
