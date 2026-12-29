@@ -47,6 +47,7 @@ import { notifyClaude } from '~/components/commons/Notifications/bridge';
 import { useRepoState } from '~/usecase/hooks/useRepoState';
 import { useTermCellWidth } from '~/usecase/hooks/useTermCellWidth';
 import { operationTag } from '~/usecase/util/repoOperation';
+import { useChatWide } from '~/usecase/util/chatWidth';
 import { useHeaderParts } from '~/usecase/hooks/useHeaderParts';
 import { tileLabel, stripSpinner, stripStarPrefix, hasSpinnerPrefix } from '~/usecase/util/title';
 import { ideMenuItem } from '~/components/commons/ContextMenu/ideItem';
@@ -237,7 +238,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
     setHistoryMenu(null);
     chatControls.current?.resume(entry);
   };
-  const toggleChatWide = () => onPatchChatTile(tile.id, { chatWide: !tile.chatWide });
+  const chatWide = useChatWide(tile.chatWide);
+  const toggleChatWide = () => onPatchChatTile(tile.id, { chatWide: !chatWide });
   const openChatHit = (hit: ChatSearchHit) => {
     setHistoryMenu(null);
     chatControls.current?.openSession(hit.sessionId, hit.seq);
@@ -936,8 +938,8 @@ const TileFrame = ({ tile, view, status, link }: TileFrameProps) => {
                 className={styles.action}
                 onClick={toggleChatWide}
                 aria-label="Center chat"
-                aria-pressed={!tile.chatWide}
-                data-tooltip={tile.chatWide ? 'Center chat' : 'Use full width'}
+                aria-pressed={!chatWide}
+                data-tooltip={chatWide ? 'Center chat' : 'Use full width'}
               >
                 <FoldHorizontal size={13} strokeWidth={2} />
               </button>

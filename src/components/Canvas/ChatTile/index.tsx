@@ -30,6 +30,7 @@ import ChatLog from './ChatLog';
 import ChatQueue from './ChatQueue';
 import ChatStatus from './ChatStatus';
 import ChatSpinner from './ChatSpinner';
+import { useChatWide } from '~/usecase/util/chatWidth';
 import { useChatAppearance } from '~/usecase/util/chatAppearance';
 import McpChip from './McpChip';
 import { PROVIDER_LABEL, rowCopyText } from './constants';
@@ -43,6 +44,7 @@ const NO_MCP_SERVERS: ChatMcpServer[] = [];
 
 const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }: ChatTileProps) => {
   const appearance = useChatAppearance();
+  const chatWide = useChatWide(tile.chatWide);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const activeRef = React.useRef(active);
   activeRef.current = active;
@@ -596,7 +598,7 @@ const ChatTile = ({ tile, active, onActivate, onPatchTile, onDiff, controlsRef }
           from: { provider: session.provider, model: modelLabel(session.provider, session.model) }
         }
       : null;
-  const centered = !tile.chatWide;
+  const centered = !chatWide;
   const context: ChatTileContext = {
     centered,
     rows,

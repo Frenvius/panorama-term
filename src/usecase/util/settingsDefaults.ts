@@ -3,6 +3,7 @@ import { setTabScope } from '~/usecase/util/tabScope';
 import { saveRemoteControl } from '~/usecase/util/remoteControl';
 import { KEYBINDINGS, resetBinding } from '~/usecase/util/keybindings';
 import { DEFAULT_FONT, setFontChoice } from '~/usecase/util/fonts';
+import { setChatWidth } from '~/usecase/util/chatWidth';
 import { setChatAppearance } from '~/usecase/util/chatAppearance';
 import { setTasksOpen, setTasksLink, setTasksAuto, setTasksDetail } from '~/usecase/util/bgTasks';
 import { setNotifToasts, setNotifPlacement, setNotifHideOverFullscreen } from '~/usecase/util/notifPlacement';
@@ -63,6 +64,7 @@ export const resetAgents = (): void => {
   setUsageProviders(USAGE_PROVIDERS);
   setMemoryVisible(true);
   setChatAppearance('chat');
+  setChatWidth('centered');
 };
 
 export const resetOrchestration = (): void => {
@@ -82,7 +84,7 @@ export const RESET_DESCRIPTIONS: Partial<Record<string, string>> = {
   appearance: 'Theme mode, dark and light theme, interface and code fonts, tile header parts.',
   terminal: 'Default shell and terminal font.',
   notifications: 'Toasts on, hidden over fullscreen apps, toast corner and display monitor.',
-  agents: 'Model provider visibility list, status bar usage and memory, idle compaction, Remote Control and background tasks.',
+  agents: 'Model provider visibility list, status bar usage and memory, chat transcript style and width, idle compaction, Remote Control and background tasks.',
   orchestration: 'Worker tile visibility, orchestrate hint, and archive retention. Role chains are not changed.',
   aiActions: 'Default provider and model, and all action overrides.',
   shortcuts: 'All keyboard shortcuts back to their defaults.'

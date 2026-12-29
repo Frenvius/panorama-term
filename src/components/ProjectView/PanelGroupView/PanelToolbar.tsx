@@ -35,6 +35,7 @@ import styles from './styles.module.scss';
 import { useRun } from '~/usecase/hooks/useRun';
 import NoteTabs from '~/components/Canvas/NoteTabs';
 import { writeNote } from '~/adapter/notes/notes.client';
+import { useChatWide } from '~/usecase/util/chatWidth';
 import { useBranches } from '~/usecase/hooks/useBranches';
 import { revealPath } from '~/adapter/shell/shell.client';
 import ContextMenu from '~/components/commons/ContextMenu';
@@ -298,7 +299,8 @@ const PanelToolbar = (props: PanelToolbarProps) => {
     setHistoryMenu(null);
     handlers.onResumeChat(entry);
   };
-  const toggleChatWide = () => handlers.onPatchTile(tile.id, { chatWide: !tile.chatWide });
+  const chatWide = useChatWide(tile.chatWide);
+  const toggleChatWide = () => handlers.onPatchTile(tile.id, { chatWide: !chatWide });
   const openChatHit = (hit: ChatSearchHit) => {
     setHistoryMenu(null);
     handlers.onOpenChatHit(hit);
@@ -599,11 +601,11 @@ const PanelToolbar = (props: PanelToolbarProps) => {
           {isChat && (
             <button
               type="button"
-              className={tile.chatWide ? styles.toolBtn : `${styles.toolBtn} ${styles.toolActive}`}
+              className={chatWide ? styles.toolBtn : `${styles.toolBtn} ${styles.toolActive}`}
               onClick={toggleChatWide}
               aria-label="Center chat"
-              aria-pressed={!tile.chatWide}
-              data-tooltip={tile.chatWide ? 'Center chat' : 'Use full width'}
+              aria-pressed={!chatWide}
+              data-tooltip={chatWide ? 'Center chat' : 'Use full width'}
             >
               <FoldHorizontal size={13} strokeWidth={2} />
             </button>

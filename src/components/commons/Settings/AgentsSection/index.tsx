@@ -12,6 +12,7 @@ import Row from '~/components/commons/Settings/Row';
 import Switch from '~/components/commons/Settings/Switch';
 import Select from '~/components/commons/Settings/Select';
 import Segmented from '~/components/commons/Settings/Segmented';
+import { useChatWidth, setChatWidth, type ChatWidth } from '~/usecase/util/chatWidth';
 import { useChatAppearance, setChatAppearance, type ChatAppearance } from '~/usecase/util/chatAppearance';
 import {
   type TasksOpen,
@@ -38,6 +39,11 @@ const CHAT_APPEARANCE_DESC: Record<ChatAppearance, string> = {
   detailed: 'Every tool call, command and diff is shown as it happens.',
   chat: 'Messages as bubbles, with the agent\'s work folded under each reply.'
 };
+
+const CHAT_WIDTH_OPTIONS: { value: ChatWidth; label: string }[] = [
+  { value: 'centered', label: 'Centered' },
+  { value: 'full', label: 'Full width' }
+];
 
 const TASKS_OPEN_OPTIONS: { value: TasksOpen; label: string }[] = [
   { value: 'inline', label: 'In the agent bar' },
@@ -74,6 +80,7 @@ const AgentsSection = () => {
   const [tasksAuto, setAuto] = React.useState(getTasksAuto);
   const [tasksDetail, setDetail] = React.useState(getTasksDetail);
   const chatAppearance = useChatAppearance();
+  const chatWidth = useChatWidth();
 
   React.useEffect(() => {
     let active = true;
@@ -117,6 +124,8 @@ const AgentsSection = () => {
   };
 
   const pickChatAppearance = (value: string) => setChatAppearance(value === 'chat' ? 'chat' : 'detailed');
+
+  const pickChatWidth = (value: string) => setChatWidth(value === 'full' ? 'full' : 'centered');
 
   const toggleCopyOnSelect = () => {
     const next = !copyOnSelect;
@@ -179,6 +188,13 @@ const AgentsSection = () => {
       <Group label="Chat">
         <Row settingId="agents.chatAppearance" label="Transcript style" description={CHAT_APPEARANCE_DESC[chatAppearance]}>
           <Segmented options={CHAT_APPEARANCE_OPTIONS} value={chatAppearance} onChange={pickChatAppearance} label="Transcript style" />
+        </Row>
+        <Row
+          settingId="agents.chatWidth"
+          label="Default width"
+          description="Applies to every chat, except those whose width you changed with the button in the chat header."
+        >
+          <Segmented options={CHAT_WIDTH_OPTIONS} value={chatWidth} onChange={pickChatWidth} label="Default chat width" />
         </Row>
         <Row settingId="agents.copyOnSelect" label="Copy on select" description="Automatically copy text you select in a chat transcript.">
           <Switch checked={copyOnSelect} onChange={toggleCopyOnSelect} label="Copy on select" />

@@ -68,6 +68,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'agents.usage', section: 'agents', label: 'Status bar usage', keywords: ['usage', 'limit', 'quota', 'status bar'] },
   { id: 'agents.memory', section: 'agents', label: 'Status bar memory', keywords: ['memory', 'ram', 'usage', 'status bar'] },
   { id: 'agents.chatAppearance', section: 'agents', label: 'Transcript style', keywords: ['chat', 'bubble', 'simple', 'detailed', 'transcript', 'view'] },
+  { id: 'agents.chatWidth', section: 'agents', label: 'Default width', keywords: ['chat', 'full', 'centered', 'center', 'wide'] },
   { id: 'agents.copyOnSelect', section: 'agents', label: 'Copy on select', keywords: ['chat', 'transcript', 'clipboard', 'selection'] },
   { id: 'agents.idleCompaction', section: 'agents', label: 'Idle compaction', keywords: ['compact', 'idle', 'claude'] },
   { id: 'agents.remoteControl', section: 'agents', label: 'Remote Control', keywords: ['remote', 'phone', 'mobile', 'claude', 'chat'] },
